@@ -1,0 +1,127 @@
+"""Reusable diagnosis pipeline shared across CLI, MCP, Batch Engine, and Web Workbench."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from rfauto_contract.bounds.active_two_port import compute_two_port_invariants
+from rfauto_contract.checks.causality import check_causality
+from rfauto_contract.checks.forensics import (
+    check_integrity,
+    check_passivity,
+    check_reciprocity,
+)
+from rfauto_contract.checks.time_domain import check_tdr_profile
+from rfauto_contract.checks.undersampling import check_undersampling
+from rfauto_contract.core.enums import CheckStatus
+from rfauto_contract.core.models import ContractReport, NetworkData
+from rfauto_contract.engine.cache import ResultCache, hash_file_sha256
+from rfauto_contract.io.touchstone import load_touchstone
+
+
+def diagnose_network(
+    net: NetworkData,
+    *,
+    origin: str = "em_simulation",
+    name: str | None = None,
+    measured_mask: np.ndarray | None = None,
+) -> ContractReport:
+    """Run zero-YAML X-Ray triage on an in-memory NetworkData object."""
+    r_int = check_integrity(net)
+    r_pas = check_passivity(net, artifact_origin=origin)
+    is_active = r_pas.status == CheckStatus.FAIL and net.n_ports == 2
+    results = [r_int, r_pas]
+    if net.n_ports >= 2:
+        results.append(
+            check_reciprocity(net, artifact_origin=origin, measured_mask=measured_mask)
+        )
+    results.append(
+        check_causality(net, mode="warn", is_passive=not is_active, artifact_origin=origin)
+    )
+    results.append(check_undersampling(net))
+    results.append(check_tdr_profile(net, port=1))
+
+    active_summary: dict[str, float] | None = None
+    if net.n_ports == 2 and net.is_finite:
+        inv = compute_two_port_invariants(net.s)
+        mu_vals = np.asarray(inv["mu"], dtype=np.float64)
+        msg_vals = np.asarray(inv["msg_db"], dtype=np.float64)
+        u_vals = np.asarray(inv["mason_u_db"], dtype=np.float64)
+        active_summary = {
+            "min_mu": float(np.nanmin(mu_vals)) if np.any(np.isfinite(mu_vals)) else 0.0,
+            "max_msg_db": float(np.nanmax(msg_vals)) if np.any(np.isfinite(msg_vals)) else 0.0,
+            "max_mason_u_db": float(np.nanmax(u_vals)) if np.any(np.isfinite(u_vals)) else 0.0,
+        }
+        if net.noise is not None:
+            active_summary["nfmin_min_db"] = float(np.min(net.noise.nfmin_db))
+            active_summary["nfmin_max_db"] = float(np.max(net.noise.nfmin_db))
+
+    label = name or (net.source_path.name if net.source_path else net.name or "network")
+    overall = (
+        CheckStatus.WARN
+        if any(r.status in (CheckStatus.WARN, CheckStatus.FAIL) for r in results)
+        else CheckStatus.PASS
+    )
+    f_min = float(net.freq_hz[0] / 1e9) if np.isfinite(net.freq_hz[0]) else 0.0
+    f_max = float(net.freq_hz[-1] / 1e9) if np.isfinite(net.freq_hz[-1]) else 0.0
+    metadata: dict[str, Any] = {
+        "n_ports": net.n_ports,
+        "n_freqs": net.n_freqs,
+        "f_min_ghz": f_min,
+        "f_max_ghz": f_max,
+        "has_noise": net.noise is not None,
+        "detected_active": is_active,
+        "artifact_origin": origin,
+        "active_summary": active_summary,
+    }
+    report = ContractReport(
+        contract_name=f"X-Ray: {label}",
+        overall_status=overall,
+        exit_code=0,
+        forensics_clean=all(r.status != CheckStatus.FAIL for r in results),
+        results=results,
+        metadata=metadata,
+    )
+    from rfauto_contract.services.root_cause import summarize_root_causes
+
+    report.metadata["root_causes"] = summarize_root_causes(report)
+    return report
+
+
+def diagnose_file(
+    path: str | Path,
+    *,
+    origin: str = "em_simulation",
+    cache: ResultCache | None = None,
+) -> ContractReport:
+    """Load a Touchstone file and run cached or fresh X-Ray diagnosis."""
+    target = Path(path).resolve()
+    cache_key: str | None = None
+    if cache is not None:
+        file_sha = hash_file_sha256(target)
+        cache_key = cache.make_key(file_sha, {"op": "diagnose", "origin": origin})
+        hit = cache.get(cache_key)
+        if hit is not None:
+            return ContractReport.model_validate(hit)
+
+    net = load_touchstone(target)
+    report = diagnose_network(net, origin=origin, name=target.name)
+    if cache is not None and cache_key is not None:
+        cache.put(cache_key, report.model_dump(mode="json"))
+    return report
+
+
+def diagnose_any(
+    obj: Any,
+    *,
+    origin: str = "em_simulation",
+    name: str | None = None,
+) -> ContractReport:
+    """Run X-Ray diagnosis on NetworkData, Touchstone path, skrf.Network, or rfauto objects."""
+    from rfauto_contract.plugins.rfauto import network_from_rfauto
+
+    net, mask = network_from_rfauto(obj)
+    return diagnose_network(net, origin=origin, name=name, measured_mask=mask)

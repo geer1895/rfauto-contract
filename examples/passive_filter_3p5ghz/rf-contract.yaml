@@ -1,0 +1,85 @@
+schema_version: "0.1"
+name: "3.5 GHz Microstrip / Multilayer Bandpass Filter"
+description: "Reference passive bandpass filter contract with pre-flight finite-Qu reference, forensics, corner yield, and dual-solver arbitration."
+
+device:
+  passive: true
+  reciprocal: true
+  linear_small_signal: true
+  num_ports: 2
+  topology_class: filter
+
+artifacts:
+  nominal: "./data/nominal_hfss.s2p"
+  secondary_solver: "./data/secondary_openems.s2p"
+  corners:
+    - "./data/corners/overetch_minus20um.s2p"
+    - "./data/corners/underetch_plus20um.s2p"
+    - "./data/corners/dk_plus2pct.s2p"
+    - "./data/corners/dk_minus2pct.s2p"
+
+bounds:
+  cohn_filter_loss:
+    enabled: true
+    order: 4
+    prototype: chebyshev
+    ripple_db: 0.1
+    f_low: "3.4 GHz"
+    f_high: "3.6 GHz"
+    estimated_qu: 180.0
+
+specs:
+  - id: passband_il
+    description: "Passband insertion loss must stay above -1.8 dB"
+    metric: s_db
+    port_out: 2
+    port_in: 1
+    band: ["3.4 GHz", "3.6 GHz"]
+    op: ">="
+    limit: "-1.8 dB"
+
+  - id: passband_rl
+    description: "Passband return loss better than -15 dB"
+    metric: s_db
+    port_out: 1
+    port_in: 1
+    band: ["3.4 GHz", "3.6 GHz"]
+    op: "<="
+    limit: "-15.0 dB"
+
+  - id: lower_stopband
+    description: "Lower stopband rejection >= 30 dB"
+    metric: s_db
+    port_out: 2
+    port_in: 1
+    band: ["2.0 GHz", "3.1 GHz"]
+    op: "<="
+    limit: "-30.0 dB"
+
+  - id: upper_stopband
+    description: "Upper stopband rejection >= 30 dB"
+    metric: s_db
+    port_out: 2
+    port_in: 1
+    band: ["3.9 GHz", "5.5 GHz"]
+    op: "<="
+    limit: "-30.0 dB"
+
+forensics:
+  check_passivity: true
+  passivity_tol: 0.001
+  check_reciprocity: true
+  reciprocity_tol: 0.001
+  check_causality: true
+  causality_mode: warn
+  check_undersampling: true
+  max_phase_step_deg: 60.0
+
+corners:
+  min_yield: 0.75
+
+arbitration:
+  enabled: true
+  band: ["3.2 GHz", "3.8 GHz"]
+  max_mag_diff_db: 1.0
+  max_center_freq_shift: "35 MHz"

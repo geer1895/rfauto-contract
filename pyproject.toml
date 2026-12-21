@@ -1,0 +1,133 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "rfauto-contract"
+version = "0.5.0"
+description = "Standalone RF/microwave physical contract verifier, bounds oracle, and zero-coupling rfauto family plugin."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+authors = [
+  { name = "rfauto contributors" }
+]
+keywords = [
+  "rf",
+  "rfauto",
+  "microwave",
+  "s-parameters",
+  "touchstone",
+  "verification",
+  "testing",
+  "bode-fano",
+  "chu-harrington",
+  "pytest",
+  "benchmark"
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Science/Research",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
+  "Topic :: Scientific/Engineering :: Physics"
+]
+
+dependencies = [
+  "numpy>=1.26.0",
+  "scipy>=1.12.0",
+  "scikit-rf>=1.2.0",
+  "pydantic>=2.7.0",
+  "pyyaml>=6.0.1",
+  "typer>=0.12.0",
+  "rich>=13.7.0",
+]
+
+[project.optional-dependencies]
+mcp = [
+  "mcp>=1.2.0",
+]
+dev = [
+  "pytest>=8.2.0",
+  "pytest-cov>=5.0.0",
+  "sympy>=1.13.0",
+  "ruff>=0.6.0",
+  "mypy>=1.11.0",
+  "types-PyYAML>=6.0.12",
+]
+
+[project.scripts]
+rfauto-contract = "rfauto_contract.integrations.cli:app"
+rf-contract = "rfauto_contract.integrations.cli:app"
+
+[project.entry-points.pytest11]
+rfauto_contract = "rfauto_contract.integrations.pytest_plugin"
+
+[project.entry-points."rfauto.hooks"]
+contract = "rfauto_contract.plugins.rfauto:rfauto_contract_hook"
+
+[project.entry-points."rfauto.exporters"]
+contract-report = "rfauto_contract.plugins.rfauto:rfauto_contract_exporter"
+
+[project.entry-points."rfauto.candidate_gates"]
+rfauto_contract = "rfauto_contract.plugins.rfauto:rfauto_contract_gate"
+
+[project.urls]
+Homepage = "https://github.com/geer1895/rfauto-contract"
+Repository = "https://github.com/geer1895/rfauto-contract"
+Issues = "https://github.com/geer1895/rfauto-contract/issues"
+Changelog = "https://github.com/geer1895/rfauto-contract/blob/main/CHANGELOG.md"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/rfauto_contract"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "/src",
+  "/tests",
+  "/schemas",
+  "/examples",
+  "/benchmarks",
+  "/skills",
+  "/assets/rfauto-ecosystem-light.svg",
+  "/assets/rfauto-ecosystem-dark.svg",
+  "/assets/rfauto-ecosystem-zh-light.svg",
+  "/assets/rfauto-ecosystem-zh-dark.svg",
+  "/assets/workbench-inspect-dark.png",
+  "/assets/workbench-bounds-light.png",
+  "/assets/workbench-compare-dark.png",
+  "/README.md",
+  "/README_zh.md",
+  "/AGENTS.md",
+  "/CHANGELOG.md",
+  "/CONTRIBUTING.md",
+  "/SECURITY.md",
+  "/LICENSE",
+  "/THIRD_PARTY_LICENSES.md",
+  "/pyproject.toml",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = ["skrf", "skrf.*", "scipy", "scipy.*", "mcp", "mcp.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

@@ -1,0 +1,295 @@
+"""Four-step undersampling detector: Nyquist, median-delay peel, AAA gap & pole FWHM."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from rfauto_contract.checks.aaa import aaa_eval, aaa_fit, aaa_poles
+from rfauto_contract.core.enums import CheckStatus, VerdictTier
+from rfauto_contract.core.models import CheckResult, ContractSpec, NetworkData
+from rfauto_contract.core.units import db_to_linear_mag, parse_db
+
+
+def check_undersampling(
+    net: NetworkData,
+    *,
+    max_phase_step_deg: float = 60.0,
+    notch_min_points: int = 3,
+    curvature_sigma_thresh: float = 12.0,
+    noise_floor: float | None = None,
+    max_pairs: int | None = 12,
+) -> CheckResult:
+    """Detect coarse-sweep undersampling and hidden mid-grid resonances via detrended AAA."""
+    if not net.is_finite or not net.is_freq_strictly_ascending or net.n_freqs < 5:
+        return CheckResult(
+            rule_id="checks.undersampling",
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message="Abstained: requires >= 5 finite strictly ascending frequency points.",
+        )
+
+    freqs = net.freq_hz
+    f_lo = float(freqs[0])
+    f_hi = float(freqs[-1])
+    f_span = max(f_hi - f_lo, 1.0)
+    f_norm = (freqs - f_lo) / f_span
+    step_norm = float(np.median(np.diff(f_norm)))
+    fine_grid = np.linspace(0.0, 1.0, min(max(20 * (net.n_freqs - 1) + 1, 201), 2001))
+
+    sigma_n = noise_floor if noise_floor is not None else 1e-3
+    aaa_tol = max(2e-3, 3.0 * sigma_n)
+
+    worst_phase_jump = 0.0
+    worst_phase_freq = f_lo
+    nyquist_step_deg = 0.0
+    sparse_notches: list[dict[str, float]] = []
+    worst_curv_z = 0.0
+    worst_aaa_gap = 0.0
+    worst_aaa_freq = f_lo
+    min_pole_fwhm_ratio = math.inf
+    hidden_resonances: list[dict[str, float]] = []
+
+    from rfauto_contract.checks.forensics import select_dominant_pairs
+
+    pairs = select_dominant_pairs(net.s, max_pairs=max_pairs)
+    for i, j in pairs:
+        sij = net.s[:, i, j]
+        mag_db = 20.0 * np.log10(np.maximum(np.abs(sij), 1e-15))
+        if float(np.max(mag_db)) < -60.0:
+            continue
+
+        # Step 1: Nyquist phase-aliasing guard via wrapped conjugate product.
+        d_w = 2.0 * np.pi * np.diff(freqs)
+        prod = sij[1:] * np.conj(sij[:-1])
+        d_phi_wrap = np.angle(prod)
+        med_step_deg = float(np.median(np.abs(np.degrees(d_phi_wrap))))
+        nyquist_step_deg = max(nyquist_step_deg, med_step_deg)
+
+        # Step 2: High-breakdown median local group-delay peeling (immune to local notches).
+        tau_hat = -float(np.median(d_phi_wrap / d_w))
+        s_env = sij * np.exp(1j * 2.0 * np.pi * freqs * tau_hat)
+
+        # Detrended residual phase jump on the slow-varying envelope.
+        res_step_deg = np.abs(np.degrees(np.angle(s_env[1:] * np.conj(s_env[:-1]))))
+        idx_p = int(np.argmax(res_step_deg))
+        if float(res_step_deg[idx_p]) > worst_phase_jump:
+            worst_phase_jump = float(res_step_deg[idx_p])
+            worst_phase_freq = float(0.5 * (freqs[idx_p] + freqs[idx_p + 1]))
+
+        # Step 3: Noise-floored AAA barycentric rational inter-grid gap (capped for speed).
+        if net.n_freqs >= 11:
+            try:
+                if f_norm.size > 251:
+                    sub_aaa = np.linspace(0, f_norm.size - 1, 251, dtype=int)
+                    f_aaa = f_norm[sub_aaa]
+                    s_aaa = s_env[sub_aaa]
+                else:
+                    f_aaa = f_norm
+                    s_aaa = s_env
+                zj, fj, wj = aaa_fit(
+                    f_aaa, s_aaa, tol=aaa_tol, max_order=min(24, f_aaa.size // 2)
+                )
+                if zj.size >= 3:
+                    r_fine = aaa_eval(fine_grid, zj, fj, wj)
+                    r_mag = np.abs(r_fine)
+                    # Clip unphysical blow-up away from poles for bounded comparison.
+                    r_clipped = np.where(
+                        r_mag > 1.2, 1.2 * r_fine / np.maximum(r_mag, 1e-12), r_fine
+                    )
+                    lin_re = np.interp(fine_grid, f_norm, s_env.real)
+                    lin_im = np.interp(fine_grid, f_norm, s_env.imag)
+                    gap_arr = np.abs(r_clipped - (lin_re + 1j * lin_im))
+                    # Evaluate strictly inside interior [0.02, 0.98] to skip edge roll.
+                    interior = (fine_grid >= 0.02) & (fine_grid <= 0.98)
+                    idx_g = int(np.argmax(np.where(interior, gap_arr, -1.0)))
+                    gap_val = float(gap_arr[idx_g])
+                    if gap_val > worst_aaa_gap:
+                        worst_aaa_gap = gap_val
+                        worst_aaa_freq = float(f_lo + fine_grid[idx_g] * f_span)
+
+                    # Step 4: Arrowhead-matrix pole FWHM ratio check.
+                    poles = aaa_poles(zj, wj)
+                    in_band_poles = [
+                        p for p in poles if 0.01 < p.real < 0.99 and abs(p.imag) > 1e-9
+                    ]
+                    for p in in_band_poles:
+                        fwhm_ratio = float(2.0 * abs(p.imag) / max(step_norm, 1e-12))
+                        min_pole_fwhm_ratio = min(min_pole_fwhm_ratio, fwhm_ratio)
+                        if gap_val > 0.05 and fwhm_ratio < 1.5:
+                            hidden_resonances.append(
+                                {
+                                    "freq_hz": float(f_lo + p.real * f_span),
+                                    "fwhm_ratio": fwhm_ratio,
+                                    "intergrid_gap": gap_val,
+                                }
+                            )
+            except Exception:
+                pass
+
+        # Fallback explicit sparse narrow notch detector (< 3 pts in 3 dB window).
+        baseline = float(np.median(mag_db))
+        for k in range(1, net.n_freqs - 1):
+            if mag_db[k] < mag_db[k - 1] and mag_db[k] < mag_db[k + 1]:
+                depth_db = min(
+                    float(mag_db[k - 1] - mag_db[k]), float(mag_db[k + 1] - mag_db[k])
+                )
+                if depth_db >= 6.0 and mag_db[k] < baseline - 4.0:
+                    left = k
+                    while left > 0 and mag_db[left - 1] <= mag_db[k] + 3.0:
+                        left -= 1
+                    right = k
+                    while right < net.n_freqs - 1 and mag_db[right + 1] <= mag_db[k] + 3.0:
+                        right += 1
+                    pts_in_notch = right - left + 1
+                    if pts_in_notch < notch_min_points:
+                        sparse_notches.append(
+                            {
+                                "freq_hz": float(freqs[k]),
+                                "depth_db": depth_db,
+                                "points": float(pts_in_notch),
+                            }
+                        )
+
+        d2 = np.abs(np.diff(mag_db, n=2))
+        med_d2 = float(np.median(d2))
+        mad_d2 = float(np.median(np.abs(d2 - med_d2)))
+        z_scores = (d2 - med_d2) / max(1.4826 * mad_d2, 0.5)
+        idx_c = int(np.argmax(z_scores))
+        if float(z_scores[idx_c]) > worst_curv_z and float(d2[idx_c]) > 3.0:
+            worst_curv_z = float(z_scores[idx_c])
+
+    if nyquist_step_deg > 135.0:
+        return CheckResult(
+            rule_id="checks.undersampling",
+            category="forensics",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.FAIL,
+            measured=nyquist_step_deg,
+            limit=135.0,
+            margin=135.0 - nyquist_step_deg,
+            units="deg",
+            message=(
+                f"NYQUIST_DELAY_UNDERSAMPLED: median step phase rotation "
+                f"{nyquist_step_deg:.1f} deg > 135.0 deg."
+            ),
+            remediation_hint=(
+                "Halve the frequency sweep step so median phase advance stays well below 135 deg."
+            ),
+            details={"reason_code": "NYQUIST_DELAY_UNDERSAMPLED"},
+        )
+
+    has_phase_warn = worst_phase_jump > max_phase_step_deg
+    has_notch_warn = len(sparse_notches) > 0
+    has_aaa_res = len(hidden_resonances) > 0 or (worst_aaa_gap > 0.15)
+    margin_deg = max_phase_step_deg - worst_phase_jump
+
+    if has_phase_warn or has_notch_warn or has_aaa_res:
+        reasons: list[str] = []
+        worst_freq = worst_phase_freq
+        if has_aaa_res:
+            if hidden_resonances:
+                res0 = hidden_resonances[0]
+                worst_freq = float(res0["freq_hz"])
+                reasons.append(
+                    f"UNDERSAMPLED_RESONANCE near {worst_freq/1e9:.4g} GHz "
+                    f"(AAA gap={worst_aaa_gap:.3f}, FWHM ratio={res0['fwhm_ratio']:.2f})"
+                )
+            else:
+                worst_freq = worst_aaa_freq
+                reasons.append(
+                    f"AAA intergrid gap={worst_aaa_gap:.3f} > 0.15 near {worst_freq/1e9:.4g} GHz"
+                )
+        if has_phase_warn:
+            reasons.append(
+                f"detrended phase jump {worst_phase_jump:.1f} deg > {max_phase_step_deg:.1f} deg"
+            )
+        if has_notch_warn:
+            if not has_aaa_res:
+                worst_freq = float(sparse_notches[0]["freq_hz"])
+            reasons.append(
+                f"{len(sparse_notches)} sparse notch(es) with < {notch_min_points} pts"
+            )
+        return CheckResult(
+            rule_id="checks.undersampling",
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.WARN,
+            measured=worst_phase_jump,
+            limit=max_phase_step_deg,
+            margin=margin_deg,
+            units="deg",
+            worst_freq_hz=worst_freq,
+            message=f"Possible undersampling detected: {'; '.join(reasons)}.",
+            remediation_hint=(
+                "Refine the frequency sweep around flagged frequencies "
+                "(>= 5 points across each -3 dB notch width)."
+            ),
+            details={
+                "reason_code": "UNDERSAMPLED_RESONANCE" if has_aaa_res else "SPARSE_SWEEP",
+                "sparse_notches": sparse_notches,
+                "hidden_resonances": hidden_resonances,
+                "aaa_intergrid_gap": worst_aaa_gap,
+                "min_pole_fwhm_ratio": (
+                    min_pole_fwhm_ratio if math.isfinite(min_pole_fwhm_ratio) else None
+                ),
+                "max_curvature_z": worst_curv_z,
+                "median_raw_phase_step_deg": nyquist_step_deg,
+            },
+        )
+
+    return CheckResult(
+        rule_id="checks.undersampling",
+        category="forensics",
+        tier=VerdictTier.CONDITIONAL_BOUND,
+        status=CheckStatus.PASS,
+        measured=worst_phase_jump,
+        limit=max_phase_step_deg,
+        margin=margin_deg,
+        units="deg",
+        worst_freq_hz=worst_phase_freq,
+        message=(
+            f"Sampling density adequate: max detrended phase jump = {worst_phase_jump:.1f} deg, "
+            f"AAA intergrid gap = {worst_aaa_gap:.4f}."
+        ),
+        details={
+            "aaa_intergrid_gap": worst_aaa_gap,
+            "min_pole_fwhm_ratio": (
+                min_pole_fwhm_ratio if math.isfinite(min_pole_fwhm_ratio) else None
+            ),
+            "max_curvature_z": worst_curv_z,
+            "median_raw_phase_step_deg": nyquist_step_deg,
+        },
+    )
+
+
+class UndersamplingCheck:
+    """Wrapper adapting check_undersampling to the CheckRule protocol."""
+
+    rule_id = "checks.undersampling"
+
+    def evaluate(
+        self,
+        spec: ContractSpec,
+        nominal: NetworkData | None,
+        *,
+        secondary: NetworkData | None = None,
+        corners: list[NetworkData] | None = None,
+    ) -> list[CheckResult]:
+        _ = (secondary, corners)
+        if nominal is None or not spec.forensics.check_undersampling:
+            return []
+        nf = (
+            db_to_linear_mag(parse_db(spec.forensics.vna_noise_floor))
+            if spec.forensics.vna_noise_floor is not None
+            else (3e-3 if spec.device.artifact_origin == "vna_measurement" else 1e-3)
+        )
+        return [
+            check_undersampling(
+                nominal,
+                max_phase_step_deg=spec.forensics.max_phase_step_deg,
+                noise_floor=nf,
+            )
+        ]

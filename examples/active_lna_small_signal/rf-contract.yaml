@@ -1,0 +1,68 @@
+schema_version: "0.1"
+name: "10 GHz Single-Stage Small-Signal LNA"
+description: "Active 2-port contract enforcing exact Rollett K / Edwards-Sinsky mu stability, MAG/Mason U pre-flight ceiling, and Friis noise floor."
+
+device:
+  passive: false
+  reciprocal: false
+  linear_small_signal: true
+  num_ports: 2
+  topology_class: lna
+
+artifacts:
+  nominal: "./data/lna_sim.s2p"
+
+bounds:
+  active_two_port:
+    enabled: true
+    transistor_sparam: "./data/transistor_bias_point.s2p"
+    single_stage_device: true
+    external_neutralization: false
+    target_band: ["9.5 GHz", "10.5 GHz"]
+    target_gain_db: 12.0
+    require_unconditional_stability: true
+
+  friis_noise:
+    enabled: true
+    ambient_temp_k: 290.0
+    pre_loss_db: 0.4
+    stage1_nf_min_db: 0.9
+    target_system_nf_db: 1.5
+
+specs:
+  - id: lna_gain
+    metric: s_db
+    port_out: 2
+    port_in: 1
+    band: ["9.5 GHz", "10.5 GHz"]
+    op: ">="
+    limit: "12.0 dB"
+
+  - id: input_match
+    metric: s_db
+    port_out: 1
+    port_in: 1
+    band: ["9.5 GHz", "10.5 GHz"]
+    op: "<="
+    limit: "-12.0 dB"
+
+  - id: output_match
+    metric: s_db
+    port_out: 2
+    port_in: 2
+    band: ["9.5 GHz", "10.5 GHz"]
+    op: "<="
+    limit: "-12.0 dB"
+
+  - id: unconditional_stability_mu
+    metric: stability_mu
+    band: ["1.0 GHz", "20.0 GHz"]
+    op: ">="
+    limit: "1.05"
+
+forensics:
+  check_passivity: false
+  check_reciprocity: false
+  check_causality: true
+  causality_mode: warn
+  check_undersampling: true

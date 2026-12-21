@@ -1,0 +1,20 @@
+schema_version: "0.1"
+name: "L2-01 Compact 2.45 GHz ESA Chu Limit"
+benchmark:
+  task_id: "rf-bench-l2-01"
+  tier: "L2"
+  prototype_family: "small_antenna"
+  clarification_addendum: "Free-space isolated chassis radius 12 mm, min radiation efficiency 0.85, single-stage match."
+device: {passive: true, reciprocal: true, num_ports: 1, topology_class: antenna}
+bounds:
+  chu_harrington:
+    freq: "2.45 GHz"
+    radius: "12 mm"
+    ground_plane_mode: free_space_isolated
+    min_radiation_efficiency: 0.85
+    target_vswr: 2.0
+    target_fbw_pct: 4.0
+    matching_stages: none
+specs:
+  - {id: rl, metric: s_db, port_out: 1, port_in: 1, band: ["2.40 GHz", "2.50 GHz"], op: "<=", limit: "-9.5 dB"}
+forensics: {check_passivity: true, check_causality: true, causality_mode: warn}

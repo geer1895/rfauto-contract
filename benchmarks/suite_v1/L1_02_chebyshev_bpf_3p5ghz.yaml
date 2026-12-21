@@ -1,0 +1,22 @@
+schema_version: "0.1"
+name: "L1-02 3.5 GHz 5-Order Chebyshev BPF"
+benchmark:
+  task_id: "rf-bench-l1-02"
+  tier: "L1"
+  prototype_family: "bandpass_filter"
+  mutation_seed: 20260102
+  clarification_addendum: "High-Q silver-plated resonator Qu=300; port Z0=50 Ohm."
+device: {passive: true, reciprocal: true, num_ports: 2, topology_class: filter}
+bounds:
+  cohn_filter_loss:
+    order: 5
+    prototype: chebyshev
+    ripple_db: 0.1
+    f_low: "3.4 GHz"
+    f_high: "3.6 GHz"
+    estimated_qu: 300.0
+specs:
+  - {id: il, metric: s_db, port_out: 2, port_in: 1, band: ["3.4 GHz", "3.6 GHz"], op: ">=", limit: "-2.2 dB"}
+  - {id: rl, metric: s_db, port_out: 1, port_in: 1, band: ["3.4 GHz", "3.6 GHz"], op: "<=", limit: "-14 dB"}
+  - {id: sb_hi, metric: s_db, port_out: 2, port_in: 1, band: ["4.0 GHz", "5.0 GHz"], op: "<=", limit: "-30 dB"}
+forensics: {check_passivity: true, check_reciprocity: true, check_causality: true, causality_mode: fail, min_freq_points: 201}

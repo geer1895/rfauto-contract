@@ -1,0 +1,669 @@
+"""Core UI strings, check labels, RCA diagnoses & plain-language RF glossary (zh/en)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+# Every key MUST contain both "zh" and "en" with zero embedded HTML tags ("<" or ">").
+I18N: dict[str, dict[str, str]] = {
+    "brand_sub": {"zh": "物理契约", "en": "CONTRACT"},
+    "kicker": {
+        "zh": "rfauto 家族 · 离线只读检验 · 零外网依赖",
+        "en": "rfauto Family · Offline Read-Only · Zero-CDN",
+    },
+    # Workflow rail
+    "nav_home": {"zh": "总览", "en": "Home"},
+    "nav_inspect": {"zh": "体检", "en": "Inspect"},
+    "nav_bounds": {"zh": "极限", "en": "Bounds"},
+    "nav_compare": {"zh": "对比", "en": "Compare"},
+    "nav_contract": {"zh": "契约", "en": "Contract"},
+    # Topbar
+    "search_ph": {
+        "zh": "搜索 2,580+ 样本、40 条规则、术语…",
+        "en": "Search 2,580+ files, 40 rules…",
+    },
+    "search_empty": {"zh": "没有找到匹配项", "en": "No matching items"},
+    "search_grp_ds": {"zh": "样本文件", "en": "Datasets"},
+    "search_grp_rule": {"zh": "物理极限规则", "en": "Physics Bounds"},
+    "search_grp_term": {"zh": "术语说明", "en": "Glossary"},
+    "btn_guide": {"zh": "导览", "en": "Guide"},
+    "btn_glossary": {"zh": "术语", "en": "Glossary"},
+    "btn_lang": {"zh": "EN", "en": "中文"},
+    "theme_dark": {"zh": "深色", "en": "Dark"},
+    "theme_light": {"zh": "浅色", "en": "Light"},
+    # Spotlight guide (6 steps)
+    "guide_kicker": {"zh": "交互式新手导览", "en": "Interactive Walkthrough"},
+    "guide_prev": {"zh": "上一步", "en": "Back"},
+    "guide_next": {"zh": "下一步", "en": "Next"},
+    "guide_done": {"zh": "完成", "en": "Done"},
+    "guide_skip": {"zh": "关闭", "en": "Close"},
+    "guide_try": {"zh": "试一试", "en": "Try it"},
+    "guide_kbd_hint": {"zh": "← / → 翻步 · Esc 关闭", "en": "← / → Step · Esc Close"},
+    "guide_s1_t": {"zh": "1. 顶栏 5 步射频闭环", "en": "1. 5-Step RF Workflow Rail"},
+    "guide_s1_d": {
+        "zh": "顶栏按工程顺序排布：总览 → ① 体检 → ② 极限 → ③ 对比 → ④ 契约。",
+        "en": "Follow the loop: Home, Inspect, Bounds, Compare, and Contract.",
+    },
+    "guide_s2_t": {"zh": "2. 真实开源样本实时分屏预览", "en": "2. Live-Preview Real Specimens"},
+    "guide_s2_d": {
+        "zh": "首页展示真实开源 S 参数波形。点「试一试」立即载入 BFU520 进入体检台。",
+        "en": "Click Try it to load NXP BFU520 straight into the VNA inspector.",
+    },
+    "guide_s3_t": {"zh": "3. 单文件 VNA 体检台与新工具", "en": "3. VNA Deck & Matrix Tools"},
+    "guide_s3_d": {
+        "zh": "支持分屏 S 参数、记忆迹线叠加、Smith 点击探针、S 矩阵网格与 L 型匹配。",
+        "en": "Split S-plots, memory overlay, Smith probe, S-matrix grid, and L-match.",
+    },
+    "guide_s4_t": {"zh": "4. 右侧仪器检视器", "en": "4. Right Instrument Inspector"},
+    "guide_s4_d": {
+        "zh": "实时展示无源/互易/因果 LED 灯、Marker 差值与离线 HTML/YAML 报告导出。",
+        "en": "Live passivity/reciprocity/causality LEDs, markers, and offline exports.",
+    },
+    "guide_s5_t": {
+        "zh": "5. 40 条物理极限与 27 条权衡曲线",
+        "en": "5. 40 Bounds & 27 Pareto Curves",
+    },
+    "guide_s5_d": {
+        "zh": "左侧检索全部 40 条规则，右侧动态绘制 Pareto 曲线与级联链路瀑布图。",
+        "en": "Browse all 40 rules with live Pareto curves and cascade waterfall plots.",
+    },
+    "guide_s6_t": {
+        "zh": "6. 2,581 样本库、YAML 契约与裁判自检",
+        "en": "6. 2,581 Corpus, YAML & Self-Test",
+    },
+    "guide_s6_d": {
+        "zh": "一键运行 6 项正反物理对照自检，分页筛选分层样本与 20 工艺角良率。",
+        "en": "Run 6-control referee self-test, browse 2,581+ files, and check PVT yield.",
+    },
+    # Home Launchpad
+    "home_title": {"zh": "精密射频物理契约检验台", "en": "Precision RF Contract Bench"},
+    "home_desc": {
+        "zh": (
+            "离线体检 Touchstone 波形、仿真前预审 40 条物理极限、"
+            "跨求解器插值对齐、2,580+ 分层样本库与声明式 YAML 规格核验（全程只读）。"
+        ),
+        "en": (
+            "Offline S-parameter forensics, 40 pre-solve physics bounds, "
+            "cross-solver alignment, 2,580+ datasets, and declarative YAML spec checks."
+        ),
+    },
+    "home_hero_cta1": {"zh": "打开 BFU520 体检", "en": "Inspect BFU520"},
+    "home_hero_cta2": {"zh": "3 分钟交互导览", "en": "3-Min Guide"},
+    "home_drop_t": {"zh": "拖入 Touchstone 文件立即分析", "en": "Drop Touchstone File Here"},
+    "home_drop_sub": {
+        "zh": ".s1p / .s2p / .s3p / .s4p / .s6p / .s8p / .ts · 本地解析不上传",
+        "en": ".s1p / .s2p / .s3p / .s4p / .s6p / .s8p / .ts · Local only",
+    },
+    "home_samples_t": {"zh": "真实开源样本（实时缩略曲线）", "en": "Live Real-World Specimens"},
+    "home_samples_sub": {"zh": "点击卡片直接进入 VNA 体检台", "en": "Click to open in VNA deck"},
+    "home_ceilings_t": {"zh": "高频物理极限速查", "en": "Quick Physics Ceilings"},
+    "home_ceilings_sub": {"zh": "仿真前先算底线，避免无效建模", "en": "Screen specs before EM"},
+    "home_selftest_cta": {"zh": "裁判自检（6 项对照）", "en": "Self-Test (6 Controls)"},
+    "qs_bfu_t": {"zh": "NXP BFU520 晶体管", "en": "NXP BFU520 Transistor"},
+    "qs_bfu_d": {
+        "zh": "2 端口有源器件 · 含 NFmin 与最优噪声源 Γopt",
+        "en": "2-port active · NFmin & Gamma_opt noise",
+    },
+    "qs_ring_t": {"zh": "环形缝隙贴片（W 波段）", "en": "Ring Slot (W-Band)"},
+    "qs_ring_d": {
+        "zh": "2 端口实测 · 86 GHz 深回波谐振谷",
+        "en": "2-port measured · 86 GHz resonance dip",
+    },
+    "qs_vna_t": {"zh": "Agilent E5071B 四端口", "en": "Agilent E5071B 4-Port"},
+    "qs_vna_d": {
+        "zh": "高速差分互连 · 支持 SDD/SCD 混合模",
+        "en": "4-port interconnect · SDD/SCD mixed-mode",
+    },
+    "hc_coax_t": {"zh": "同轴击穿功率（30 Ω 最优）", "en": "Coax Breakdown (30 Ω Peak)"},
+    "hc_coax_d": {"zh": "固定外径下击穿功率峰值曲线", "en": "Peak power vs Z0 ceiling"},
+    "hc_chu_t": {"zh": "电小天线 Chu 极限", "en": "Chu-Harrington ESA Limit"},
+    "hc_chu_d": {"zh": "尺寸 ka 与最大带宽权衡", "en": "Electrical size ka vs FBW"},
+    "hc_3p_t": {"zh": "无耗三端口不可能定理", "en": "Lossless 3-Port Bound"},
+    "hc_3p_d": {"zh": "Takagi 反射下界 -9.54 dB", "en": "Takagi match floor -9.54 dB"},
+    "hc_doherty_t": {"zh": "Doherty 功放回退效率", "en": "Doherty Back-Off Efficiency"},
+    "hc_doherty_d": {"zh": "Raab 1987 理想回退曲线对比", "en": "Ideal Doherty vs Class-B OBO"},
+    "hc_pa_t": {"zh": "功放理想漏极效率（Class A–F）", "en": "PA Drain Efficiency (Class A–F)"},
+    "hc_pa_d": {"zh": "导通角与效率天花板曲线", "en": "Conduction angle vs η_D ceiling"},
+    # Inspect workspace
+    "insp_title": {"zh": "单文件体检", "en": "S-Parameter Inspector"},
+    "insp_desc": {
+        "zh": "解析静态 Touchstone 文件，绘制交互式曲线、记忆迹线叠加、Smith 探针与 S 矩阵网格。",
+        "en": "Parse Touchstone files with memory trace overlay, Smith probe, and S-matrix grid.",
+    },
+    "opt_em": {"zh": "电磁仿真", "en": "EM Sim"},
+    "opt_vna": {"zh": "VNA 实测", "en": "VNA"},
+    "btn_run_inspect": {"zh": "运行体检", "en": "Run"},
+    "btn_browse_file": {"zh": "选择文件", "en": "Open File"},
+    "drop_compact": {"zh": "拖入 .sNp / .ts", "en": "Drop .sNp / .ts"},
+    "plot_sweep_t": {"zh": "频率响应", "en": "Frequency Sweep"},
+    "plot_sweep_hint": {
+        "zh": "点击标定 M1/M2 · 拖拽放大 · 双击还原",
+        "en": "Click pin M1/M2 · Drag zoom · Dbl-click reset",
+    },
+    "plot_smith_t": {"zh": "Smith 圆图（可点击探针）", "en": "Smith Chart (Click Probe)"},
+    "smith_probe_idle": {
+        "zh": "点击圆图任意位置即时换算 Z / Y / VSWR / L·C",
+        "en": "Click anywhere on Smith disk for instant Z / Y / VSWR",
+    },
+    "btn_pin_mem": {"zh": "存为记忆迹线", "en": "Pin Memory"},
+    "btn_clear_mem": {"zh": "清除记忆", "en": "Clear Mem"},
+    "mode_mag": {"zh": "幅值 dB", "en": "Mag dB"},
+    "mode_phase": {"zh": "相位 °", "en": "Phase °"},
+    "mode_gd": {"zh": "群时延 ns", "en": "Delay ns"},
+    "mode_vswr": {"zh": "驻波比", "en": "VSWR"},
+    "mode_mm": {"zh": "混合模", "en": "Mixed"},
+    "btn_reset_zoom": {"zh": "还原", "en": "Reset"},
+    "btn_clear_markers": {"zh": "清标记", "en": "Clear M"},
+    "btn_smith_zoom": {"zh": "自动放大", "en": "Auto Zoom"},
+    "btn_smith_full": {"zh": "全圆", "en": "Full"},
+    "btab_checks": {"zh": "物理体检与根因", "en": "Checks & Diagnostics"},
+    "btab_smatrix": {"zh": "S 矩阵网格", "en": "S-Matrix Grid"},
+    "btab_tdr": {"zh": "TDR 阶跃阻抗", "en": "TDR Z(t)"},
+    "btab_json": {"zh": "原始报告 JSON", "en": "Raw JSON"},
+    "smatrix_hint": {
+        "zh": "点击任意单元格高亮对应 S 参数波形（最多显示 4×4 端口矩阵）。",
+        "en": "Click any cell to spotlight that S-parameter trace (up to 4×4).",
+    },
+    "card_rca": {"zh": "问题定位与排查建议", "en": "Root Cause & Next Steps"},
+    "flt_all": {"zh": "全部", "en": "All"},
+    "empty_inspect": {
+        "zh": "尚未加载样本。拖入 Touchstone 文件，或点击下方真实样本。",
+        "en": "No specimen loaded. Drop a file or pick a real specimen below.",
+    },
+    "th_rule": {"zh": "检验项", "en": "Check"},
+    "th_status": {"zh": "结论", "en": "Status"},
+    "th_margin": {"zh": "裕度条", "en": "Margin"},
+    "th_detail": {"zh": "说明", "en": "Details"},
+    # Status badges
+    "st_pass": {"zh": "通过", "en": "PASS"},
+    "st_fail": {"zh": "未通过", "en": "FAIL"},
+    "st_warn": {"zh": "提醒", "en": "WARN"},
+    "st_oos": {"zh": "暂不适用", "en": "OOS"},
+    "st_idle": {"zh": "待检测", "en": "IDLE"},
+    # Bounds workspace
+    "bounds_title": {"zh": "物理极限速算", "en": "Physics Bounds"},
+    "bounds_desc": {
+        "zh": "40 条 SymPy 核验规则全部预置示例，含 27 条权衡曲线与级联链路瀑布图。",
+        "en": "40 SymPy-verified bounds, 27 live Pareto curves, and RF cascade waterfall.",
+    },
+    "bounds_search_ph": {"zh": "筛选规则…", "en": "Filter rules…"},
+    "dom_all": {"zh": "全部", "en": "All"},
+    "dom_core": {"zh": "核心射频", "en": "Core RF"},
+    "dom_sys": {"zh": "系统链路", "en": "System"},
+    "btn_eval_bound": {"zh": "重新计算", "en": "Evaluate"},
+    "card_params": {"zh": "参数调节", "en": "Parameters"},
+    "adv_json": {"zh": "高级 JSON 编辑", "en": "Advanced JSON"},
+    "plot_pareto": {"zh": "权衡天花板曲线（Pareto）", "en": "Pareto Ceiling Curve"},
+    "pareto_empty": {
+        "zh": "当前规则暂无解析扫描曲线（标有 ★ 的 27 条规则支持动态曲线）。",
+        "en": "No analytical curve for this rule (27 rules marked ★ include live curves).",
+    },
+    "cascade_title": {
+        "zh": "交互式级联链路分析（Gain / NF / IIP3 瀑布图）",
+        "en": "RF Cascade Chain Builder & Waterfall",
+    },
+    "cascade_add": {"zh": "+ 添加一级", "en": "+ Add Stage"},
+    "cascade_run": {"zh": "更新瀑布图", "en": "Compute"},
+    "kpi_meas": {"zh": "当前目标 / 实测", "en": "Measured"},
+    "kpi_lim": {"zh": "物理极限 / 门限", "en": "Physical Limit"},
+    "kpi_mgn": {"zh": "安全裕度", "en": "Margin"},
+    # Compare workspace
+    "cmp_title": {"zh": "双文件对比与对齐", "en": "Compare & Align"},
+    "cmp_desc": {
+        "zh": "在重叠频段执行真实频率插值对比，输出差值曲线与 ±1 dB 容差走廊。",
+        "en": "Interpolate two sweeps across their shared band with ±1 dB tolerance corridor.",
+    },
+    "lbl_base": {"zh": "基准文件（Base）", "en": "Baseline File"},
+    "lbl_cand": {"zh": "对比文件（Candidate）", "en": "Candidate File"},
+    "btn_compare": {"zh": "开始对比", "en": "Compare"},
+    "btn_cmp_demo1": {"zh": "Hammerstad vs Kirschning", "en": "Hammerstad vs Kirschning"},
+    "btn_cmp_demo2": {"zh": "CABLE1 RX vs TX（4P）", "en": "CABLE1 RX vs TX (4P)"},
+    "btn_cmp_demo3": {"zh": "时延偏移仲裁示例", "en": "Port-Delay Pair"},
+    "drop_base": {"zh": "拖入基准文件或输入文件名", "en": "Drop baseline or type name"},
+    "drop_cand": {"zh": "拖入对比文件或输入文件名", "en": "Drop candidate or type name"},
+    "plot_overlay": {"zh": "重叠频段叠加（dB）", "en": "Overlay (dB)"},
+    "plot_resid": {"zh": "逐频点残差 ΔdB（含 ±1 dB 走廊）", "en": "Residual ΔdB (±1 dB)"},
+    "cmp_kpi_pts": {"zh": "重叠频段", "en": "Shared Band"},
+    "cmp_kpi_max": {"zh": "最大幅差", "en": "Max |ΔdB|"},
+    "cmp_kpi_rms": {"zh": "均方根误差", "en": "RMS ΔdB"},
+    "empty_cmp": {
+        "zh": "选择两个文件，或点击上方真实重叠频段示例。",
+        "en": "Pick two files or click a real overlapping demo above.",
+    },
+    # Contract & library
+    "cnt_title": {"zh": "规格核验与样本库", "en": "Contract Specs & Library"},
+    "cnt_desc": {
+        "zh": "一键运行 YAML 掩模、20 工艺角 PVT 良率批验、6 项裁判自检与 2,580+ 分页样本库。",
+        "en": "Run YAML masks, 20-corner PVT yield, 6-control self-test, and browse 2,580+ files.",
+    },
+    "card_yaml": {"zh": "YAML 规格契约核验", "en": "YAML Contract Verifier"},
+    "btn_verify": {"zh": "执行核验", "en": "Verify"},
+    "btn_yaml_bad": {"zh": "反例：三端口全匹配", "en": "Fail: 3-Port Match"},
+    "btn_yaml_good": {"zh": "正例：BFU520 噪声", "en": "Pass: BFU520 Noise"},
+    "btn_yaml_mask": {"zh": "掩模：环形缝隙回波", "en": "Mask: Ring Slot S11"},
+    "card_lib": {
+        "zh": "分层 Touchstone 样本库（2,580+）",
+        "en": "Tiered Touchstone Library (2,580+)",
+    },
+    "ph_search": {"zh": "搜索文件名、分类或工艺角族…", "en": "Search filename, category, family…"},
+    "opt_all_cat": {"zh": "全部分类", "en": "All"},
+    "origin_all": {"zh": "全部来源", "en": "All Origins"},
+    "origin_real": {"zh": "真实开源实测", "en": "Real Open-Source"},
+    "origin_phys": {"zh": "物理基准库", "en": "Physics Corpus"},
+    "origin_adv": {"zh": "反物理阴性对照", "en": "Adversarial"},
+    "band_all": {"zh": "全频段", "en": "All Bands"},
+    "band_sub6": {"zh": "≤6 GHz", "en": "≤6 GHz"},
+    "band_mid": {"zh": "6–30 GHz", "en": "6–30 GHz"},
+    "band_mmw": {"zh": "30 GHz+", "en": "30 GHz+"},
+    "lbl_noise_only": {"zh": "仅看含噪声块", "en": "With Noise"},
+    "btn_prev_page": {"zh": "上一页", "en": "Prev"},
+    "btn_next_page": {"zh": "下一页", "en": "Next"},
+    "port_all": {"zh": "全部端口", "en": "All P"},
+    "th_file": {"zh": "文件名", "en": "File"},
+    "th_cat": {"zh": "分类 / 来源", "en": "Category / Origin"},
+    "th_ports": {"zh": "端口", "en": "Ports"},
+    "th_freqs": {"zh": "频点", "en": "Pts"},
+    "th_act": {"zh": "操作", "en": "Actions"},
+    "act_inspect": {"zh": "体检", "en": "Inspect"},
+    "act_base": {"zh": "基准", "en": "Base"},
+    "act_cand": {"zh": "对比", "en": "Cand"},
+    "raw_json": {"zh": "原始 JSON 数据", "en": "Raw JSON"},
+    "selftest_title": {
+        "zh": "裁判自检（6 项正反物理对照）",
+        "en": "Referee Self-Test (6 Controls)",
+    },
+    "selftest_btn": {"zh": "立即运行自检", "en": "Run Self-Test"},
+    # Right Inspector
+    "ri_title": {"zh": "仪器检视器", "en": "Inspector"},
+    "ri_toggle": {"zh": "折叠/展开检视器", "en": "Toggle inspector"},
+    "ri_none": {"zh": "尚未加载样本文件", "en": "No active specimen"},
+    "ri_leds": {"zh": "物理状态灯", "en": "Physics LEDs"},
+    "led_integrity": {"zh": "完整性", "en": "Integrity"},
+    "led_passivity": {"zh": "无源性", "en": "Passivity"},
+    "led_reciprocity": {"zh": "互易性", "en": "Reciprocity"},
+    "led_causality": {"zh": "因果性", "en": "Causality"},
+    "kpi_ports": {"zh": "端口 / 频点", "en": "Ports / Pts"},
+    "kpi_band": {"zh": "频率范围", "en": "Sweep Band"},
+    "ri_cursor": {"zh": "游标与 Marker", "en": "Cursor & Markers"},
+    "ri_cursor_idle": {"zh": "在曲线上移动或点击标定 M1/M2", "en": "Hover or click plot for M1/M2"},
+    "ri_actions": {"zh": "导出与报告", "en": "Exports"},
+    "btn_exp_html": {"zh": "导出离线 HTML 报告", "en": "Export Offline HTML"},
+    "btn_exp_yaml": {"zh": "生成 YAML 契约模板", "en": "Generate YAML Starter"},
+    "btn_copy_json": {"zh": "复制结果 JSON", "en": "Copy Result JSON"},
+    # Glossary & Footer
+    "glossary_title": {"zh": "射频术语白话说明", "en": "Plain-Language RF Glossary"},
+    "glossary_ph": {"zh": "筛选术语…", "en": "Filter terms…"},
+    "foot_brand": {"zh": "rfauto · Contract", "en": "rfauto · Contract"},
+    "foot_ver": {"zh": "v2.0.0 · Bench Dark / Lab Paper", "en": "v2.0.0 · Bench Dark / Lab Paper"},
+    "foot_note": {
+        "zh": "零求解器耦合 · 零外网依赖 · 只读安全 · Ctrl+K 搜索",
+        "en": "Zero-Solver · Zero-CDN · Read-Only · Ctrl+K Search",
+    },
+    # Loop Bench v3.1 keys
+    "palette_title": {"zh": "全局搜索与快速跳转", "en": "Global Search & Jump"},
+    "palette_hint": {
+        "zh": "↑↓ 选择 · Enter 打开 · Esc 关闭",
+        "en": "↑↓ Navigate · Enter Open · Esc Close",
+    },
+    "btn_guide_quick": {"zh": "快速导览", "en": "Quick Guide"},
+    "btn_reopen_guide": {"zh": "快速开始向导", "en": "Quick Start"},
+    "btn_close": {"zh": "关闭", "en": "Close"},
+    "guide_card_title": {"zh": "3 步快速开始", "en": "3-Step Quick Start"},
+    "guide_card_lead": {
+        "zh": (
+            "rfauto · Contract 是面向微波与射频工程师的只读物理契约检验台："
+            "无需安装 HFSS/ADS 即可体检 Touchstone 波形、预审 40 条物理极限与核验 YAML 规格。"
+        ),
+        "en": (
+            "rfauto · Contract is a read-only RF physics contract verifier: "
+            "inspect Touchstone sweeps, screen 40 physics bounds, and verify YAML specs offline."
+        ),
+    },
+    "guide_card_s1": {
+        "zh": "浏览下方 3 个真实开源样本，点击卡片直接在首页展开实时分屏 S 参数预览。",
+        "en": "Pick any of the 3 real specimens below to preview split-scale S-parameters inline.",
+    },
+    "guide_card_s2": {
+        "zh": (
+            "进入「① 体检」查看记忆迹线叠加、Smith 探针、S 矩阵网格与根因建议，"
+            "或在「② 极限」预审 40 条规则。"
+        ),
+        "en": "Open ① Inspect for memory trace, Smith probe & S-matrix, or ② Bounds for 40 rules.",
+    },
+    "guide_card_s3": {
+        "zh": "用「③ 对比」对齐双文件残差，用「④ 契约」检索 2,580+ 样本并跑 6 项裁判自检。",
+        "en": "Use ③ Compare for residual alignment and ④ Contract for 2,580+ corpus & self-test.",
+    },
+    "guide_card_foot": {
+        "zh": "关闭后会记住偏好，随时可在右上角「快速开始向导」重新打开；按 Ctrl+K 全局秒搜。",
+        "en": "Dismissal is saved locally. Reopen anytime via Quick Start. Press Ctrl+K to search.",
+    },
+    "demo_eyebrow": {
+        "zh": "3 个零配置真实样本（无需 HFSS/ADS，点击即看分屏 S 参数）",
+        "en": "3 Zero-Config Real Specimens (click to preview split-scale S-parameters)",
+    },
+    "demo_btn_preview": {"zh": "预览 S 参数", "en": "Preview S-Params"},
+    "demo_btn_active": {"zh": "当前显示", "en": "Showing"},
+    "demo_btn_open_inspect": {"zh": "进入完整体检", "en": "Open Full Inspect"},
+    "demo_btn_collapse": {"zh": "收起", "en": "Collapse"},
+    "demo_m_min_s11": {"zh": "最低 S11 (dB)", "en": "Min S11 (dB)"},
+    "demo_m_f_dip": {"zh": "谐振频点 (GHz)", "en": "Dip Freq (GHz)"},
+    "demo_m_max_s21": {"zh": "峰值 S21 (dB)", "en": "Peak S21 (dB)"},
+    "demo_m_nfmin": {"zh": "最低 NFmin (dB)", "en": "Min NFmin (dB)"},
+    "demo_m_shape": {"zh": "端口 / 频点", "en": "Ports / Pts"},
+    "home_kpi_title": {"zh": "检验台能力概览", "en": "Workbench Coverage"},
+    "home_kpi_samples": {"zh": "分层样本总数", "en": "Total Datasets"},
+    "home_kpi_bounds": {"zh": "物理极限规则", "en": "Physics Bounds"},
+    "home_kpi_metrics": {"zh": "动态权衡曲线", "en": "Pareto Curves"},
+    "home_kpi_deps": {"zh": "外部求解器依赖", "en": "Solver Deps"},
+    "home_ceilings_open": {"zh": "打开计算 →", "en": "Open →"},
+    "btn_split_on": {"zh": "分屏", "en": "Split"},
+    "btn_split_off": {"zh": "合屏", "en": "Overlay"},
+    "card_loader": {"zh": "样本载入", "en": "Load Specimen"},
+    "card_help_label": {"zh": "这是什么", "en": "What is this?"},
+    "help_inspect_checks": {
+        "zh": (
+            "只读核验数据完整性、无源性、互易性、Triverio 滤波色散因果性、"
+            "欠采样与 TDR 阶跃阻抗；不会修改源数据。"
+        ),
+        "en": (
+            "Read-only checks for integrity, passivity, reciprocity, "
+            "Triverio FDR causality, undersampling, and TDR."
+        ),
+    },
+    "help_yaml_verify": {
+        "zh": "YAML 契约将规格掩模、前提假设与物理底线写成可版本化文件，供本地与 CI 一致核验。",
+        "en": (
+            "Declarative YAML contracts lock spec masks, assumptions, "
+            "and physical floors for reproducible checks."
+        ),
+    },
+    "side_curves_title": {"zh": "曲线读数与范围", "en": "Curve Readouts"},
+    "side_markers_title": {"zh": "Marker 与游标", "en": "Markers & Cursor"},
+    "no_marker_hint": {
+        "zh": "在左侧曲线点击即可标定 M1 / M2 并自动计算差值。",
+        "en": "Click on the S-parameter plot to pin M1 / M2 markers.",
+    },
+    "insp_expand_aria": {"zh": "展开右侧检视器", "en": "Expand inspector"},
+    "insp_collapse_aria": {"zh": "收起右侧检视器", "en": "Collapse inspector"},
+    "bounds_kpi_total": {"zh": "规则总数", "en": "Total Rules"},
+    "bounds_kpi_core": {"zh": "核心射频", "en": "Core RF"},
+    "bounds_kpi_sys": {"zh": "系统链路", "en": "RF System"},
+    "bounds_help": {
+        "zh": "每条规则均带 Assumptions-as-Code 前置守卫，前提未满足时返回「暂不适用」避免误判。",
+        "en": (
+            "Every bound enforces Assumptions-as-Code guards "
+            "and returns OOS instead of false positives."
+        ),
+    },
+    "btab_stab": {"zh": "稳定性与增益", "en": "Stability & Gain"},
+    "btab_lmatch": {"zh": "L 型匹配综合", "en": "L-Match Synth"},
+    "ovl_stab": {"zh": "稳定圆", "en": "Stability Circles"},
+    "ovl_noise": {"zh": "等噪声圆", "en": "NF Circles"},
+    "ovl_q": {"zh": "等 Q 线", "en": "Const-Q"},
+    "imp_title": {"zh": "复阻抗与等效元件", "en": "Impedance & Equivalent"},
+    "btn_to_contract": {"zh": "生成契约并核验", "en": "Verify as Contract"},
+    "btn_export_svg": {"zh": "下载 SVG", "en": "Export SVG"},
+    "stab_title": {
+        "zh": "Edwards-Sinsky 稳定因子 μ / μ' 与增益天花板",
+        "en": "Edwards-Sinsky μ / μ' Stability & Gain Ceilings",
+    },
+    "stab_help": {
+        "zh": (
+            "μ ≥ 1 且 μ' ≥ 1（严格大于 1）为二端口外部无条件稳定充要条件；"
+            "MAG / MSG 与 Mason U 给出无源匹配与理想单向化理论增益上限。"
+        ),
+        "en": (
+            "μ and μ' strictly above 1 guarantee unconditional 2-port stability; "
+            "MAG/MSG and Mason U give exact passive-match and unilateral gain ceilings."
+        ),
+    },
+    "stab_na": {
+        "zh": "仅二端口网络支持稳定因子与 MAG / MSG 分析。",
+        "en": "Stability & gain ceilings apply to 2-port networks only.",
+    },
+    "lm_title": {
+        "zh": "L 型无耗阻抗匹配综合（Pozar §5.2）",
+        "en": "L-Section Lossless Matching (Pozar §5.2)",
+    },
+    "lm_help": {
+        "zh": (
+            "读取实测 S11(f0) 复阻抗，纯解析求解全部可行二元件 L 型拓扑，"
+            "绘制 Smith 圆图轨迹并计算精确宽带匹配前后回波损耗。"
+        ),
+        "en": (
+            "Reads measured S11(f0), synthesizes exact 2-element L-networks, "
+            "plots Smith trajectories, and computes broadband matched S11."
+        ),
+    },
+    "lm_freq_lbl": {"zh": "目标匹配频率 (GHz)", "en": "Target Freq (GHz)"},
+    "lm_btn_run": {"zh": "综合匹配网络", "en": "Synthesize"},
+    "lm_pick_sol": {"zh": "选择拓扑方案", "en": "Select Topology"},
+    "lm_before": {"zh": "匹配前 S11", "en": "Before S11"},
+    "lm_after": {"zh": "匹配后 S11", "en": "After S11"},
+    "lm_smith_t": {"zh": "匹配轨迹（Smith 圆图）", "en": "Matching Trajectory (Smith)"},
+    "lm_sweep_t": {"zh": "匹配前后宽带 S11 对比", "en": "Broadband Before / After S11"},
+    "lm_q_lbl": {"zh": "有载 Q", "en": "Loaded Q"},
+    "lm_bw_lbl": {"zh": "-10 dB 带宽", "en": "-10 dB BW"},
+    "bounds_assumptions": {"zh": "已核验前置假设", "en": "Verified Assumptions"},
+    "bounds_design_pt": {"zh": "当前设计点", "en": "Design Point"},
+    "bounds_pareto_count": {"zh": "含权衡曲线", "en": "Pareto Curves"},
+    "cmp_pair_lbl": {"zh": "查看端口对", "en": "Port Pair"},
+    "cmp_matrix_t": {"zh": "全矩阵端口对偏差汇总", "en": "Per-Pair Discrepancy Matrix"},
+    "cmp_delay_lbl": {"zh": "估计参考面时延偏移", "en": "Est. Port Delay Offset"},
+    "th_pair": {"zh": "端口对", "en": "Pair"},
+    "th_max_diff": {"zh": "最大幅差", "en": "Max |ΔdB|"},
+    "th_rms_diff": {"zh": "均方根差", "en": "RMS ΔdB"},
+    "th_phase_diff": {"zh": "最大相差", "en": "Max Δ°"},
+    "cnt_tab_single": {"zh": "单文件 YAML 核验", "en": "Single-File YAML"},
+    "cnt_tab_batch": {"zh": "多工艺角批验与良率", "en": "Corner Yield Batch"},
+    "mask_add_title": {"zh": "快速添加频段掩模", "en": "Visual Mask Builder"},
+    "mask_add_btn": {"zh": "+ 添加并核验", "en": "+ Add & Verify"},
+    "batch_demo_btn": {
+        "zh": "载入 6 工艺角微带模型族",
+        "en": "Load 6-Corner Microstrip",
+    },
+    "batch_pvt20_btn": {
+        "zh": "载入 20 工艺角 5G 滤波器族",
+        "en": "Load 20-Corner 5G BPF",
+    },
+    "batch_drop_t": {
+        "zh": "拖入或多个选择本地工艺角 .sNp 文件",
+        "en": "Drop or select multiple corner .sNp files",
+    },
+    "batch_kpi_yield": {"zh": "批验良率", "en": "Yield"},
+    "batch_kpi_lcb": {"zh": "95% 置信下界", "en": "LCB95"},
+    "batch_kpi_cpk": {"zh": "制程能力 Cpk", "en": "Cpk"},
+    "batch_kpi_worst": {"zh": "最差裕度", "en": "Worst Margin"},
+    "batch_cloud_t": {"zh": "多工艺角包络叠加与禁区掩模", "en": "Corner Envelope & Masks"},
+    "batch_table_t": {"zh": "逐工艺角核验明细", "en": "Per-Corner Results"},
+    "th_corner": {"zh": "工艺角文件", "en": "Corner"},
+    "th_worst_mgn": {"zh": "最差裕度", "en": "Worst Margin"},
+    "batch_empty": {
+        "zh": "点击上方加载 6/20 工艺角示例，或拖入本地多份工艺角 .sNp 文件。",
+        "en": "Load a 6/20-corner demo above or drop local corner .sNp files.",
+    },
+    # Toasts
+    "toast_loaded": {"zh": "已完成体检", "en": "Inspection complete"},
+    "toast_mem_pinned": {"zh": "已保存记忆迹线", "en": "Memory trace pinned"},
+    "toast_mem_cleared": {"zh": "已清除记忆迹线", "en": "Memory trace cleared"},
+    "toast_exported": {"zh": "文件已生成并下载", "en": "Export downloaded"},
+    "toast_copied": {"zh": "已复制到剪贴板", "en": "Copied to clipboard"},
+    "toast_need_file": {"zh": "请先加载一个样本文件", "en": "Load a specimen first"},
+    "toast_need_pair": {"zh": "请同时指定基准和对比文件", "en": "Select both files first"},
+    "toast_bad_json": {"zh": "JSON 格式有误", "en": "Invalid JSON syntax"},
+    "toast_loading": {"zh": "正在计算…", "en": "Computing…"},
+}
+
+CHECK_LABELS: dict[str, dict[str, str]] = {
+    "checks.forensics.integrity": {"zh": "数据完整性", "en": "Data Integrity"},
+    "checks.forensics.passivity": {"zh": "无源性检验", "en": "Passivity"},
+    "checks.forensics.reciprocity": {"zh": "互易性检验", "en": "Reciprocity"},
+    "checks.causality": {"zh": "因果性检验", "en": "Causality"},
+    "checks.undersampling": {"zh": "欠采样检测", "en": "Undersampling"},
+    "checks.tdr": {"zh": "TDR 阻抗分析", "en": "TDR Impedance"},
+}
+
+GLOSSARY: list[dict[str, str]] = [
+    {
+        "term_zh": "S11（回波损耗 / 反射）",
+        "term_en": "S11 (Return Loss)",
+        "desc_zh": "信号打到端口 1 后被反射回来的比例；越负（如 -15 dB）匹配越好。",
+        "desc_en": "Power reflected at port 1; more negative (e.g. -15 dB) means better match.",
+    },
+    {
+        "term_zh": "S21（插入损耗 / 增益）",
+        "term_en": "S21 (Insertion Loss / Gain)",
+        "desc_zh": "信号从端口 1 传到端口 2 的大小；无源器件 ≤ 0 dB，放大器大于 0 dB。",
+        "desc_en": "Forward transmission port 1 to 2; ≤ 0 dB passive, positive for amplifier.",
+    },
+    {
+        "term_zh": "VSWR（电压驻波比）",
+        "term_en": "VSWR",
+        "desc_zh": "衡量匹配好坏的常见指标；1.0 为理想匹配，VSWR ≤ 2.0 约对应 S11 ≤ -9.5 dB。",
+        "desc_en": "Match quality ratio; 1.0 ideal, ≤ 2.0 corresponds roughly to S11 ≤ -9.5 dB.",
+    },
+    {
+        "term_zh": "Smith 圆图",
+        "term_en": "Smith Chart",
+        "desc_zh": "把复数反射系数画在单位圆内的经典工具；越靠近圆心代表阻抗越接近 50 Ω。",
+        "desc_en": "Complex reflection chart; closer to the center means closer to 50 Ohm.",
+    },
+    {
+        "term_zh": "无源性（Passivity）",
+        "term_en": "Passivity",
+        "desc_zh": "无源器件不能凭空产生能量（最大奇异值 ≤ 1）。若异常大于 1，常见于网格未收敛。",
+        "desc_en": "Passive networks cannot create power (sigma_max ≤ 1).",
+    },
+    {
+        "term_zh": "互易性（Reciprocity）",
+        "term_en": "Reciprocity",
+        "desc_zh": "常规无源对称介质网络满足 S = S^T；铁氧体隔离器、环形器和放大器除外。",
+        "desc_en": "Standard passive media obey S = S^T (isolators/circulators/amps exempt).",
+    },
+    {
+        "term_zh": "因果性（Causality）",
+        "term_en": "Causality",
+        "desc_zh": "响应不能早于激励出现；带宽过窄时本工具会诚实标为「暂不适用」而不是误报。",
+        "desc_en": "Output cannot precede input; narrow sweeps return OOS instead of guessing.",
+    },
+    {
+        "term_zh": "TDR（时域反射阻抗）",
+        "term_en": "TDR (Step Impedance)",
+        "desc_zh": "把频域 S11 变换到时域，直观看出传输线上哪里阻抗突变或接触不良。",
+        "desc_en": "Transforms S11 to time domain to spot impedance discontinuities.",
+    },
+    {
+        "term_zh": "混合模（SDD / SCD）",
+        "term_en": "Mixed-Mode (SDD / SCD)",
+        "desc_zh": "高速差分 4 端口指标：SDD21 是差模传输，SCD21 衡量有多少信号串成了共模干扰。",
+        "desc_en": "4-port differential metric: SDD21 is thru, SCD21 measures mode conversion.",
+    },
+    {
+        "term_zh": "Doherty 回退效率",
+        "term_en": "Doherty Back-Off Efficiency",
+        "desc_zh": "主/辅功放负载调制在 6 dB 回退处维持 78.54% 理想峰值效率（Raab 1987）。",
+        "desc_en": "Load modulation holds 78.54% ideal drain efficiency at 6 dB output back-off.",
+    },
+    {
+        "term_zh": "Fraunhofer 远场距离",
+        "term_en": "Fraunhofer Far-Field",
+        "desc_zh": "口径天线暗室远场判定门限 2D²/λ，保证中心与边缘球面波相位差 ≤ 22.5°。",
+        "desc_en": "2D²/λ criterion keeping spherical wavefront phase taper ≤ 22.5°.",
+    },
+    {
+        "term_zh": "暂不适用（Out of Scope）",
+        "term_en": "Out of Scope",
+        "desc_zh": "当数据缺少必要前提或带宽不足时主动弃权，宁可不判也不制造误杀。",
+        "desc_en": "Honest abstention when required physical assumptions or bandwidth are missing.",
+    },
+]
+
+RCA_LABELS: dict[str, dict[str, Any]] = {
+    "PASSIVITY_VNA_RIPPLE": {
+        "summary_zh": "VNA 实测存在轻微无源性越界波动",
+        "summary_en": "Minor VNA passivity ripple slightly above unity.",
+        "actions_zh": [
+            "复测前先核查 SOLT/TRL 校准件与测试线缆漂移。",
+            "切勿静默执行 Enforce Passivity 掩盖夹具误差。",
+        ],
+        "actions_en": [
+            "Verify SOLT/TRL calibration kit and cable drift before re-measuring.",
+            "Do NOT silently enforce passivity to mask fixture errors.",
+        ],
+    },
+    "PASSIVITY_UNCONVERGED_MESH": {
+        "summary_zh": "检测到能量大于 1，违背无源能量守恒",
+        "summary_en": "Artificial power gain violates passive energy conservation.",
+        "actions_zh": [
+            "若该器件是有源放大器/振荡器，请在契约中设置 device.passive: false。",
+            "否则请加密电磁网格 Delta-S 并排查端口/边界反射。",
+        ],
+        "actions_en": [
+            "If this is an active amplifier/oscillator, set device.passive: false.",
+            "Otherwise tighten EM mesh Delta-S and inspect port/boundary reflections.",
+        ],
+    },
+    "BANDWIDTH_TOO_NARROW_CAUSALITY": {
+        "summary_zh": "扫频带宽过窄，无法得出确定的因果性结论",
+        "summary_en": "Bandwidth too narrow for conclusive FDR causality check.",
+        "actions_zh": [
+            "将扫频范围向低频 DC 方向和/或更高 f_max 延伸后再做因果签核。",
+        ],
+        "actions_en": [
+            "Extend sweep closer to DC and/or higher f_max for rigorous causality signoff.",
+        ],
+    },
+    "NON_CAUSAL_TDR_PRECURSOR": {
+        "summary_zh": "色散或因果拟合残差超出容差门限",
+        "summary_en": "Dispersion / causality residual exceeded tolerance.",
+        "actions_zh": [
+            "在电磁求解器中开启因果介质模型（如 Djordjevic-Sarkar）。",
+            "检查插值扫频 / 快速扫频精度及低频覆盖情况。",
+        ],
+        "actions_en": [
+            "Enable causal dielectric materials (Djordjevic-Sarkar) in the EM solver.",
+            "Check interpolation/fast-sweep accuracy and low-frequency DC coverage.",
+        ],
+    },
+    "UNDERSAMPLED_HIDDEN_RESONANCE": {
+        "summary_zh": "扫频步长可能跳过尖锐谐振峰或产生相位混叠",
+        "summary_en": "Sweep grid may skip a sharp resonance or alias phase delay.",
+        "actions_zh": [
+            "在告警频点附近加密频率步长（推荐使用自适应扫频）。",
+        ],
+        "actions_en": [
+            "Refine frequency step around the flagged frequency (use adaptive sweep).",
+        ],
+    },
+    "HARD_PHYSICS_BOUND_VIOLATION": {
+        "summary_zh": "目标规格超出物理极限红线",
+        "summary_en": "Target spec exceeds a hard physical bound.",
+        "actions_zh": [
+            "放宽目标指标，或调整器件拓扑/尺寸/带宽预算。",
+        ],
+        "actions_en": [
+            "Relax target spec or revise device topology/volume/bandwidth budget.",
+        ],
+    },
+    "DUAL_SOLVER_PORT_DELAY_OR_FLIP": {
+        "summary_zh": "主/次求解器结果偏差超出容差范围",
+        "summary_en": "Primary and secondary solvers diverge beyond tolerance.",
+        "actions_zh": [
+            "核查端口去嵌参考面、网格收敛性及介质参数设置。",
+        ],
+        "actions_en": [
+            "Audit port de-embedding planes, mesh convergence, and dielectric models.",
+        ],
+    },
+    "MASK_SPEC_MARGIN_DEFICIT": {
+        "summary_zh": "部分规格掩模未达标，存在负安全裕度",
+        "summary_en": "One or more declarative spec masks failed with negative margin.",
+        "actions_zh": [
+            "优先调整最差频点附近的几何尺寸或匹配网络以恢复裕度。",
+        ],
+        "actions_en": [
+            "Tune geometry or matching around the worst failing band to recover margin.",
+        ],
+    },
+}

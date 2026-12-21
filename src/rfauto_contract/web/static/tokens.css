@@ -1,0 +1,125 @@
+/* rfauto · Contract v0.9.0 — Strictly TWO Canonical Family Styles
+ * 1:1 aligned with rfauto /next/ (Loop Bench v3.1) tokens.css
+ * 1. Bench Dark (default)
+ * 2. Lab Paper  (light daylight/print)
+ */
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #0B0F16;
+  --surface: #121924;
+  --raised: #1A2331;
+  --overlay: #222D3E;
+  --plot: #070A10;
+  --substrate: #0F2019;
+  --track: #1D2736;
+  --border: #232E3E;
+  --border-strong: #34435A;
+  --bezel: #2B384B;
+  --bezel-active: #4D9DFF;
+  --grid: #141C28;
+  --grid-major: #1D2736;
+  --t1: #EEF3F9;
+  --t2: #A9B6C8;
+  --t3: #8C9BB1;
+  --copper: #F0A868;
+  --copper-dim: #8A5A36;
+  --copper-soft: rgba(240, 168, 104, 0.10);
+  --copper-line: rgba(240, 168, 104, 0.36);
+  --int: #4D9DFF;
+  --int-soft: rgba(77, 157, 255, 0.12);
+  --int-line: rgba(77, 157, 255, 0.36);
+  --int-ink: #0B0F16;
+  --pass: #3DD68C;
+  --fail: #FF6B7A;
+  --partial: #F5B942;
+  --undec: #A99CFA;
+  --led-ok: #3DD68C;
+  --led-warn: #F5B942;
+  --led-fail: #FF6B7A;
+  --led-idle: #7A8AA0;
+  --s11: #F7E54A;
+  --s22: #FF8A4C;
+  --s33: #EA93CB;
+  --s21: #5CBCF5;
+  --s12: #7BA6FF;
+  --s31: #27D3A6;
+  --noise: #EA93CB;
+  --scrim: rgba(4, 7, 11, 0.72);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.42), 0 16px 40px rgba(0, 0, 0, 0.58);
+}
+
+[data-theme="light"],
+[data-theme="paper"] {
+  color-scheme: light;
+  --canvas: #F1F3F6;
+  --surface: #FFFFFF;
+  --raised: #F5F7FA;
+  --overlay: #FFFFFF;
+  --plot: #FFFFFF;
+  --substrate: #E6F0EA;
+  --track: #E3E8EF;
+  --border: #DFE5EC;
+  --border-strong: #C2CCD8;
+  --bezel: #D4DCE6;
+  --bezel-active: #1565D8;
+  --grid: #EDF1F5;
+  --grid-major: #DCE3EB;
+  --t1: #0F141B;
+  --t2: #48546A;
+  --t3: #5E6B79;
+  --copper: #9A5019;
+  --copper-dim: #CFA27C;
+  --copper-soft: rgba(154, 80, 25, 0.08);
+  --copper-line: rgba(154, 80, 25, 0.34);
+  --int: #1565D8;
+  --int-soft: rgba(21, 101, 216, 0.08);
+  --int-line: rgba(21, 101, 216, 0.32);
+  --int-ink: #FFFFFF;
+  --pass: #0B6E46;
+  --fail: #C62839;
+  --partial: #8A5A00;
+  --undec: #5F47C4;
+  --led-ok: #0B6E46;
+  --led-warn: #8A5A00;
+  --led-fail: #C62839;
+  --led-idle: #6B7888;
+  --s11: #8A7600;
+  --s22: #D25A00;
+  --s33: #AD4F88;
+  --s21: #1B82C2;
+  --s12: #006DAA;
+  --s31: #007C5C;
+  --noise: #8F4B87;
+  --scrim: rgba(27, 36, 48, 0.42);
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 14px 36px rgba(16, 24, 40, 0.16);
+}
+
+:root {
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --fs-2xs: 11px;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 20px;
+  --fs-2xl: 24px;
+  --fs-3xl: 28px;
+  --font-ui: "Inter", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", "Consolas", ui-monospace, monospace;
+  --font-num: "tnum" 1, "zero" 1;
+  --rd-xs: 4px;
+  --rd-sm: 6px;
+  --rd-md: 8px;
+  --rd-lg: 10px;
+  --rd-pill: 999px;
+  --dur: 140ms;
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+}

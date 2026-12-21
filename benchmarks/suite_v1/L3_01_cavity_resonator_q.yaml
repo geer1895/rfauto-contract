@@ -1,0 +1,20 @@
+schema_version: "0.1"
+name: "L3-01 X-Band Metallic Cavity Resonator Q"
+benchmark:
+  task_id: "rf-bench-l3-01"
+  tier: "L3"
+  prototype_family: "cavity_filter"
+  paper_id: "rfauto-bench:cavity-te101-2026"
+  published_date: "2026-12-01"
+  clarification_addendum: "Air-filled copper TE101 rectangular cavity; surface roughness factor excluded."
+device: {passive: true, reciprocal: true, num_ports: 2, topology_class: filter}
+bounds:
+  q_factor_resonator_cavity:
+    mode: te101_rect
+    a_mm: 22.86
+    b_mm: 10.16
+    d_mm: 22.86
+    target_qu: 4000.0
+specs:
+  - {id: il, metric: s_db, port_out: 2, port_in: 1, band: ["9.2 GHz", "9.4 GHz"], op: ">=", limit: "-1.5 dB"}
+forensics: {check_passivity: true, check_reciprocity: true, check_causality: true, causality_mode: warn}

@@ -1,0 +1,17 @@
+schema_version: "0.1"
+name: "L1-04 3-Port Passive Balun Balance"
+benchmark:
+  task_id: "rf-bench-l1-04"
+  tier: "L1"
+  prototype_family: "balun"
+  mutation_seed: 20260104
+  clarification_addendum: "Target amplitude imbalance <= 0.5 dB, phase imbalance <= 4 deg."
+device: {passive: true, reciprocal: true, num_ports: 3, topology_class: generic}
+bounds:
+  balun_phase_amp_balance:
+    amp_imbalance_db: 0.5
+    phase_imbalance_deg: 4.0
+    target_cmrr_db: 22.0
+specs:
+  - {id: s11, metric: s_db, port_out: 1, port_in: 1, band: ["2.4 GHz", "2.5 GHz"], op: "<=", limit: "-12 dB"}
+forensics: {check_passivity: true, check_reciprocity: true}

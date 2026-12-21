@@ -1,0 +1,19 @@
+schema_version: "0.1"
+name: "L2-02 Sub-6 GHz Low-Noise Amplifier"
+benchmark:
+  task_id: "rf-bench-l2-02"
+  tier: "L2"
+  prototype_family: "lna_stage"
+  clarification_addendum: "Linear small-signal biased 2-port LNA; unconditional stability mu > 1 required."
+device: {passive: false, reciprocal: false, num_ports: 2, topology_class: lna}
+bounds:
+  noise_circles_match:
+    fmin_db: 0.7
+    rn_ohm: 12.0
+    target_nf_db: 1.2
+  stability_circles:
+    require_unconditional: true
+specs:
+  - {id: gain, metric: s_db, port_out: 2, port_in: 1, band: ["3.3 GHz", "3.8 GHz"], op: ">=", limit: "14 dB"}
+  - {id: mu, metric: stability_mu, band: ["3.3 GHz", "3.8 GHz"], op: ">=", limit: 1.0}
+forensics: {check_passivity: false, check_reciprocity: false, check_causality: true, causality_mode: warn}

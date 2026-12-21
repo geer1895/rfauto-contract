@@ -1,0 +1,298 @@
+"""ContractRunner orchestrating Bounds -> Forensics -> Specs -> Corners -> Arbitration."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from rfauto_contract.bounds.registry import BoundRegistry, create_default_bound_registry
+from rfauto_contract.checks.arbitration import arbitrate_solvers
+from rfauto_contract.checks.forensics import ForensicsCheck
+from rfauto_contract.checks.mask_assertions import evaluate_spec_rule
+from rfauto_contract.checks.registry import CheckRegistry, create_default_check_registry
+from rfauto_contract.core.enums import CheckStatus, VerdictTier
+from rfauto_contract.core.models import (
+    CheckResult,
+    ContractReport,
+    ContractSpec,
+    NetworkData,
+)
+from rfauto_contract.io.contract_loader import (
+    LoadedContract,
+    compute_contract_sha256,
+    load_contract,
+    resolve_glob_paths,
+)
+from rfauto_contract.io.touchstone import TouchstoneLoadError, load_touchstone
+
+
+def _summarize_report(
+    spec: ContractSpec,
+    results: list[CheckResult],
+    *,
+    contract_sha256: str | None = None,
+) -> ContractReport:
+    from rfauto_contract.benchmark.scoring import compute_rlvr_reward
+
+    has_hard = any(
+        r.tier == VerdictTier.HARD_VIOLATION and r.status == CheckStatus.FAIL
+        for r in results
+    )
+    has_fail = any(r.status in (CheckStatus.FAIL, CheckStatus.ERROR) for r in results)
+    has_warn = any(r.status == CheckStatus.WARN for r in results)
+
+    if has_hard:
+        overall = CheckStatus.FAIL
+        exit_code = 2
+    elif has_fail:
+        overall = CheckStatus.FAIL
+        exit_code = 1
+    elif has_warn:
+        overall = CheckStatus.WARN
+        exit_code = 0
+    else:
+        overall = CheckStatus.PASS
+        exit_code = 0
+
+    spec_margins = [r.margin for r in results if r.category == "spec" and r.margin is not None]
+    worst_spec_margin = min(spec_margins) if spec_margins else None
+
+    corner_res = [
+        r for r in results if r.rule_id == "checks.corners.yield" and r.measured is not None
+    ]
+    corner_yield = corner_res[0].measured if corner_res else None
+
+    forensics_clean = all(
+        r.status != CheckStatus.FAIL
+        for r in results
+        if r.category == "forensics"
+    )
+
+    draft = ContractReport(
+        schema_version=spec.schema_version,
+        contract_name=spec.name,
+        contract_sha256=contract_sha256,
+        task_id=spec.benchmark.task_id if spec.benchmark is not None else None,
+        overall_status=overall,
+        exit_code=exit_code,
+        has_hard_violation=has_hard,
+        worst_spec_margin=worst_spec_margin,
+        corner_yield=corner_yield,
+        forensics_clean=forensics_clean,
+        results=results,
+    )
+    reward = compute_rlvr_reward(draft)
+    return draft.model_copy(update={"rlvr_reward": reward})
+
+
+def diff_networks(
+    base: NetworkData,
+    candidate: NetworkData,
+    spec: ContractSpec | None = None,
+) -> dict[str, Any]:
+    """Produce a structured semantic diff between two S-parameter networks."""
+    arb = arbitrate_solvers(base, candidate)
+    spec_deltas: list[dict[str, Any]] = []
+    if spec is not None:
+        for rule in spec.specs:
+            r_base = evaluate_spec_rule(base, rule)
+            r_cand = evaluate_spec_rule(candidate, rule)
+            delta = (
+                (r_cand.margin - r_base.margin)
+                if (r_base.margin is not None and r_cand.margin is not None)
+                else None
+            )
+            spec_deltas.append(
+                {
+                    "rule_id": rule.id,
+                    "base_status": r_base.status.value,
+                    "candidate_status": r_cand.status.value,
+                    "base_margin": r_base.margin,
+                    "candidate_margin": r_cand.margin,
+                    "margin_delta": delta,
+                    "units": r_cand.units or r_base.units,
+                    "regressed": bool(delta is not None and delta < -1e-9),
+                    "improved": bool(delta is not None and delta > 1e-9),
+                }
+            )
+
+    f_lo = max(float(base.freq_hz[0]), float(candidate.freq_hz[0]))
+    f_hi = min(float(base.freq_hz[-1]), float(candidate.freq_hz[-1]))
+    mean_mag_diff_db = None
+    if f_lo < f_hi and base.n_ports == candidate.n_ports and base.is_finite and candidate.is_finite:
+        common = base.freq_hz[(base.freq_hz >= f_lo) & (base.freq_hz <= f_hi)]
+        if common.size >= 2:
+            mask_b = (base.freq_hz >= f_lo) & (base.freq_hz <= f_hi)
+            m1 = 20.0 * np.log10(np.maximum(np.abs(base.s[mask_b]), 1e-15))
+            c_idx = np.searchsorted(candidate.freq_hz, common)
+            c_idx = np.clip(c_idx, 0, candidate.n_freqs - 1)
+            m2 = 20.0 * np.log10(np.maximum(np.abs(candidate.s[c_idx]), 1e-15))
+            mean_mag_diff_db = float(np.mean(np.abs(m1 - m2)))
+
+    return {
+        "base": str(base.source_path) if base.source_path else base.name,
+        "candidate": str(candidate.source_path) if candidate.source_path else candidate.name,
+        "overlap_max_mag_diff_db": arb.details.get("max_mag_diff_db"),
+        "overlap_mean_mag_diff_db": mean_mag_diff_db,
+        "overlap_complex_rel_err": arb.details.get("max_complex_rel_err"),
+        "center_freq_shift_hz": arb.details.get("center_freq_shift_hz"),
+        "z0_mismatch": arb.details.get("z0_mismatch", False),
+        "spec_deltas": spec_deltas,
+        "any_regression": any(bool(d["regressed"]) for d in spec_deltas),
+    }
+
+
+class ContractRunner:
+    """Deterministic orchestrator consuming ContractSpec + static artifacts (zero solver/LLM)."""
+
+    def __init__(
+        self,
+        *,
+        bound_registry: BoundRegistry | None = None,
+        check_registry: CheckRegistry | None = None,
+    ) -> None:
+        self.bound_registry = bound_registry or create_default_bound_registry()
+        self.check_registry = check_registry or create_default_check_registry()
+
+    def run_in_memory(
+        self,
+        spec: ContractSpec,
+        *,
+        base_dir: Path | None = None,
+        nominal: NetworkData | None = None,
+        secondary: NetworkData | None = None,
+        corners: list[NetworkData] | None = None,
+        bounds_only: bool = False,
+        contract_sha256: str | None = None,
+        measured_mask: np.ndarray | None = None,
+    ) -> ContractReport:
+        """Run contract verification on already-loaded NetworkData objects."""
+        anchor = (base_dir if base_dir is not None else Path.cwd()).resolve()
+        results: list[CheckResult] = self.bound_registry.evaluate_all(spec, anchor)
+        if not bounds_only:
+            for check in self.check_registry.list_rules():
+                if isinstance(check, ForensicsCheck):
+                    results.extend(
+                        check.evaluate(
+                            spec,
+                            nominal,
+                            secondary=secondary,
+                            corners=corners,
+                            measured_mask=measured_mask,
+                        )
+                    )
+                else:
+                    results.extend(
+                        check.evaluate(spec, nominal, secondary=secondary, corners=corners)
+                    )
+        report = _summarize_report(spec, results, contract_sha256=contract_sha256)
+        from rfauto_contract.services.root_cause import summarize_root_causes
+
+        report.metadata["root_causes"] = summarize_root_causes(report)
+        return report
+
+    def run_loaded(
+        self,
+        loaded: LoadedContract,
+        *,
+        bounds_only: bool = False,
+        artifact_overrides: Mapping[str, str | Path | list[str | Path]] | None = None,
+    ) -> ContractReport:
+        """Load referenced artifacts relative to loaded.base_dir and execute all checks."""
+        sha = (
+            compute_contract_sha256(loaded.source_path)
+            if loaded.source_path.exists() and loaded.source_path.is_file()
+            else None
+        )
+        if bounds_only:
+            return self.run_in_memory(
+                loaded.spec,
+                base_dir=loaded.base_dir,
+                bounds_only=True,
+                contract_sha256=sha,
+            )
+
+        overrides = artifact_overrides or {}
+
+        def _load_opt(
+            key: str, default_path: Path | None
+        ) -> tuple[NetworkData | None, CheckResult | None]:
+            raw = overrides.get(key)
+            target: Path | None
+            if raw is not None and not isinstance(raw, list):
+                target = Path(raw).resolve()
+            else:
+                target = default_path
+            if target is None:
+                return None, None
+            try:
+                return load_touchstone(target), None
+            except TouchstoneLoadError as exc:
+                return None, CheckResult(
+                    rule_id=f"io.artifact.{key}",
+                    category="io",
+                    tier=VerdictTier.HARD_VIOLATION,
+                    status=CheckStatus.ERROR,
+                    message=str(exc),
+                )
+
+        load_errors: list[CheckResult] = []
+        nominal, err_nom = _load_opt("nominal", loaded.resolve_nominal_path())
+        if err_nom is not None:
+            load_errors.append(err_nom)
+
+        secondary, err_sec = _load_opt("secondary_solver", loaded.resolve_secondary_path())
+        if err_sec is not None:
+            load_errors.append(err_sec)
+
+        corner_nets: list[NetworkData] = []
+        raw_corners = overrides.get("corners")
+        if isinstance(raw_corners, list):
+            corner_paths = resolve_glob_paths([str(p) for p in raw_corners], loaded.base_dir)
+        else:
+            corner_paths = loaded.resolve_corner_paths()
+
+        for c_path in corner_paths:
+            try:
+                corner_nets.append(load_touchstone(c_path))
+            except TouchstoneLoadError as exc:
+                load_errors.append(
+                    CheckResult(
+                        rule_id=f"io.artifact.corner.{c_path.name}",
+                        category="io",
+                        tier=VerdictTier.SPEC_ASSERTION,
+                        status=CheckStatus.ERROR,
+                        message=str(exc),
+                    )
+                )
+
+        report = self.run_in_memory(
+            loaded.spec,
+            base_dir=loaded.base_dir,
+            nominal=nominal,
+            secondary=secondary,
+            corners=corner_nets or None,
+            bounds_only=False,
+            contract_sha256=sha,
+        )
+        if load_errors:
+            return _summarize_report(
+                loaded.spec, [*report.results, *load_errors], contract_sha256=sha
+            )
+        return report
+
+    def run_file(
+        self,
+        contract_path: str | Path,
+        *,
+        bounds_only: bool = False,
+        artifact_overrides: Mapping[str, str | Path | list[str | Path]] | None = None,
+    ) -> ContractReport:
+        """Load a YAML contract file and execute full or bounds-only verification."""
+        loaded = load_contract(contract_path)
+        return self.run_loaded(
+            loaded, bounds_only=bounds_only, artifact_overrides=artifact_overrides
+        )

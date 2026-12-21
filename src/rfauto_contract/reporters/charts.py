@@ -1,0 +1,460 @@
+"""Pure-SVG chart renderers & compact JSON series extractor for interactive dashboards."""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+import numpy as np
+
+from rfauto_contract.bounds.active_two_port import compute_two_port_invariants
+from rfauto_contract.bounds.noise_circles import compute_noise_circle
+from rfauto_contract.bounds.stability_circles import compute_stability_circles
+from rfauto_contract.checks.time_domain import compute_tdr_profile
+from rfauto_contract.core.enums import ComparisonOp
+from rfauto_contract.core.models import ContractSpec, NetworkData
+from rfauto_contract.core.units import parse_db
+
+
+def _safe_float(v: object, digits: int = 4) -> float | None:
+    try:
+        fv = float(v)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(fv):
+        return None
+    return round(fv, digits)
+
+
+def render_mask_svg(
+    nominal: NetworkData,
+    spec: ContractSpec | None = None,
+    *,
+    width: int = 720,
+    height: int = 240,
+    include_xmlns: bool = True,
+) -> str:
+    """Render a zero-JS static SVG plot of S-parameters and declarative dB mask boxes."""
+    pad_l, pad_r, pad_t, pad_b = 52, 20, 18, 34
+    pw = width - pad_l - pad_r
+    ph = height - pad_t - pad_b
+
+    f_ghz = nominal.freq_hz / 1e9
+    f_min, f_max = float(f_ghz[0]), float(f_ghz[-1])
+    f_span = max(f_max - f_min, 1e-6)
+    db_min, db_max = -60.0, 5.0
+
+    def _x(f: float) -> float:
+        return pad_l + (f - f_min) / f_span * pw
+
+    def _y(db: float) -> float:
+        clamped = max(db_min, min(db_max, db))
+        return pad_t + (db_max - clamped) / (db_max - db_min) * ph
+
+    xmlns_attr = ' xmlns="http://www.w3.org/2000/svg"' if include_xmlns else ""
+    elems = [
+        f'<svg{xmlns_attr} width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
+        '<rect x="0" y="0" width="100%" height="100%" fill="#ffffff" rx="6"/>',
+        f'<rect x="{pad_l}" y="{pad_t}" width="{pw}" height="{ph}" '
+        'fill="#f8fafc" stroke="#cbd5e1"/>',
+    ]
+
+    for g_db in (-60, -40, -20, -10, 0):
+        yy = _y(float(g_db))
+        elems.append(
+            f'<line x1="{pad_l}" y1="{yy:.1f}" x2="{pad_l + pw}" y2="{yy:.1f}" '
+            f'stroke="#e2e8f0" stroke-dasharray="3,3"/>'
+            f'<text x="{pad_l - 6}" y="{yy + 4:.1f}" font-size="10" '
+            f'text-anchor="end" fill="#475569">{g_db}</text>'
+        )
+
+    if spec is not None:
+        for rule in spec.specs:
+            if rule.metric != "s_db":
+                continue
+            try:
+                fl, fh = rule.band_hz
+                lim = parse_db(rule.limit)
+            except ValueError:
+                continue
+            x1 = _x(max(f_min, fl / 1e9))
+            x2 = _x(min(f_max, fh / 1e9))
+            if x2 <= x1:
+                continue
+            if rule.op in (ComparisonOp.LE, ComparisonOp.LT):
+                y1, y2 = _y(db_max), _y(lim)
+            else:
+                y1, y2 = _y(lim), _y(db_min)
+            elems.append(
+                f'<rect x="{x1:.1f}" y="{y1:.1f}" width="{x2 - x1:.1f}" '
+                f'height="{max(y2 - y1, 1.0):.1f}" fill="#ef4444" fill-opacity="0.16" '
+                'stroke="#dc2626" stroke-width="0.8"/>'
+            )
+
+    traces: list[tuple[int, int, str]] = [(0, 0, "#475569")]
+    if nominal.n_ports >= 2:
+        traces.append((1, 0, "#2563eb"))
+    for i, j, color in traces:
+        mag_db = 20.0 * np.log10(np.maximum(np.abs(nominal.s[:, i, j]), 1e-15))
+        pts = " ".join(
+            f"{_x(float(fg)):.1f},{_y(float(db)):.1f}"
+            for fg, db in zip(f_ghz, mag_db, strict=False)
+        )
+        elems.append(f'<polyline fill="none" stroke="{color}" stroke-width="1.8" points="{pts}"/>')
+
+    elems.append(
+        f'<text x="{pad_l}" y="{height - 10}" font-size="10" fill="#475569">'
+        f"{f_min:.2f} GHz</text>"
+        f'<text x="{pad_l + pw}" y="{height - 10}" font-size="10" text-anchor="end" '
+        f'fill="#475569">{f_max:.2f} GHz</text>'
+    )
+    elems.append("</svg>")
+    return "".join(elems)
+
+
+def render_smith_svg(
+    nominal: NetworkData,
+    *,
+    size: int = 240,
+    include_xmlns: bool = True,
+) -> str:
+    """Render a zero-JS pure-SVG Smith Chart with S11 trace, VSWR=2 circle & optional Gamma_opt."""
+    cx = size / 2.0
+    cy = size / 2.0
+    rad = size * 0.42
+
+    def _px(g: complex) -> tuple[float, float]:
+        return cx + g.real * rad, cy - g.imag * rad
+
+    xmlns_attr = ' xmlns="http://www.w3.org/2000/svg"' if include_xmlns else ""
+    elems = [
+        f'<svg{xmlns_attr} width="{size}" height="{size}" viewBox="0 0 {size} {size}">',
+        '<rect x="0" y="0" width="100%" height="100%" fill="#ffffff" rx="6"/>',
+        f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{rad:.1f}" '
+        'fill="#f8fafc" stroke="#334155" stroke-width="1.3"/>',
+        f'<line x1="{cx - rad:.1f}" y1="{cy:.1f}" x2="{cx + rad:.1f}" y2="{cy:.1f}" '
+        'stroke="#cbd5e1" stroke-width="0.9"/>',
+    ]
+    for r_val in (0.2, 0.5, 1.0, 2.0, 5.0):
+        ccx = cx + (r_val / (1.0 + r_val)) * rad
+        cr = (1.0 / (1.0 + r_val)) * rad
+        elems.append(
+            f'<circle cx="{ccx:.1f}" cy="{cy:.1f}" r="{cr:.1f}" '
+            'fill="none" stroke="#e2e8f0" stroke-width="0.8"/>'
+        )
+    elems.append(
+        f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{rad / 3.0:.1f}" '
+        'fill="none" stroke="#f59e0b" stroke-width="0.9" stroke-dasharray="3,2"/>'
+    )
+    pts_list: list[str] = []
+    for g in nominal.s[:, 0, 0]:
+        gm = complex(g)
+        if abs(gm) > 1.05:
+            gm = gm / abs(gm) * 1.05
+        px, py = _px(gm)
+        pts_list.append(f"{px:.1f},{py:.1f}")
+    elems.append(
+        f'<polyline fill="none" stroke="#2563eb" stroke-width="1.8" '
+        f'points="{" ".join(pts_list)}"/>'
+    )
+    if nominal.noise is not None:
+        g_pts = []
+        for g in nominal.noise.gamma_opt:
+            gm = complex(g)
+            if abs(gm) <= 1.0:
+                px, py = _px(gm)
+                g_pts.append(f"{px:.1f},{py:.1f}")
+        if g_pts:
+            elems.append(
+                f'<polyline fill="none" stroke="#16a34a" stroke-width="1.4" '
+                f'stroke-dasharray="2,2" points="{" ".join(g_pts)}"/>'
+            )
+    elems.append(
+        f'<text x="{cx:.1f}" y="{size - 8}" font-size="10" text-anchor="middle" '
+        'fill="#475569">Smith Chart (S11, VSWR=2)</text>'
+    )
+    elems.append("</svg>")
+    return "".join(elems)
+
+
+def render_tdr_svg(
+    nominal: NetworkData,
+    *,
+    width: int = 440,
+    height: int = 240,
+    z_ref: float = 50.0,
+    include_xmlns: bool = True,
+) -> str:
+    """Render a zero-JS pure-SVG TDR step impedance Z(t) profile."""
+    xmlns_attr = ' xmlns="http://www.w3.org/2000/svg"' if include_xmlns else ""
+    if nominal.n_freqs < 8 or not nominal.is_finite or not nominal.is_freq_strictly_ascending:
+        return (
+            f'<svg{xmlns_attr} width="{width}" height="{height}" viewBox="0 0 {width} {height}">'
+            '<rect width="100%" height="100%" fill="#f8fafc" rx="6"/>'
+            f'<text x="{width/2:.0f}" y="{height/2:.0f}" font-size="11" '
+            'text-anchor="middle" fill="#64748b">TDR unavailable (&lt;8 pts)</text></svg>'
+        )
+    prof = compute_tdr_profile(nominal, port=1, z_ref=z_ref)
+    t_ps = prof.time_s * 1e12
+    t_hi = max(float(t_ps[-1]) * 0.5, 200.0)
+    mask = (t_ps >= -0.1 * t_hi) & (t_ps <= t_hi)
+    tv = t_ps[mask]
+    zv = np.clip(prof.z_ohm[mask], 0.0, 200.0)
+    if tv.size < 2:
+        tv = t_ps
+        zv = np.clip(prof.z_ohm, 0.0, 200.0)
+
+    pad_l, pad_r, pad_t, pad_b = 46, 16, 18, 32
+    pw, ph = width - pad_l - pad_r, height - pad_t - pad_b
+    t_lo, t_max = float(tv[0]), max(float(tv[-1]), float(tv[0]) + 1.0)
+    z_lo, z_hi = max(0.0, min(20.0, float(np.min(zv)) - 5.0)), max(
+        100.0, min(200.0, float(np.max(zv)) + 5.0)
+    )
+
+    def _x(t: float) -> float:
+        return pad_l + (t - t_lo) / (t_max - t_lo) * pw
+
+    def _y(z: float) -> float:
+        return pad_t + (z_hi - z) / max(z_hi - z_lo, 1.0) * ph
+
+    elems = [
+        f'<svg{xmlns_attr} width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
+        '<rect x="0" y="0" width="100%" height="100%" fill="#ffffff" rx="6"/>',
+        f'<rect x="{pad_l}" y="{pad_t}" width="{pw}" height="{ph}" '
+        'fill="#f8fafc" stroke="#cbd5e1"/>',
+        f'<line x1="{pad_l}" y1="{_y(z_ref):.1f}" x2="{pad_l + pw}" y2="{_y(z_ref):.1f}" '
+        'stroke="#f59e0b" stroke-dasharray="4,3" stroke-width="1"/>',
+        f'<text x="{pad_l - 6}" y="{_y(z_ref) + 4:.1f}" font-size="10" '
+        f'text-anchor="end" fill="#b45309">{z_ref:.0f}Ω</text>',
+    ]
+    pts = " ".join(
+        f"{_x(float(tt)):.1f},{_y(float(zz)):.1f}"
+        for tt, zz in zip(tv, zv, strict=False)
+    )
+    elems.append(f'<polyline fill="none" stroke="#0f766e" stroke-width="1.8" points="{pts}"/>')
+    elems.append(
+        f'<text x="{pad_l + pw / 2:.1f}" y="{height - 10}" font-size="10" '
+        'text-anchor="middle" fill="#475569">TDR Impedance Z(t) [ps]</text>'
+    )
+    elems.append("</svg>")
+    return "".join(elems)
+
+
+def extract_interactive_chart_data(
+    nominal: NetworkData,
+    spec: ContractSpec | None = None,
+    *,
+    max_points: int = 300,
+    z_ref: float = 50.0,
+) -> dict[str, Any]:
+    """Emit compact JSON-serializable series for interactive Bode/Smith/TDR hover charts."""
+    n = nominal.n_freqs
+    idx = np.linspace(0, n - 1, min(n, max_points), dtype=int) if n > max_points else np.arange(n)
+    f_ghz = [round(float(x / 1e9), 5) for x in nominal.freq_hz[idx]]
+    s11_arr = nominal.s[idx, 0, 0]
+    s11_db = [round(float(20.0 * np.log10(max(abs(c), 1e-15))), 3) for c in s11_arr]
+    s11_re = [round(float(c.real), 4) for c in s11_arr]
+    s11_im = [round(float(c.imag), 4) for c in s11_arr]
+
+    series: dict[str, Any] = {
+        "n_ports": nominal.n_ports,
+        "z_ref": z_ref,
+        "freq_ghz": f_ghz,
+        "s11_db": s11_db,
+        "s11_re": s11_re,
+        "s11_im": s11_im,
+    }
+    if nominal.n_ports >= 2:
+        s21_arr = nominal.s[idx, 1, 0]
+        series["s21_db"] = [round(float(20.0 * np.log10(max(abs(c), 1e-15))), 3) for c in s21_arr]
+
+    # Rich per-pair traces for arbitrary S_ij switching (mag, phase, group delay, VSWR).
+    n_p = nominal.n_ports
+    pair_list: list[tuple[int, int]] = []
+    if n_p <= 4:
+        for i in range(n_p):
+            for j in range(n_p):
+                pair_list.append((i, j))
+    else:
+        for i in range(min(n_p, 4)):
+            pair_list.append((i, i))
+            for j in range(min(n_p, 4)):
+                if i != j:
+                    pair_list.append((i, j))
+        pair_list = pair_list[:16]
+
+    f_sub = nominal.freq_hz[idx]
+    pairs_map: dict[str, dict[str, Any]] = {}
+    for i, j in pair_list:
+        label = f"S{i + 1}{j + 1}"
+        col = nominal.s[idx, i, j]
+        mag = np.maximum(np.abs(col), 1e-15)
+        phase_rad = np.unwrap(np.angle(col))
+        if f_sub.size >= 2:
+            gd_ns = -np.gradient(phase_rad, 2.0 * np.pi * f_sub) * 1e9
+            gd_vals = [
+                round(float(np.clip(g, -200.0, 200.0)), 3) if np.isfinite(g) else 0.0 for g in gd_ns
+            ]
+        else:
+            gd_vals = [0.0 for _ in range(f_sub.size)]
+        entry: dict[str, Any] = {
+            "mag_db": [round(float(20.0 * np.log10(m)), 3) for m in mag],
+            "phase_deg": [round(float(np.rad2deg(np.angle(c))), 2) for c in col],
+            "gd_ns": gd_vals,
+            "re": [round(float(c.real), 4) for c in col],
+            "im": [round(float(c.imag), 4) for c in col],
+        }
+        if i == j:
+            g_abs = np.minimum(np.abs(col), 0.995)
+            vswr = (1.0 + g_abs) / (1.0 - g_abs)
+            entry["vswr"] = [round(float(min(v, 50.0)), 3) for v in vswr]
+        pairs_map[label] = entry
+    series["pairs"] = pairs_map
+    series["pair_names"] = list(pairs_map.keys())
+
+    # 4-port mixed-mode traces (assuming differential pairs (1,2) and (3,4)).
+    if n_p == 4:
+        sm = nominal.s[idx]
+        sdd11 = 0.5 * (sm[:, 0, 0] - sm[:, 0, 1] - sm[:, 1, 0] + sm[:, 1, 1])
+        sdd21 = 0.5 * (sm[:, 2, 0] - sm[:, 2, 1] - sm[:, 3, 0] + sm[:, 3, 1])
+        sdd22 = 0.5 * (sm[:, 2, 2] - sm[:, 2, 3] - sm[:, 3, 2] + sm[:, 3, 3])
+        scd21 = 0.5 * (sm[:, 2, 0] + sm[:, 2, 1] - sm[:, 3, 0] - sm[:, 3, 1])
+        series["mixed_mode"] = {
+            "sdd11_db": [round(float(20.0 * np.log10(max(abs(c), 1e-15))), 3) for c in sdd11],
+            "sdd21_db": [round(float(20.0 * np.log10(max(abs(c), 1e-15))), 3) for c in sdd21],
+            "sdd22_db": [round(float(20.0 * np.log10(max(abs(c), 1e-15))), 3) for c in sdd22],
+            "scd21_db": [round(float(20.0 * np.log10(max(abs(c), 1e-15))), 3) for c in scd21],
+        }
+
+    if nominal.noise is not None:
+        series["gamma_opt_re"] = [round(float(c.real), 4) for c in nominal.noise.gamma_opt]
+        series["gamma_opt_im"] = [round(float(c.imag), 4) for c in nominal.noise.gamma_opt]
+        series["nfmin_db"] = [round(float(v), 3) for v in nominal.noise.nfmin_db]
+        series["noise"] = {
+            "freq_ghz": [round(float(x / 1e9), 5) for x in nominal.noise.freq_hz],
+            "fmin_db": series["nfmin_db"],
+            "g_opt_re": series["gamma_opt_re"],
+            "g_opt_im": series["gamma_opt_im"],
+        }
+
+    # Exact 2-port stability invariants (Edwards-Sinsky mu/mu', K, MSG, MAG, Mason U)
+    # and Smith Chart stability + constant-NF circles.
+    if n_p == 2 and nominal.is_finite:
+        s_sub = nominal.s[idx]
+        inv = compute_two_port_invariants(s_sub)
+        stab = compute_stability_circles(s_sub)
+        c_s_arr = np.asarray(stab["c_s"], dtype=np.complex128)
+        r_s_arr = np.asarray(stab["r_s"], dtype=np.float64)
+        c_l_arr = np.asarray(stab["c_l"], dtype=np.complex128)
+        r_l_arr = np.asarray(stab["r_l"], dtype=np.float64)
+
+        def _cap_r(val: float) -> float | None:
+            if not math.isfinite(val) or val < 0.0 or val > 50.0:
+                return None
+            return round(float(val), 4)
+
+        def _cap_c(val: float) -> float | None:
+            if not math.isfinite(val) or abs(val) > 50.0:
+                return None
+            return round(float(val), 4)
+
+        series["two_port"] = {
+            "k": [_safe_float(v, 3) for v in inv["k"]],
+            "mu": [_safe_float(v, 3) for v in inv["mu"]],
+            "mu_prime": [_safe_float(v, 3) for v in stab["mu_prime"]],
+            "msg_db": [_safe_float(v, 2) for v in inv["msg_db"]],
+            "mag_db": [_safe_float(v, 2) for v in inv["mag_db"]],
+            "mason_u_db": [_safe_float(v, 2) for v in inv["mason_u_db"]],
+            "stability_circles": {
+                "cs_re": [_cap_c(float(c.real)) for c in c_s_arr],
+                "cs_im": [_cap_c(float(c.imag)) for c in c_s_arr],
+                "rs": [_cap_r(float(r)) for r in r_s_arr],
+                "cl_re": [_cap_c(float(c.real)) for c in c_l_arr],
+                "cl_im": [_cap_c(float(c.imag)) for c in c_l_arr],
+                "rl": [_cap_r(float(r)) for r in r_l_arr],
+                "s11_mag": [_safe_float(abs(c), 4) for c in s_sub[:, 0, 0]],
+                "s22_mag": [_safe_float(abs(c), 4) for c in s_sub[:, 1, 1]],
+            },
+        }
+        if nominal.noise is not None and nominal.noise.nfmin_db.size > 0:
+            nf_obj = nominal.noise
+            nf_circles: list[list[dict[str, float | None]]] = []
+            for f_hz in f_sub:
+                ni = int(np.argmin(np.abs(nf_obj.freq_hz - f_hz)))
+                fmin_val = float(nf_obj.nfmin_db[ni])
+                gopt_val = complex(nf_obj.gamma_opt[ni])
+                rn_val = float(nf_obj.rn_ohm[ni])
+                rings: list[dict[str, float | None]] = []
+                for delta_db in (0.2, 0.5, 1.0):
+                    try:
+                        cf, rf = compute_noise_circle(
+                            fmin_val,
+                            gopt_val,
+                            rn_val,
+                            fmin_val + delta_db,
+                            z0_ohm=nf_obj.z0_ohm,
+                        )
+                        rings.append(
+                            {
+                                "delta_db": delta_db,
+                                "cf_re": _cap_c(float(cf.real)),
+                                "cf_im": _cap_c(float(cf.imag)),
+                                "rf": _cap_r(float(rf)),
+                            }
+                        )
+                    except ValueError:
+                        continue
+                nf_circles.append(rings)
+            series["noise_circles"] = nf_circles
+
+    if 1 <= n_p <= 4 and nominal.is_finite:
+        m_step = max(1, math.ceil(n / 56))
+        m_idx = np.arange(0, n, m_step, dtype=int)
+        if m_idx[-1] != n - 1:
+            m_idx = np.append(m_idx, n - 1)
+        m_cells: list[list[list[float | None]]] = []
+        for i in range(n_p):
+            row: list[list[float | None]] = []
+            for j in range(n_p):
+                mag_arr = 20.0 * np.log10(np.maximum(np.abs(nominal.s[m_idx, i, j]), 1e-12))
+                row.append([_safe_float(v, 2) for v in mag_arr])
+            m_cells.append(row)
+        series["matrix_grid"] = {
+            "n_ports": n_p,
+            "freq_ghz": [round(float(x / 1e9), 4) for x in nominal.freq_hz[m_idx]],
+            "cells": m_cells,
+        }
+
+    masks: list[dict[str, Any]] = []
+    if spec is not None:
+        for r in spec.specs:
+            if r.metric == "s_db":
+                try:
+                    fl, fh = r.band_hz
+                    masks.append(
+                        {
+                            "id": r.id,
+                            "pair": f"S{r.port_out}{r.port_in}",
+                            "f_lo": fl / 1e9,
+                            "f_hi": fh / 1e9,
+                            "op": r.op.value,
+                            "limit_db": parse_db(r.limit),
+                        }
+                    )
+                except ValueError:
+                    continue
+    series["masks"] = masks
+
+    if n >= 8 and nominal.is_finite and nominal.is_freq_strictly_ascending:
+        prof = compute_tdr_profile(nominal, port=1, z_ref=z_ref)
+        t_ps = prof.time_s * 1e12
+        t_hi = max(float(t_ps[-1]) * 0.5, 200.0)
+        m = (t_ps >= -0.1 * t_hi) & (t_ps <= t_hi)
+        tv = t_ps[m]
+        zv = np.clip(prof.z_ohm[m], 0.0, 200.0)
+        if tv.size > 200:
+            sel = np.linspace(0, tv.size - 1, 200, dtype=int)
+            tv, zv = tv[sel], zv[sel]
+        series["tdr_ps"] = [round(float(x), 2) for x in tv]
+        series["tdr_z_ohm"] = [round(float(x), 2) for x in zv]
+    return series

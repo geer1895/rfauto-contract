@@ -1,0 +1,113 @@
+"""RF-Bounds evaluation, Pareto curves & interactive multi-stage cascade waterfall routes."""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+from rfauto_contract.core.models import ContractSpec
+from rfauto_contract.engine.runner import ContractRunner
+from rfauto_contract.services.datasets import DatasetCatalogService
+from rfauto_contract.services.pareto import compute_pareto_curve
+from rfauto_contract.web.routes.common import json_resp
+
+
+def _compute_cascade_waterfall(stages: list[dict[str, Any]], temp_k: float) -> dict[str, Any]:
+    """Compute exact stage-by-stage cumulative Gain, Friis NF, and cascaded IIP3."""
+    cum_g_db = 0.0
+    cum_g_lin = 1.0
+    cum_f_lin = 0.0
+    cum_inv_iip3 = 0.0
+    rows: list[dict[str, Any]] = []
+    for idx, raw in enumerate(stages):
+        name = str(raw.get("name") or f"Stage {idx + 1}")
+        g_db = float(raw.get("gain_db", 0.0))
+        nf_db = float(raw.get("nf_db", 0.0))
+        iip3_dbm = float(raw.get("iip3_dbm", 30.0))
+        for fld, val in (("gain_db", g_db), ("nf_db", nf_db), ("iip3_dbm", iip3_dbm)):
+            if not math.isfinite(val) or val < -200.0 or val > 200.0:
+                raise ValueError(f"Stage {idx + 1} {fld} must be finite within [-200, 200] dB.")
+        g_lin = 10.0 ** (g_db / 10.0)
+        f_lin = 10.0 ** (nf_db / 10.0)
+        iip3_mw = 10.0 ** (iip3_dbm / 10.0)
+        if idx == 0:
+            # Standard Friis / IIP3 cascade initialization at stage 1.
+            cum_f_lin = f_lin
+            cum_inv_iip3 = 1.0 / iip3_mw
+        else:
+            cum_f_lin += (f_lin - 1.0) / max(cum_g_lin, 1e-18)
+            cum_inv_iip3 += cum_g_lin / max(iip3_mw, 1e-18)
+        cum_g_db += g_db
+        cum_g_lin *= g_lin
+        cum_nf_db = 10.0 * math.log10(max(cum_f_lin, 1e-12))
+        cum_iip3_dbm = 10.0 * math.log10(1.0 / max(cum_inv_iip3, 1e-18))
+        rows.append(
+            {
+                "index": idx + 1,
+                "name": name,
+                "gain_db": round(g_db, 2),
+                "nf_db": round(nf_db, 2),
+                "iip3_dbm": round(iip3_dbm, 2),
+                "cum_gain_db": round(cum_g_db, 2),
+                "cum_nf_db": round(cum_nf_db, 2),
+                "cum_iip3_dbm": round(cum_iip3_dbm, 2),
+            }
+        )
+    final = rows[-1] if rows else {}
+    return {
+        "temp_k": temp_k,
+        "total_gain_db": final.get("cum_gain_db", 0.0),
+        "total_nf_db": final.get("cum_nf_db", 0.0),
+        "total_iip3_dbm": final.get("cum_iip3_dbm", 0.0),
+        "stages": rows,
+    }
+
+
+def handle_post_bounds_route(
+    path: str, payload: dict[str, Any], ds_svc: DatasetCatalogService
+) -> tuple[int, str, bytes] | None:
+    if path == "/api/pareto":
+        rule_key = str(payload.get("rule_key") or "").strip()
+        config = payload.get("config") or {}
+        if not rule_key:
+            return json_resp(400, {"error": "Missing required 'rule_key'."})
+        try:
+            curve = compute_pareto_curve(rule_key, config if isinstance(config, dict) else {})
+        except (ValueError, TypeError, ZeroDivisionError, OverflowError) as exc:
+            return json_resp(200, {"rule_key": rule_key, "curve": None, "warning": str(exc)})
+        return json_resp(200, {"rule_key": rule_key, "curve": curve})
+
+    if path == "/api/cascade":
+        raw_stages = payload.get("stages")
+        if not isinstance(raw_stages, list) or not raw_stages:
+            return json_resp(400, {"error": "Provide non-empty 'stages' list."})
+        try:
+            temp_k = float(payload.get("temp_k", 290.0))
+            if not math.isfinite(temp_k) or temp_k <= 0.0:
+                raise ValueError("temp_k must be positive and finite.")
+            out = _compute_cascade_waterfall(raw_stages[:16], temp_k)
+        except (TypeError, ValueError, OverflowError) as exc:
+            return json_resp(422, {"error": str(exc)})
+        return json_resp(200, out)
+
+    if path == "/api/bounds":
+        rule_key = str(payload.get("rule_key") or "").strip()
+        if not rule_key:
+            return json_resp(400, {"error": "Missing required 'rule_key'."})
+        device = payload.get("device") or {"passive": True, "reciprocal": True, "num_ports": 2}
+        config = payload.get("config") or {}
+        try:
+            spec = ContractSpec.model_validate(
+                {
+                    "schema_version": "0.1",
+                    "name": f"Web Bound: {rule_key}",
+                    "device": device,
+                    "bounds": {rule_key: config},
+                }
+            )
+        except Exception as exc:  # noqa: BLE001
+            return json_resp(422, {"error": str(exc)})
+        rep = ContractRunner().run_in_memory(spec, base_dir=ds_svc.datasets_dir, bounds_only=True)
+        return json_resp(200, {"report": rep.model_dump(mode="json")})
+
+    return None

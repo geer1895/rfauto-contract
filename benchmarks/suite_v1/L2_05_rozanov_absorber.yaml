@@ -1,0 +1,20 @@
+schema_version: "0.1"
+name: "L2-05 Metal-Backed Non-Magnetic Absorber"
+benchmark:
+  task_id: "rf-bench-l2-05"
+  tier: "L2"
+  prototype_family: "absorber"
+  clarification_addendum: "Normal incidence, PEC-backed, mu_s=1.0, 4-12 GHz 10 dB RL target."
+device: {passive: true, reciprocal: true, num_ports: 1, topology_class: generic}
+bounds:
+  rozanov_absorber:
+    metal_backed: true
+    normal_incidence: true
+    f_low: "4 GHz"
+    f_high: "12 GHz"
+    thickness: "5 mm"
+    mu_static: 1.0
+    target_rl_db: 10.0
+specs:
+  - {id: refl, metric: s_db, port_out: 1, port_in: 1, band: ["4 GHz", "12 GHz"], op: "<=", limit: "-10 dB"}
+forensics: {check_passivity: true, check_causality: true, causality_mode: warn}

@@ -1,0 +1,17 @@
+schema_version: "0.1"
+name: "L2-03 High-Speed 4-Port Differential Channel"
+benchmark:
+  task_id: "rf-bench-l2-03"
+  tier: "L2"
+  prototype_family: "differential_interconnect"
+  clarification_addendum: "100 Ohm differential pair (1,2)->(3,4), IEEE 370 causality enforced."
+device:
+  passive: true
+  reciprocal: true
+  num_ports: 4
+  topology_class: interconnect
+  differential_pairs: [[1, 2], [3, 4]]
+specs:
+  - {id: sdd21, metric: sdd_db, port_out: 2, port_in: 1, band: ["1 GHz", "10 GHz"], op: ">=", limit: "-6 dB"}
+  - {id: sdd11, metric: sdd_db, port_out: 1, port_in: 1, band: ["1 GHz", "10 GHz"], op: "<=", limit: "-12 dB"}
+forensics: {check_passivity: true, check_reciprocity: true, check_causality: true, causality_mode: warn, min_freq_points: 101}

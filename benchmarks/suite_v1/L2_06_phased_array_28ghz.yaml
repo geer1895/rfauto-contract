@@ -1,0 +1,18 @@
+schema_version: "0.1"
+name: "L2-06 28 GHz Grating-Lobe-Free Phased Array"
+benchmark:
+  task_id: "rf-bench-l2-06"
+  tier: "L2"
+  prototype_family: "phased_array"
+  clarification_addendum: "Rectangular lattice checked at f_max=30 GHz for +/-45 deg scan."
+device: {passive: true, reciprocal: true, num_ports: 1, topology_class: antenna}
+bounds:
+  aperture_array:
+    freq_min: "26 GHz"
+    freq_max: "30 GHz"
+    element_spacing: "5 mm"
+    max_scan_deg: 45.0
+    lattice_type: rectangular
+specs:
+  - {id: rl, metric: s_db, port_out: 1, port_in: 1, band: ["26 GHz", "30 GHz"], op: "<=", limit: "-10 dB"}
+forensics: {check_passivity: true}

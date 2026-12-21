@@ -1,0 +1,686 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "rfauto-contract://schemas/rfauto_contract.schema.json",
+  "title": "ContractSpec",
+  "$defs": {
+    "ArbitrationConfig": {
+      "additionalProperties": false,
+      "description": "Dual-solver cross-verification thresholds.",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "band": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ]
+                },
+                {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ]
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Band"
+        },
+        "max_mag_diff_db": {
+          "default": 1.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Max Mag Diff Db",
+          "type": "number"
+        },
+        "max_complex_rel_err": {
+          "default": 0.15,
+          "exclusiveMinimum": 0.0,
+          "title": "Max Complex Rel Err",
+          "type": "number"
+        },
+        "max_center_freq_shift": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Center Freq Shift"
+        },
+        "max_center_freq_shift_pct": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Center Freq Shift Pct"
+        },
+        "max_port_delay_calibration": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "10 ps",
+          "title": "Max Port Delay Calibration"
+        },
+        "allow_port_polarity_flip_detect": {
+          "default": true,
+          "title": "Allow Port Polarity Flip Detect",
+          "type": "boolean"
+        }
+      },
+      "title": "ArbitrationConfig",
+      "type": "object"
+    },
+    "ArtifactsSpec": {
+      "additionalProperties": false,
+      "description": "Artifact paths resolved relative to the directory containing rf-contract.yaml.",
+      "properties": {
+        "nominal": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Nominal"
+        },
+        "secondary_solver": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Secondary Solver"
+        },
+        "corners": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Corners",
+          "type": "array"
+        }
+      },
+      "title": "ArtifactsSpec",
+      "type": "object"
+    },
+    "BenchmarkMetadata": {
+      "additionalProperties": false,
+      "description": "Optional metadata allowing any rf-contract.yaml to act as a benchmark task card.",
+      "properties": {
+        "task_id": {
+          "minLength": 1,
+          "title": "Task Id",
+          "type": "string"
+        },
+        "tier": {
+          "$ref": "#/$defs/BenchmarkTier"
+        },
+        "prototype_family": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Prototype Family"
+        },
+        "mutation_seed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mutation Seed"
+        },
+        "holdout": {
+          "default": false,
+          "title": "Holdout",
+          "type": "boolean"
+        },
+        "difficulty": {
+          "default": "medium",
+          "title": "Difficulty",
+          "type": "string"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "paper_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Paper Id"
+        },
+        "published_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Published Date"
+        },
+        "clarification_addendum": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Clarification Addendum"
+        }
+      },
+      "required": [
+        "task_id",
+        "tier"
+      ],
+      "title": "BenchmarkMetadata",
+      "type": "object"
+    },
+    "BenchmarkTier": {
+      "description": "Anti-contamination RF benchmark tiers.",
+      "enum": [
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "title": "BenchmarkTier",
+      "type": "string"
+    },
+    "ComparisonOp": {
+      "description": "Supported scalar comparison operators for declarative spec masks.",
+      "enum": [
+        "<=",
+        ">=",
+        "<",
+        ">"
+      ],
+      "title": "ComparisonOp",
+      "type": "string"
+    },
+    "CornersConfig": {
+      "additionalProperties": false,
+      "description": "Process-corner yield requirements.",
+      "properties": {
+        "min_yield": {
+          "default": 1.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Min Yield",
+          "type": "number"
+        }
+      },
+      "title": "CornersConfig",
+      "type": "object"
+    },
+    "DeviceCapabilities": {
+      "additionalProperties": false,
+      "description": "Explicit physical declarations controlling rule routing & Assumptions-as-Code.",
+      "properties": {
+        "passive": {
+          "title": "Passive",
+          "type": "boolean"
+        },
+        "reciprocal": {
+          "title": "Reciprocal",
+          "type": "boolean"
+        },
+        "linear_small_signal": {
+          "default": true,
+          "title": "Linear Small Signal",
+          "type": "boolean"
+        },
+        "num_ports": {
+          "minimum": 1,
+          "title": "Num Ports",
+          "type": "integer"
+        },
+        "topology_class": {
+          "$ref": "#/$defs/DeviceTopology",
+          "default": "generic"
+        },
+        "artifact_origin": {
+          "default": "em_simulation",
+          "enum": [
+            "em_simulation",
+            "vna_measurement"
+          ],
+          "title": "Artifact Origin",
+          "type": "string"
+        },
+        "differential_pairs": {
+          "anyOf": [
+            {
+              "items": {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Differential Pairs"
+        }
+      },
+      "required": [
+        "passive",
+        "reciprocal",
+        "num_ports"
+      ],
+      "title": "DeviceCapabilities",
+      "type": "object"
+    },
+    "DeviceTopology": {
+      "description": "High-level RF/microwave device classification for rule routing.",
+      "enum": [
+        "filter",
+        "antenna",
+        "matching",
+        "coupler",
+        "divider",
+        "lna",
+        "pa",
+        "interconnect",
+        "generic"
+      ],
+      "title": "DeviceTopology",
+      "type": "string"
+    },
+    "ForensicsConfig": {
+      "additionalProperties": false,
+      "description": "S-parameter physical forensics and anti-reward-hacking gate configuration.",
+      "properties": {
+        "check_passivity": {
+          "default": true,
+          "title": "Check Passivity",
+          "type": "boolean"
+        },
+        "passivity_tol": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Passivity Tol"
+        },
+        "check_reciprocity": {
+          "default": true,
+          "title": "Check Reciprocity",
+          "type": "boolean"
+        },
+        "reciprocity_tol": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reciprocity Tol"
+        },
+        "check_causality": {
+          "default": true,
+          "title": "Check Causality",
+          "type": "boolean"
+        },
+        "causality_mode": {
+          "default": "warn",
+          "enum": [
+            "warn",
+            "fail",
+            "off"
+          ],
+          "title": "Causality Mode",
+          "type": "string"
+        },
+        "causality_rmse_tol": {
+          "default": 0.05,
+          "exclusiveMinimum": 0.0,
+          "title": "Causality Rmse Tol",
+          "type": "number"
+        },
+        "check_undersampling": {
+          "default": true,
+          "title": "Check Undersampling",
+          "type": "boolean"
+        },
+        "max_phase_step_deg": {
+          "default": 60.0,
+          "exclusiveMinimum": 0.0,
+          "maximum": 180.0,
+          "title": "Max Phase Step Deg",
+          "type": "number"
+        },
+        "vna_noise_floor": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vna Noise Floor"
+        },
+        "min_freq_points": {
+          "anyOf": [
+            {
+              "minimum": 2,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Freq Points"
+        },
+        "max_freq_step": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Freq Step"
+        }
+      },
+      "title": "ForensicsConfig",
+      "type": "object"
+    },
+    "SpecRuleConfig": {
+      "additionalProperties": false,
+      "description": "Declarative frequency-band assertion rule.",
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "metric": {
+          "title": "Metric",
+          "type": "string"
+        },
+        "port_out": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Port Out"
+        },
+        "port_in": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Port In"
+        },
+        "band": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            },
+            {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            }
+          ],
+          "title": "Band",
+          "type": "array"
+        },
+        "op": {
+          "$ref": "#/$defs/ComparisonOp"
+        },
+        "limit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Limit"
+        }
+      },
+      "required": [
+        "id",
+        "metric",
+        "band",
+        "op",
+        "limit"
+      ],
+      "title": "SpecRuleConfig",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Top-level declarative RF contract (Executable Datasheet + Benchmark Task Card).",
+  "properties": {
+    "schema_version": {
+      "const": "0.1",
+      "default": "0.1",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "name": {
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "description": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Description"
+    },
+    "benchmark": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BenchmarkMetadata"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "device": {
+      "$ref": "#/$defs/DeviceCapabilities"
+    },
+    "artifacts": {
+      "$ref": "#/$defs/ArtifactsSpec"
+    },
+    "bounds": {
+      "additionalProperties": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Bounds",
+      "type": "object"
+    },
+    "specs": {
+      "items": {
+        "$ref": "#/$defs/SpecRuleConfig"
+      },
+      "title": "Specs",
+      "type": "array"
+    },
+    "forensics": {
+      "$ref": "#/$defs/ForensicsConfig"
+    },
+    "corners": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CornersConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "arbitration": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ArbitrationConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    }
+  },
+  "required": [
+    "name",
+    "device"
+  ],
+  "type": "object"
+}

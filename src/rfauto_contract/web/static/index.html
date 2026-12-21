@@ -1,0 +1,829 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>rfauto · Contract — 射频物理契约检验台</title>
+  <link rel="stylesheet" href="/static/tokens.css?v=2.0.0">
+  <link rel="stylesheet" href="/static/components.css?v=2.0.0">
+  <link rel="stylesheet" href="/static/layout.css?v=2.0.0">
+</head>
+<body class="rf-root" data-ws="home">
+  <!-- ══ Two-Row rfauto /next/ Sticky Header ══ -->
+  <header class="nx-head">
+    <div class="nx-head__top">
+      <a class="nx-brand" href="?ws=home" data-ws-btn="home">
+        <svg class="nx-logo" viewBox="0 0 30 20" aria-hidden="true">
+          <path d="M1 15h6l3-9 4 13 4-11 3 7h8" fill="none" stroke="currentColor"
+                stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span class="nx-brand__name">rfauto</span>
+        <span class="nx-brand__sub" data-i18n="brand_sub">物理契约</span>
+      </a>
+      <span class="nx-head__sep" aria-hidden="true"></span>
+
+      <nav class="nx-rail" id="nxRail" aria-label="Workflow navigation">
+        <button type="button" class="nx-rail__item" data-ws-btn="home" aria-current="page">
+          <span data-i18n="nav_home">总览</span>
+        </button>
+        <button type="button" class="nx-rail__item" data-ws-btn="inspect">
+          <span class="nx-rail__step">1</span>
+          <span data-i18n="nav_inspect">体检</span>
+        </button>
+        <button type="button" class="nx-rail__item" data-ws-btn="bounds">
+          <span class="nx-rail__step">2</span>
+          <span data-i18n="nav_bounds">极限</span>
+        </button>
+        <button type="button" class="nx-rail__item" data-ws-btn="compare">
+          <span class="nx-rail__step">3</span>
+          <span data-i18n="nav_compare">对比</span>
+        </button>
+        <button type="button" class="nx-rail__item" data-ws-btn="contract">
+          <span class="nx-rail__step">4</span>
+          <span data-i18n="nav_contract">契约</span>
+        </button>
+      </nav>
+
+      <div class="nx-head__actions">
+        <button type="button" class="rf-btn rf-btn--sm rf-btn--copper" id="guideBtn" data-i18n="btn_guide_quick">快速导览</button>
+        <button type="button" class="rf-btn rf-btn--sm" id="glossaryBtn" data-i18n="btn_glossary">术语</button>
+        <button type="button" class="rf-btn rf-btn--sm" id="langBtn" data-i18n="btn_lang">EN</button>
+        <div class="rf-theme-pill" id="themePill" role="group" aria-label="Theme">
+          <button type="button" data-theme-set="dark" aria-pressed="true">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+              <path d="M13 10.2A5.5 5.5 0 0 1 5.8 3a5.5 5.5 0 1 0 7.2 7.2Z"/>
+            </svg>
+            <span data-i18n="theme_dark">深色</span>
+          </button>
+          <button type="button" data-theme-set="light" aria-pressed="false">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+              <circle cx="8" cy="8" r="3.2"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6"/>
+            </svg>
+            <span data-i18n="theme_light">浅色</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="nx-head__search">
+      <button type="button" class="nx-search-bar" id="globalSearchTrigger" aria-haspopup="dialog">
+        <svg class="nx-search-bar__ico" viewBox="0 0 16 16" aria-hidden="true">
+          <circle cx="7" cy="7" r="4.4" fill="none" stroke="currentColor" stroke-width="1.4"/>
+          <path d="M10.4 10.4L14 14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+        </svg>
+        <span class="nx-search-bar__text" data-i18n="search_ph">搜索样本、规则、术语…</span>
+        <kbd class="nx-search-bar__kbd">Ctrl K</kbd>
+      </button>
+    </div>
+  </header>
+
+  <!-- ══ Main App Shell (Inspector collapsed by default = full breathing room) ══ -->
+  <div class="nx-app is-insp-collapsed" id="nxApp">
+    <main class="nx-main">
+      <!-- ══ HOME ══ -->
+      <section class="nx-view" id="view-home">
+        <div class="nx-region-head">
+          <div>
+            <h1 data-i18n="home_title">精密射频物理契约检验台</h1>
+            <p data-i18n="home_desc">离线体检 Touchstone 波形、仿真前预审 40 条物理极限、跨求解器插值对齐与声明式 YAML 规格核验（全程只读）。</p>
+          </div>
+          <button type="button" class="rf-btn rf-btn--sm" id="reopenGuideBtn" data-i18n="btn_reopen_guide" hidden>快速开始向导</button>
+        </div>
+
+        <section class="rf-card" id="homeQuickGuide">
+          <div class="nx-guide">
+            <div>
+              <div class="nx-guide__head">
+                <h2 class="nx-guide__title" data-i18n="guide_card_title">3 步快速开始</h2>
+                <button type="button" class="rf-btn rf-btn--sm" id="dismissGuideBtn" data-i18n="btn_close">关闭</button>
+              </div>
+              <p class="nx-guide__lead" data-i18n="guide_card_lead">rfauto · Contract 是面向微波与射频工程师的只读物理契约检验台：无需安装 HFSS/ADS 即可体检 Touchstone 波形、预审物理极限与核验 YAML 规格。</p>
+              <div class="nx-guide__steps">
+                <div class="nx-guide__step"><span class="nx-guide__num">1</span><span data-i18n="guide_card_s1">浏览下方 3 个真实开源样本，点击卡片直接在首页展开实时分屏 S 参数预览。</span></div>
+                <div class="nx-guide__step"><span class="nx-guide__num">2</span><span data-i18n="guide_card_s2">进入「① 体检」查看稳定圆、等噪声圆、L 型匹配综合与根因建议，或在「② 极限」预审规格。</span></div>
+                <div class="nx-guide__step"><span class="nx-guide__num">3</span><span data-i18n="guide_card_s3">用「③ 对比」对齐双文件残差矩阵，用「④ 契约」验证 YAML 掩模与多工艺角良率。</span></div>
+              </div>
+              <p class="nx-guide__foot" data-i18n="guide_card_foot">关闭后会记住偏好，随时可在右上角「快速开始向导」重新打开；按 Ctrl+K 全局秒搜，按 0–4 切换视图，按 t 切换深浅色。</p>
+            </div>
+            <div class="rf-dropzone" id="homeDrop">
+              <b data-i18n="home_drop_t">拖入 Touchstone 文件立即分析</b>
+              <small data-i18n="home_drop_sub">.s1p / .s2p / .s3p / .s4p / .s6p / .s8p / .ts · 本地解析不上传</small>
+              <input id="homeFileIn" type="file" hidden accept=".s1p,.s2p,.s3p,.s4p,.s6p,.s8p,.ts">
+            </div>
+          </div>
+        </section>
+
+        <section class="nx-demo-section">
+          <div class="nx-demo-section__eyebrow" data-i18n="demo_eyebrow">3 个零配置真实样本（无需 HFSS/ADS，点击即看分屏 S 参数）</div>
+          <div class="nx-demo-grid" id="homeShowcase"></div>
+          <div class="rf-card nx-demo-preview" id="homeDemoPreview" hidden></div>
+        </section>
+
+        <section class="rf-card">
+          <header class="rf-card__head">
+            <h2 class="rf-card__title" data-i18n="home_kpi_title">检验台能力概览</h2>
+            <span class="rf-card__sub" data-i18n="kicker">rfauto 家族 · 离线只读检验 · 零外网依赖</span>
+          </header>
+          <div class="rf-kpi-strip">
+            <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="home_kpi_samples">分层样本总数</span><span class="rf-metric__val" id="kpiHomeSamples">2,581</span></div>
+            <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="home_kpi_bounds">物理极限规则</span><span class="rf-metric__val rf-metric__val--copper" id="kpiHomeBounds">40</span></div>
+            <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="home_kpi_metrics">动态权衡曲线</span><span class="rf-metric__val" id="kpiHomeMetrics">27</span></div>
+            <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="home_kpi_deps">外部求解器依赖</span><span class="rf-metric__val rf-metric__val--ok">0</span></div>
+          </div>
+          <div class="nx-row" style="margin-top:12px;justify-content:flex-end">
+            <button type="button" class="rf-btn rf-btn--sm rf-btn--copper" id="homeSelfTestBtn" data-i18n="home_selftest_cta">裁判自检（6 项对照）</button>
+          </div>
+        </section>
+
+        <section class="nx-demo-section">
+          <div class="nx-demo-section__eyebrow" data-i18n="home_ceilings_t">高频物理极限速查</div>
+          <div class="nx-grid-3">
+            <button type="button" class="nx-ceiling-btn" data-jump-bound="power_handling_breakdown">
+              <b data-i18n="hc_coax_t">同轴击穿功率（30 Ω 最优）</b>
+              <span data-i18n="hc_coax_d">固定外径下击穿功率峰值曲线</span>
+              <small data-i18n="home_ceilings_open">打开计算 →</small>
+            </button>
+            <button type="button" class="nx-ceiling-btn" data-jump-bound="chu_harrington">
+              <b data-i18n="hc_chu_t">电小天线 Chu 极限</b>
+              <span data-i18n="hc_chu_d">尺寸 ka 与最大带宽权衡</span>
+              <small data-i18n="home_ceilings_open">打开计算 →</small>
+            </button>
+            <button type="button" class="nx-ceiling-btn" data-jump-bound="doherty_backoff_efficiency">
+              <b data-i18n="hc_doherty_t">Doherty 功放回退效率</b>
+              <span data-i18n="hc_doherty_d">Raab 1987 理想回退曲线对比</span>
+              <small data-i18n="home_ceilings_open">打开计算 →</small>
+            </button>
+          </div>
+        </section>
+      </section>
+
+      <!-- ══ 1. INSPECT (rfauto /next/ Study View · v1.0.0 Studio) ══ -->
+      <section class="nx-view" id="view-inspect" hidden>
+        <div class="nx-region-head">
+          <div>
+            <h1 data-i18n="insp_title">单文件体检</h1>
+            <p data-i18n="insp_desc">解析静态 Touchstone 文件，绘制交互式曲线并核验物理底线。</p>
+          </div>
+        </div>
+
+        <section class="rf-card">
+          <div class="nx-loader-bar">
+            <div class="nx-loader-bar__inputs">
+              <div class="rf-seg" id="originSeg">
+                <button type="button" class="rf-seg__btn" data-origin-val="em_simulation" aria-pressed="false" data-i18n="opt_em">电磁仿真</button>
+                <button type="button" class="rf-seg__btn" data-origin-val="vna_measurement" aria-pressed="true" data-i18n="opt_vna">VNA 实测</button>
+              </div>
+              <div class="rf-dropzone rf-dropzone--compact" id="inspectDrop">
+                <span data-i18n="drop_compact">拖入 .sNp / .ts</span>
+                <input id="inspectFileIn" type="file" hidden accept=".s1p,.s2p,.s3p,.s4p,.s6p,.s8p,.ts">
+              </div>
+              <input id="inspectDataset" class="rf-input" style="max-width:260px" placeholder="BFU520_05V0_010mA_NF_SP.s2p">
+              <button type="button" class="rf-btn rf-btn--primary" id="runInspectBtn" data-i18n="btn_run_inspect">运行体检</button>
+            </div>
+            <div class="nx-row">
+              <button type="button" class="rf-btn rf-btn--sm rf-btn--copper" id="toContractBtn" disabled data-i18n="btn_to_contract">生成契约并核验</button>
+              <button type="button" class="rf-btn rf-btn--sm" id="inspExpHtmlBtn" disabled data-i18n="btn_exp_html">导出离线 HTML 报告</button>
+              <button type="button" class="rf-btn rf-btn--sm" id="inspExpYamlBtn" disabled data-i18n="btn_exp_yaml">生成 YAML 契约模板</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="rf-card" id="inspectEmpty">
+          <div class="rf-empty--inline">
+            <span class="rf-empty__ico" aria-hidden="true"></span>
+            <span data-i18n="empty_inspect">尚未加载样本。拖入 Touchstone 文件，或点击下方真实样本。</span>
+            <button type="button" class="rf-btn rf-btn--primary rf-btn--sm" data-sample="BFU520_05V0_010mA_NF_SP.s2p" data-origin="vna_measurement" data-i18n="qs_bfu_t">NXP BFU520 晶体管</button>
+            <button type="button" class="rf-btn rf-btn--sm" data-sample="data_ring_slot.s2p" data-origin="vna_measurement" data-i18n="qs_ring_t">环形缝隙贴片（W 波段）</button>
+            <button type="button" class="rf-btn rf-btn--sm" data-sample="Agilent_E5071B.s4p" data-origin="vna_measurement" data-i18n="qs_vna_t">Agilent E5071B 四端口</button>
+          </div>
+        </section>
+
+        <div class="nx-stack" id="inspectContent" hidden>
+          <section class="rf-card rf-card--flush" id="inspectDeck">
+            <header class="rf-card__head">
+              <div class="nx-row" id="traceLegend"></div>
+              <div class="nx-row">
+                <div class="rf-seg" id="splitSeg">
+                  <button type="button" class="rf-seg__btn" data-split="1" aria-pressed="true" data-i18n="btn_split_on">分屏</button>
+                  <button type="button" class="rf-seg__btn" data-split="0" aria-pressed="false" data-i18n="btn_split_off">合屏</button>
+                </div>
+                <div class="rf-seg" id="modeSeg">
+                  <button type="button" class="rf-seg__btn" data-mode="mag_db" aria-pressed="true" data-i18n="mode_mag">幅值 dB</button>
+                  <button type="button" class="rf-seg__btn" data-mode="phase_deg" aria-pressed="false" data-i18n="mode_phase">相位 °</button>
+                  <button type="button" class="rf-seg__btn" data-mode="gd_ns" aria-pressed="false" data-i18n="mode_gd">群时延 ns</button>
+                  <button type="button" class="rf-seg__btn" data-mode="vswr" aria-pressed="false" data-i18n="mode_vswr">驻波比</button>
+                  <button type="button" class="rf-seg__btn" data-mode="mixed_mode" aria-pressed="false" data-i18n="mode_mm" hidden>混合模</button>
+                </div>
+                <button type="button" class="rf-btn rf-btn--sm" id="pinMemBtn" data-i18n="btn_pin_mem">存为记忆迹线</button>
+                <button type="button" class="rf-btn rf-btn--sm" id="resetZoomBtn" data-i18n="btn_reset_zoom">还原</button>
+                <button type="button" class="rf-btn rf-btn--sm" id="clearMarkersBtn" data-i18n="btn_clear_markers">清标记</button>
+                <button type="button" class="rf-btn rf-btn--sm" id="expSplotSvgBtn" data-i18n="btn_export_svg">下载 SVG</button>
+              </div>
+            </header>
+            <div class="rf-card__body">
+              <div class="nx-study-split">
+                <div>
+                  <div class="rf-plot-host" id="splotHost"></div>
+                  <div class="nx-row" style="justify-content:space-between;margin-top:8px">
+                    <span class="rf-card__sub" data-i18n="plot_sweep_hint">点击标定 M1/M2 · 拖拽放大 · 双击还原</span>
+                    <span class="rf-card__sub rf-num" id="splotHintReadout"></span>
+                  </div>
+                </div>
+                <div class="nx-side-stack">
+                  <div>
+                    <div class="nx-row" style="justify-content:space-between;margin-bottom:6px">
+                      <span class="rf-card__sub" style="font-weight:600;color:var(--t2)" data-i18n="side_curves_title">曲线读数与范围</span>
+                      <span id="inspectStatusPill"></span>
+                    </div>
+                    <div class="nx-side-readout-list" id="sideReadoutList"></div>
+                  </div>
+                  <hr class="rf-divider">
+                  <div>
+                    <div class="nx-row" style="justify-content:space-between;margin-bottom:6px;gap:6px">
+                      <span class="rf-card__sub" style="font-weight:600;color:var(--t2)" data-i18n="plot_smith_t">Smith 圆图</span>
+                      <button type="button" class="rf-btn rf-btn--sm" id="smithZoomBtn" data-i18n="btn_smith_zoom">自动放大</button>
+                    </div>
+                    <div class="nx-row" style="margin-bottom:6px;gap:4px">
+                      <button type="button" class="rf-chip" id="ovlStabBtn" aria-pressed="false" data-i18n="ovl_stab">稳定圆</button>
+                      <button type="button" class="rf-chip" id="ovlNoiseBtn" aria-pressed="false" data-i18n="ovl_noise">等噪声圆</button>
+                      <button type="button" class="rf-chip" id="ovlQBtn" aria-pressed="false" data-i18n="ovl_q">等 Q 线</button>
+                    </div>
+                    <div class="rf-plot-host" id="smithHost"></div>
+                  </div>
+                  <div class="nx-imp-strip" id="smithImpBox">—</div>
+                  <div class="nx-smith-probe" id="smithProbeBox" data-i18n="smith_probe_idle">点击圆图任意位置即时换算 Z / Y / VSWR / L·C</div>
+                  <div class="nx-readout-box" id="sideMarkerBox" data-i18n="no_marker_hint">在左侧曲线点击即可标定 M1 / M2 并自动计算差值。</div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Copper-underlined section tabs ABOVE panel card -->
+          <div class="nx-tabs" role="tablist" id="benchTabs">
+            <button type="button" class="nx-tab" role="tab" data-btab="checks" aria-selected="true" data-i18n="btab_checks">物理体检与根因</button>
+            <button type="button" class="nx-tab" role="tab" data-btab="smatrix" id="tabSmatrixBtn" aria-selected="false" data-i18n="btab_smatrix">S 矩阵网格</button>
+            <button type="button" class="nx-tab" role="tab" data-btab="stab" id="tabStabBtn" aria-selected="false" data-i18n="btab_stab">稳定性与增益</button>
+            <button type="button" class="nx-tab" role="tab" data-btab="lmatch" id="tabLmatchBtn" aria-selected="false" data-i18n="btab_lmatch">L 型匹配综合</button>
+            <button type="button" class="nx-tab" role="tab" data-btab="tdr" aria-selected="false" data-i18n="btab_tdr">TDR 阶跃阻抗</button>
+            <button type="button" class="nx-tab" role="tab" data-btab="json" aria-selected="false" data-i18n="btab_json">原始报告 JSON</button>
+          </div>
+
+          <section class="rf-card" id="btab-checks">
+            <header class="rf-card__head">
+              <h2 class="rf-card__title" data-i18n="card_rca">问题定位与排查建议</h2>
+              <div class="rf-seg" id="checkFilterSeg">
+                <button type="button" class="rf-seg__btn" data-flt="ALL" aria-pressed="true" data-i18n="flt_all">全部</button>
+                <button type="button" class="rf-seg__btn" data-flt="FAIL" aria-pressed="false" data-i18n="st_fail">未通过</button>
+                <button type="button" class="rf-seg__btn" data-flt="WARN" aria-pressed="false" data-i18n="st_warn">提醒</button>
+                <button type="button" class="rf-seg__btn" data-flt="PASS" aria-pressed="false" data-i18n="st_pass">通过</button>
+              </div>
+            </header>
+            <details class="rf-card__help">
+              <summary data-i18n="card_help_label">这是什么</summary>
+              <p data-i18n="help_inspect_checks">只读核验数据完整性、无源性、互易性、Triverio 滤波色散因果性、欠采样与 TDR 阶跃阻抗；不会修改源数据。</p>
+            </details>
+            <div id="rcaBody" style="margin-bottom:12px"></div>
+            <div class="rf-table-wrap" id="checksTableWrap"></div>
+          </section>
+
+          <section class="rf-card" id="btab-smatrix" hidden>
+            <header class="rf-card__head">
+              <h2 class="rf-card__title" data-i18n="btab_smatrix">S 矩阵网格</h2>
+              <span class="rf-card__sub" data-i18n="smatrix_hint">点击任意单元格高亮对应 S 参数波形（最多显示 4×4 端口矩阵）。</span>
+            </header>
+            <div id="smatrixHost"></div>
+          </section>
+
+          <section class="rf-card" id="btab-stab" hidden>
+            <header class="rf-card__head">
+              <h2 class="rf-card__title" data-i18n="stab_title">Edwards-Sinsky 稳定因子 μ / μ' 与增益天花板</h2>
+              <button type="button" class="rf-btn rf-btn--sm" id="expStabSvgBtn" data-i18n="btn_export_svg">下载 SVG</button>
+            </header>
+            <details class="rf-card__help">
+              <summary data-i18n="card_help_label">这是什么</summary>
+              <p data-i18n="stab_help">μ 与 μ' 严格大于 1 为二端口外部无条件稳定充要条件；MAG / MSG 与 Mason U 给出无源匹配与理想单向化理论增益上限。</p>
+            </details>
+            <div class="rf-plot-host" id="stabGainHost"></div>
+          </section>
+
+          <section class="rf-card" id="btab-lmatch" hidden>
+            <header class="rf-card__head">
+              <h2 class="rf-card__title" data-i18n="lm_title">L 型无耗阻抗匹配综合（Pozar §5.2）</h2>
+              <div class="nx-row">
+                <label class="rf-card__sub" for="lmatchFreqIn" data-i18n="lm_freq_lbl">目标匹配频率 (GHz)</label>
+                <input id="lmatchFreqIn" class="rf-input rf-num" type="number" step="any" style="width:110px;min-height:28px">
+                <button type="button" class="rf-btn rf-btn--sm rf-btn--primary" id="runLmatchBtn" data-i18n="lm_btn_run">综合匹配网络</button>
+                <button type="button" class="rf-btn rf-btn--sm" id="expLmatchSvgBtn" data-i18n="btn_export_svg">下载 SVG</button>
+              </div>
+            </header>
+            <details class="rf-card__help">
+              <summary data-i18n="card_help_label">这是什么</summary>
+              <p data-i18n="lm_help">读取实测 S11(f0) 复阻抗，纯解析求解全部可行二元件 L 型拓扑，绘制 Smith 圆图轨迹并计算精确宽带匹配前后回波损耗。</p>
+            </details>
+            <div id="lmatchStatus"></div>
+            <div class="nx-lmatch-grid" id="lmatchSols"></div>
+            <div class="nx-study-split" id="lmatchPlots" hidden>
+              <div>
+                <div class="rf-card__sub" style="margin-bottom:6px;font-weight:600;color:var(--t2)" data-i18n="lm_sweep_t">匹配前后宽带 S11 对比</div>
+                <div class="rf-plot-host" id="lmatchSweepHost"></div>
+              </div>
+              <div>
+                <div class="rf-card__sub" style="margin-bottom:6px;font-weight:600;color:var(--t2)" data-i18n="lm_smith_t">匹配轨迹（Smith 圆图）</div>
+                <div class="rf-plot-host" id="lmatchSmithHost"></div>
+              </div>
+            </div>
+          </section>
+
+          <section class="rf-card" id="btab-tdr" hidden>
+            <header class="rf-card__head">
+              <h2 class="rf-card__title" data-i18n="btab_tdr">TDR 阶跃阻抗</h2>
+              <button type="button" class="rf-btn rf-btn--sm" id="expTdrSvgBtn" data-i18n="btn_export_svg">下载 SVG</button>
+            </header>
+            <div class="rf-plot-host" id="tdrHost"></div>
+          </section>
+
+          <section class="rf-card" id="btab-json" hidden>
+            <header class="rf-card__head">
+              <h2 class="rf-card__title" data-i18n="btab_json">原始报告 JSON</h2>
+            </header>
+            <pre class="nx-pre" id="inspectJsonPre">—</pre>
+          </section>
+        </div>
+      </section>
+
+      <!-- ══ 2. BOUNDS (Split-Pane Rule Studio, 15/28 Live Pareto Curves) ══ -->
+      <section class="nx-view" id="view-bounds" hidden>
+        <div class="nx-region-head">
+          <div>
+            <h1 data-i18n="bounds_title">物理极限速算</h1>
+            <p data-i18n="bounds_desc">40 条解析规则全部预置可运行示例，点选即得余量判定与权衡曲线。</p>
+          </div>
+        </div>
+
+        <section class="rf-card">
+          <div class="rf-kpi-strip">
+            <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="bounds_kpi_total">规则总数</span><span class="rf-metric__val" id="bKpiTotal">40</span></div>
+            <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="bounds_kpi_core">核心射频</span><span class="rf-metric__val rf-metric__val--copper" id="bKpiCore">30</span></div>
+            <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="bounds_kpi_sys">系统链路</span><span class="rf-metric__val" id="bKpiSys">10</span></div>
+            <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="bounds_pareto_count">含权衡曲线</span><span class="rf-metric__val rf-metric__val--ok" id="bKpiPareto">27</span></div>
+          </div>
+          <details class="rf-card__help" style="margin:10px 0 0">
+            <summary data-i18n="card_help_label">这是什么</summary>
+            <p data-i18n="bounds_help">每条规则均带 Assumptions-as-Code 前置守卫，前提未满足时返回「暂不适用」避免误判。</p>
+          </details>
+        </section>
+
+        <div class="nx-bounds-studio" id="boundsStudio">
+          <div class="nx-bounds-nav">
+            <div class="nx-bounds-nav__top">
+              <input id="boundSearch" class="rf-input" type="search" data-i18n-ph="bounds_search_ph" placeholder="筛选规则…">
+              <div class="rf-seg" id="domSeg">
+                <button type="button" class="rf-seg__btn" data-dom="all" aria-pressed="true" data-i18n="dom_all">全部</button>
+                <button type="button" class="rf-seg__btn" data-dom="core_rf" aria-pressed="false" data-i18n="dom_core">核心射频</button>
+                <button type="button" class="rf-seg__btn" data-dom="rf_system" aria-pressed="false" data-i18n="dom_sys">系统链路</button>
+              </div>
+            </div>
+            <div class="rf-rule-list" id="boundList"></div>
+          </div>
+
+          <div class="nx-bounds-main">
+            <div class="nx-row" style="justify-content:space-between">
+              <div>
+                <h2 class="rf-card__title" id="boundActiveTitle">—</h2>
+                <div class="rf-card__sub" id="boundProvenance" style="margin-top:4px"></div>
+              </div>
+              <div class="nx-row">
+                <button type="button" class="rf-btn rf-btn--sm" id="expParetoSvgBtn" data-i18n="btn_export_svg">下载 SVG</button>
+                <button type="button" class="rf-btn rf-btn--primary rf-btn--sm" id="evalBoundBtn" data-i18n="btn_eval_bound">重新计算</button>
+              </div>
+            </div>
+
+            <div id="boundVerdict"></div>
+            <div class="nx-assump-list" id="boundAssumptions"></div>
+
+            <div class="rf-kpi-strip" id="boundKpis">
+              <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="kpi_meas">当前目标 / 实测</span><span class="rf-metric__val" id="bkMeas">—</span></div>
+              <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="kpi_lim">物理极限 / 门限</span><span class="rf-metric__val" id="bkLim">—</span></div>
+              <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="kpi_mgn">安全裕度</span><span class="rf-metric__val" id="bkMgn">—</span></div>
+            </div>
+
+            <hr class="rf-divider">
+            <div class="nx-form-grid" id="boundForm"></div>
+
+            <div class="rf-plot-host" id="paretoHost" hidden></div>
+            <div class="rf-card__sub" id="paretoNote"></div>
+
+            <!-- Interactive RF Cascade Chain Builder (visible for friis_noise / iip3_sfdr_cascade) -->
+            <div class="nx-cascade-box" id="cascadeBuilder" hidden>
+              <div class="nx-row" style="justify-content:space-between">
+                <b class="rf-card__sub" style="color:var(--t1)" data-i18n="cascade_title">交互式级联链路分析（Gain / NF / IIP3 瀑布图）</b>
+                <div class="nx-row">
+                  <button type="button" class="rf-btn rf-btn--sm" id="cascadeAddBtn" data-i18n="cascade_add">+ 添加一级</button>
+                  <button type="button" class="rf-btn rf-btn--sm rf-btn--primary" id="cascadeRunBtn" data-i18n="cascade_run">更新瀑布图</button>
+                </div>
+              </div>
+              <div id="cascadeRows" class="nx-stack" style="gap:6px"></div>
+              <div class="rf-kpi-strip" id="cascadeSummary"></div>
+              <div class="rf-plot-host" id="cascadePlotHost"></div>
+            </div>
+
+            <details>
+              <summary class="rf-card__sub" style="cursor:pointer" data-i18n="adv_json">高级 JSON 编辑</summary>
+              <textarea id="boundJson" class="rf-textarea" style="min-height:110px;margin-top:8px">{}</textarea>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <!-- ══ 3. COMPARE (Upgraded Per-Pair Discrepancy Matrix) ══ -->
+      <section class="nx-view" id="view-compare" hidden>
+        <div class="nx-region-head">
+          <div>
+            <h1 data-i18n="cmp_title">双文件对比与对齐</h1>
+            <p data-i18n="cmp_desc">在重叠频段执行真实频率插值对比，输出差值曲线与 ±1 dB 容差走廊。</p>
+          </div>
+          <div class="nx-row">
+            <button type="button" class="rf-btn rf-btn--sm rf-btn--copper" id="cmpDemo1" data-i18n="btn_cmp_demo1">Hammerstad vs Kirschning</button>
+            <button type="button" class="rf-btn rf-btn--sm" id="cmpDemo2" data-i18n="btn_cmp_demo2">CABLE1 RX vs TX（4P）</button>
+            <button type="button" class="rf-btn rf-btn--sm" id="cmpDemo3" data-i18n="btn_cmp_demo3">时延偏移仲裁示例</button>
+          </div>
+        </div>
+
+        <section class="rf-card">
+          <div class="nx-grid-2" style="margin-bottom:12px">
+            <div class="rf-field">
+              <label class="rf-field__label" for="cmpBase" data-i18n="lbl_base">基准文件（Base）</label>
+              <div class="nx-row">
+                <input id="cmpBase" class="rf-input" style="flex:1" placeholder="qucs_prj_mline_hammerstad_hammerstad.s2p">
+                <div class="rf-dropzone rf-dropzone--compact" id="cmpBaseDrop">
+                  <span data-i18n="btn_browse_file">选择文件</span>
+                  <input id="cmpBaseFile" type="file" hidden accept=".s1p,.s2p,.s3p,.s4p,.s6p,.s8p,.ts">
+                </div>
+              </div>
+            </div>
+            <div class="rf-field">
+              <label class="rf-field__label" for="cmpCand" data-i18n="lbl_cand">对比文件（Candidate）</label>
+              <div class="nx-row">
+                <input id="cmpCand" class="rf-input" style="flex:1" placeholder="qucs_prj_mline_hammerstad_kirschning.s2p">
+                <div class="rf-dropzone rf-dropzone--compact" id="cmpCandDrop">
+                  <span data-i18n="btn_browse_file">选择文件</span>
+                  <input id="cmpCandFile" type="file" hidden accept=".s1p,.s2p,.s3p,.s4p,.s6p,.s8p,.ts">
+                </div>
+              </div>
+            </div>
+          </div>
+          <button type="button" class="rf-btn rf-btn--primary" id="runCmpBtn" data-i18n="btn_compare">开始对比</button>
+        </section>
+
+        <section class="rf-card" id="cmpEmpty">
+          <div class="rf-empty--inline">
+            <span class="rf-empty__ico" aria-hidden="true"></span>
+            <span data-i18n="empty_cmp">选择两个文件，或点击上方真实重叠频段示例。</span>
+          </div>
+        </section>
+
+        <div id="cmpContent" class="nx-stack" hidden>
+          <div id="cmpVerdict"></div>
+          <section class="rf-card">
+            <div class="nx-row" style="justify-content:space-between;margin-bottom:14px">
+              <div class="nx-row">
+                <span class="rf-card__sub" data-i18n="cmp_pair_lbl">查看端口对</span>
+                <div class="rf-seg" id="cmpPairSeg">
+                  <button type="button" class="rf-seg__btn" data-cpair="S21" aria-pressed="true">S21</button>
+                  <button type="button" class="rf-seg__btn" data-cpair="S11" aria-pressed="false">S11</button>
+                  <button type="button" class="rf-seg__btn" data-cpair="S12" aria-pressed="false">S12</button>
+                  <button type="button" class="rf-seg__btn" data-cpair="S22" aria-pressed="false">S22</button>
+                </div>
+              </div>
+              <div class="nx-row">
+                <span class="rf-badge rf-badge--muted" id="cmpDelayBadge" hidden></span>
+                <button type="button" class="rf-btn rf-btn--sm" id="expCmpSvgBtn" data-i18n="btn_export_svg">下载 SVG</button>
+              </div>
+            </div>
+            <div class="rf-kpi-strip" style="margin-bottom:16px">
+              <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="cmp_kpi_pts">重叠频段</span><span class="rf-metric__val rf-metric__val--sm" id="ckBand">—</span></div>
+              <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="cmp_kpi_max">最大幅差</span><span class="rf-metric__val" id="ckMax">—</span></div>
+              <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="cmp_kpi_rms">均方根误差</span><span class="rf-metric__val" id="ckRms">—</span></div>
+            </div>
+            <hr class="rf-divider" style="margin-bottom:16px">
+            <div class="nx-grid-2">
+              <div>
+                <div class="rf-card__sub" style="margin-bottom:6px;font-weight:600;color:var(--t2)" data-i18n="plot_overlay">重叠频段叠加（dB）</div>
+                <div class="rf-plot-host" id="cmpOverlayHost"></div>
+              </div>
+              <div>
+                <div class="rf-card__sub" style="margin-bottom:6px;font-weight:600;color:var(--t2)" data-i18n="plot_resid">逐频点残差 ΔdB（含 ±1 dB 走廊）</div>
+                <div class="rf-plot-host" id="cmpResidHost"></div>
+              </div>
+            </div>
+          </section>
+
+          <section class="rf-card" id="cmpMatrixCard" hidden>
+            <header class="rf-card__head">
+              <h2 class="rf-card__title" data-i18n="cmp_matrix_t">全矩阵端口对偏差汇总</h2>
+            </header>
+            <div class="rf-table-wrap" id="cmpPairMatrix"></div>
+          </section>
+        </div>
+      </section>
+
+      <!-- ══ 4. CONTRACT, BATCH YIELD & LIBRARY ══ -->
+      <section class="nx-view" id="view-contract" hidden>
+        <div class="nx-region-head">
+          <div>
+            <h1 data-i18n="cnt_title">规格核验与样本库</h1>
+            <p data-i18n="cnt_desc">一键运行正例 / 反例 / 掩模红框 YAML 契约，并支持多工艺角良率统计与 2,581+ 个样本检索。</p>
+          </div>
+        </div>
+
+        <div class="nx-tabs" role="tablist" id="cntTabs">
+          <button type="button" class="nx-tab" role="tab" data-ctab="single" aria-selected="true" data-i18n="cnt_tab_single">单文件 YAML 核验</button>
+          <button type="button" class="nx-tab" role="tab" data-ctab="batch" id="tabBatchBtn" aria-selected="false" data-i18n="cnt_tab_batch">多工艺角批验与良率</button>
+        </div>
+
+        <section class="rf-card" id="cntSinglePanel">
+          <header class="rf-card__head">
+            <h2 class="rf-card__title" data-i18n="card_yaml">YAML 规格契约核验</h2>
+            <div class="nx-row" id="yamlPresets">
+              <button type="button" class="rf-btn rf-btn--sm" id="yamlBadBtn" data-i18n="btn_yaml_bad">反例：三端口全匹配</button>
+              <button type="button" class="rf-btn rf-btn--sm" id="yamlGoodBtn" data-i18n="btn_yaml_good">正例：BFU520 噪声</button>
+              <button type="button" class="rf-btn rf-btn--sm rf-btn--copper" id="yamlMaskBtn" data-i18n="btn_yaml_mask">掩模：环形缝隙回波</button>
+            </div>
+          </header>
+          <details class="rf-card__help">
+            <summary data-i18n="card_help_label">这是什么</summary>
+            <p data-i18n="help_yaml_verify">YAML 契约将规格掩模、前提假设与物理底线写成可版本化文件，供本地与 CI 一致核验。</p>
+          </details>
+
+          <!-- Visual Mask Builder -->
+          <div class="nx-mask-builder">
+            <span class="rf-card__sub" style="font-weight:600;color:var(--t2);padding-bottom:6px" data-i18n="mask_add_title">快速添加频段掩模</span>
+            <div class="rf-field">
+              <label class="rf-field__label">Metric</label>
+              <select id="mbPair" class="rf-select">
+                <option value="S11">S11 (dB)</option>
+                <option value="S21">S21 (dB)</option>
+                <option value="NFmin">NFmin (dB)</option>
+              </select>
+            </div>
+            <div class="rf-field" style="width:92px">
+              <label class="rf-field__label">f_lo (GHz)</label>
+              <input id="mbFlo" class="rf-input rf-num" type="number" step="any" value="83">
+            </div>
+            <div class="rf-field" style="width:92px">
+              <label class="rf-field__label">f_hi (GHz)</label>
+              <input id="mbFhi" class="rf-input rf-num" type="number" step="any" value="90">
+            </div>
+            <div class="rf-field" style="width:74px">
+              <label class="rf-field__label">Op</label>
+              <select id="mbOp" class="rf-select">
+                <option value="<=">&lt;=</option>
+                <option value=">=">&gt;=</option>
+              </select>
+            </div>
+            <div class="rf-field" style="width:92px">
+              <label class="rf-field__label">Limit (dB)</label>
+              <input id="mbLim" class="rf-input rf-num" type="number" step="any" value="-12">
+            </div>
+            <button type="button" class="rf-btn rf-btn--sm rf-btn--copper" id="mbAddBtn" data-i18n="mask_add_btn">+ 添加并核验</button>
+          </div>
+
+          <div class="nx-row" style="margin-bottom:12px">
+            <input id="yamlDataset" class="rf-input" style="max-width:310px" placeholder="data_ring_slot.s2p">
+            <button type="button" class="rf-btn rf-btn--primary" id="runVerifyBtn" data-i18n="btn_verify">执行核验</button>
+          </div>
+          <div class="nx-grid-2">
+            <textarea id="yamlInput" class="rf-textarea"></textarea>
+            <div class="nx-stack">
+              <div id="yamlVerdict"></div>
+              <div class="rf-plot-host" id="yamlMaskHost" hidden></div>
+              <details>
+                <summary class="rf-card__sub" style="cursor:pointer" data-i18n="raw_json">原始 JSON 数据</summary>
+                <pre class="nx-pre" id="yamlOut" style="margin-top:8px">—</pre>
+              </details>
+            </div>
+          </div>
+        </section>
+
+        <!-- Multi-Corner Batch Yield Workbench -->
+        <section class="rf-card" id="cntBatchPanel" hidden>
+          <header class="rf-card__head">
+            <h2 class="rf-card__title" data-i18n="cnt_tab_batch">多工艺角批验与良率</h2>
+            <div class="nx-row">
+              <button type="button" class="rf-btn rf-btn--sm rf-btn--primary" id="batchDemoBtn" data-i18n="batch_demo_btn">载入 6 工艺角微带模型族</button>
+              <button type="button" class="rf-btn rf-btn--sm rf-btn--copper" id="batchPvt20Btn" data-i18n="batch_pvt20_btn">载入 20 工艺角 5G 滤波器族</button>
+              <div class="rf-dropzone rf-dropzone--compact" id="batchDrop">
+                <span data-i18n="batch_drop_t">拖入或多个选择本地工艺角 .sNp 文件</span>
+                <input id="batchFilesIn" type="file" hidden multiple accept=".s1p,.s2p,.s3p,.s4p,.s6p,.s8p,.ts">
+              </div>
+            </div>
+          </header>
+
+          <div id="batchEmpty" class="rf-empty--inline">
+            <span class="rf-empty__ico" aria-hidden="true"></span>
+            <span data-i18n="batch_empty">点击上方加载 6 工艺角微带模型示例，或拖入本地多份工艺角 .sNp 文件。</span>
+          </div>
+
+          <div id="batchContent" class="nx-stack" hidden>
+            <div id="batchVerdict"></div>
+            <div class="rf-kpi-strip">
+              <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="batch_kpi_yield">批验良率</span><span class="rf-metric__val" id="btYield">—</span></div>
+              <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="batch_kpi_lcb">95% 置信下界</span><span class="rf-metric__val rf-metric__val--copper" id="btLcb">—</span></div>
+              <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="batch_kpi_cpk">制程能力 Cpk</span><span class="rf-metric__val" id="btCpk">—</span></div>
+              <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="batch_kpi_worst">最差裕度</span><span class="rf-metric__val" id="btWorst">—</span></div>
+            </div>
+            <div>
+              <div class="nx-row" style="justify-content:space-between;margin-bottom:8px">
+                <span class="rf-card__sub" style="font-weight:600;color:var(--t2)" data-i18n="batch_cloud_t">多工艺角包络叠加与禁区掩模</span>
+                <div class="nx-row">
+                  <div class="rf-seg" id="batchPairSeg">
+                    <button type="button" class="rf-seg__btn" data-bpair="S21" aria-pressed="true">S21</button>
+                    <button type="button" class="rf-seg__btn" data-bpair="S11" aria-pressed="false">S11</button>
+                  </div>
+                  <button type="button" class="rf-btn rf-btn--sm" id="expBatchSvgBtn" data-i18n="btn_export_svg">下载 SVG</button>
+                </div>
+              </div>
+              <div class="rf-plot-host" id="batchCloudHost"></div>
+            </div>
+            <div class="rf-table-wrap" id="batchTableWrap"></div>
+          </div>
+        </section>
+
+        <!-- Adversarial Referee Self-Test Panel -->
+        <section class="rf-card" id="selfTestCard">
+          <header class="rf-card__head">
+            <h2 class="rf-card__title" data-i18n="selftest_title">裁判自检（6 项正反物理对照）</h2>
+            <button type="button" class="rf-btn rf-btn--sm rf-btn--copper" id="selfTestBtn" data-i18n="selftest_btn">立即运行自检</button>
+          </header>
+          <div id="selfTestOut"></div>
+        </section>
+
+        <section class="rf-card rf-card--flush">
+          <header class="rf-card__head">
+            <h2 class="rf-card__title" data-i18n="card_lib">分层 Touchstone 样本库（2,580+）</h2>
+            <input id="dsQuery" class="rf-input" style="width:260px" data-i18n-ph="ph_search" placeholder="搜索文件名、分类或工艺角族…">
+          </header>
+          <div class="rf-card__body" style="padding:10px 16px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:8px">
+            <div class="nx-row" style="justify-content:space-between;gap:10px;flex-wrap:wrap">
+              <div class="nx-row" id="dsOriginRow" style="gap:6px">
+                <button type="button" class="rf-chip" data-origin="" aria-pressed="true" data-i18n="origin_all">全部来源</button>
+                <button type="button" class="rf-chip" data-origin="real_measured_opensource" aria-pressed="false" data-i18n="origin_real">真实开源实测</button>
+                <button type="button" class="rf-chip" data-origin="verified_physics_corpus" aria-pressed="false" data-i18n="origin_phys">物理基准库</button>
+                <button type="button" class="rf-chip" data-origin="adversarial_control" aria-pressed="false" data-i18n="origin_adv">反物理阴性对照</button>
+              </div>
+              <div class="nx-row" style="gap:8px">
+                <div class="rf-seg" id="dsBandRow">
+                  <button type="button" class="rf-seg__btn" data-band="" aria-pressed="true" data-i18n="band_all">全频段</button>
+                  <button type="button" class="rf-seg__btn" data-band="sub6" aria-pressed="false" data-i18n="band_sub6">≤6 GHz</button>
+                  <button type="button" class="rf-seg__btn" data-band="mid_mm" aria-pressed="false" data-i18n="band_mid">6–30 GHz</button>
+                  <button type="button" class="rf-seg__btn" data-band="mmwave" aria-pressed="false" data-i18n="band_mmw">30 GHz+</button>
+                </div>
+                <div class="rf-seg" id="dsPortSeg">
+                  <button type="button" class="rf-seg__btn" data-port="" aria-pressed="true" data-i18n="port_all">全部端口</button>
+                  <button type="button" class="rf-seg__btn" data-port="1" aria-pressed="false">1P</button>
+                  <button type="button" class="rf-seg__btn" data-port="2" aria-pressed="false">2P</button>
+                  <button type="button" class="rf-seg__btn" data-port="3" aria-pressed="false">3P</button>
+                  <button type="button" class="rf-seg__btn" data-port="4" aria-pressed="false">4P+</button>
+                </div>
+                <label class="nx-row" style="gap:5px;font-size:12px;color:var(--t2);cursor:pointer">
+                  <input type="checkbox" id="dsNoiseOnly" class="rf-input">
+                  <span data-i18n="lbl_noise_only">仅看含噪声块</span>
+                </label>
+              </div>
+            </div>
+            <div class="nx-row" id="dsCatChips" style="gap:6px;flex-wrap:wrap"></div>
+          </div>
+          <div class="rf-table-wrap">
+            <table class="rf-table">
+              <thead><tr>
+                <th data-i18n="th_file">文件名</th>
+                <th data-i18n="th_cat">分类 / 来源</th>
+                <th class="rf-td--num" data-i18n="th_ports">端口</th>
+                <th class="rf-td--num" data-i18n="th_freqs">频点</th>
+                <th class="rf-td--tight" data-i18n="th_act">操作</th>
+              </tr></thead>
+              <tbody id="dsRows"></tbody>
+            </table>
+          </div>
+          <div class="nx-pager" id="dsPager">
+            <span id="dsPagerInfo" class="rf-num">—</span>
+            <div class="nx-row" style="gap:6px">
+              <button type="button" class="rf-btn rf-btn--sm" id="dsPrevBtn" data-i18n="btn_prev_page">上一页</button>
+              <button type="button" class="rf-btn rf-btn--sm" id="dsNextBtn" data-i18n="btn_next_page">下一页</button>
+            </div>
+          </div>
+        </section>
+      </section>
+    </main>
+
+    <!-- ══ Right Telemetry Inspector (collapsed by default -> 44px slim rail) ══ -->
+    <aside class="nx-inspector" id="nxInspector" aria-label="Instrument inspector">
+      <div class="nx-insp-head">
+        <span data-i18n="ri_title">仪器检视器</span>
+        <button type="button" class="rf-btn rf-btn--sm rf-btn--icon" id="inspToggle" aria-expanded="false" title="展开右侧检视器">&lt;</button>
+      </div>
+      <div class="nx-insp-sec">
+        <div id="riBadgeWrap"><span class="rf-badge rf-badge--muted" data-i18n="st_idle">待检测</span></div>
+        <div id="riName" class="rf-num" style="font-size:12px;color:var(--t2);overflow-wrap:anywhere" data-i18n="ri_none">尚未加载样本文件</div>
+        <div class="nx-grid-2" style="gap:8px">
+          <div class="rf-kpi-cell">
+            <span class="rf-kpi-cell__lbl" data-i18n="kpi_ports">端口 / 频点</span>
+            <span class="rf-kpi-cell__val" id="riShape">—</span>
+          </div>
+          <div class="rf-kpi-cell">
+            <span class="rf-kpi-cell__lbl" data-i18n="kpi_band">频率范围</span>
+            <span class="rf-kpi-cell__val" id="riBand" style="font-size:12px">—</span>
+          </div>
+        </div>
+      </div>
+      <div class="nx-insp-sec">
+        <span class="nx-insp-sec__title" data-i18n="ri_leds">物理状态灯</span>
+        <div class="nx-led-grid" id="riLeds">
+          <div class="nx-led-item"><span class="nx-led"></span><span data-i18n="led_integrity">完整性</span></div>
+          <div class="nx-led-item"><span class="nx-led"></span><span data-i18n="led_passivity">无源性</span></div>
+          <div class="nx-led-item"><span class="nx-led"></span><span data-i18n="led_reciprocity">互易性</span></div>
+          <div class="nx-led-item"><span class="nx-led"></span><span data-i18n="led_causality">因果性</span></div>
+        </div>
+      </div>
+      <div class="nx-insp-sec">
+        <span class="nx-insp-sec__title" data-i18n="ri_cursor">游标与 Marker</span>
+        <div class="nx-readout-box" id="riReadout" data-i18n="ri_cursor_idle">在曲线上移动或点击标定 M1/M2</div>
+      </div>
+      <div class="nx-insp-sec">
+        <span class="nx-insp-sec__title" data-i18n="ri_actions">导出与报告</span>
+        <div class="nx-stack" style="gap:6px">
+          <button type="button" class="rf-btn rf-btn--sm" id="expHtmlBtn" disabled data-i18n="btn_exp_html">导出离线 HTML 报告</button>
+          <button type="button" class="rf-btn rf-btn--sm" id="expYamlBtn" disabled data-i18n="btn_exp_yaml">生成 YAML 契约模板</button>
+          <button type="button" class="rf-btn rf-btn--sm" id="copyJsonBtn" disabled data-i18n="btn_copy_json">复制结果 JSON</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <footer class="nx-foot">
+    <span class="nx-foot__brand" data-i18n="foot_brand">rfauto · Contract</span>
+    <span>·</span>
+    <span data-i18n="foot_ver">v2.0.0 · Bench Dark / Lab Paper</span>
+    <span class="nx-foot__note" data-i18n="foot_note">零求解器耦合 · 零外网依赖 · 只读安全 · Ctrl+K 搜索</span>
+  </footer>
+
+  <!-- Centered Modal Command Palette -->
+  <div class="nx-palette-backdrop" id="paletteBackdrop" hidden>
+    <div class="nx-palette" id="nxPalette" role="dialog" aria-modal="true" aria-label="Global search">
+      <div class="nx-palette__head">
+        <svg class="nx-search-bar__ico" viewBox="0 0 16 16" aria-hidden="true" style="color:var(--t3)">
+          <circle cx="7" cy="7" r="4.4" fill="none" stroke="currentColor" stroke-width="1.4"/>
+          <path d="M10.4 10.4L14 14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+        </svg>
+        <input id="globalSearch" class="nx-palette__input" type="search" autocomplete="off"
+               data-i18n-ph="search_ph" placeholder="搜索样本、规则、术语…">
+        <button type="button" class="rf-btn rf-btn--sm" id="paletteCloseBtn" data-i18n="btn_close">关闭</button>
+      </div>
+      <div class="nx-palette__list" id="searchMenu"></div>
+      <div class="nx-palette__foot">
+        <span data-i18n="palette_title">全局搜索与快速跳转</span>
+        <span data-i18n="palette_hint">↑↓ 选择 · Enter 打开 · Esc 关闭</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Glossary Drawer -->
+  <aside class="nx-drawer" id="glossaryDrawer" hidden aria-label="RF Glossary">
+    <div class="nx-drawer__head">
+      <b data-i18n="glossary_title">射频术语白话说明</b>
+      <button type="button" class="rf-btn rf-btn--sm" id="glossaryClose">×</button>
+    </div>
+    <div class="nx-drawer__search">
+      <input id="glossarySearch" class="rf-input" type="search" data-i18n-ph="glossary_ph" placeholder="筛选术语…">
+    </div>
+    <div class="nx-drawer__body" id="glossaryBody"></div>
+  </aside>
+
+  <!-- Spotlight Guide -->
+  <div class="guide-layer" id="guideLayer" hidden>
+    <div class="guide-ring" id="guideRing"></div>
+    <div class="guide-card" id="guideCard" role="dialog" aria-modal="false" tabindex="-1">
+      <div class="guide-head">
+        <span class="guide-kicker" id="guideKicker"></span>
+        <button type="button" class="rf-btn rf-btn--sm rf-btn--ghost" id="guideCloseBtn"></button>
+      </div>
+      <div class="guide-progress"><div class="guide-progress__fill" id="guideProgressFill"></div></div>
+      <h3 class="guide-title" id="guideTitle"></h3>
+      <p class="guide-desc" id="guideDesc"></p>
+      <div class="guide-nav">
+        <div class="guide-dots" id="guideDots"></div>
+        <div class="nx-row" style="gap:6px">
+          <button type="button" class="rf-btn rf-btn--sm rf-btn--copper" id="guideTryBtn"></button>
+          <button type="button" class="rf-btn rf-btn--sm" id="guidePrevBtn"></button>
+          <button type="button" class="rf-btn rf-btn--sm rf-btn--primary" id="guideNextBtn"></button>
+        </div>
+      </div>
+      <div class="guide-kbd" id="guideKbdHint"></div>
+    </div>
+  </div>
+
+  <div class="nx-toast" id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="/static/app.js?v=2.0.0"></script>
+</body>
+</html>

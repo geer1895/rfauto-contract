@@ -1,0 +1,61 @@
+schema_version: "0.1"
+name: "NXP BFU520 Real-World Measured Transistor LNA Contract"
+description: "Real measured S-parameter + noise-parameter verification using B5 (active 2-port), B13 (noise circles), and B14 (stability circles)."
+
+device:
+  passive: false
+  reciprocal: false
+  linear_small_signal: true
+  num_ports: 2
+  topology_class: lna
+  artifact_origin: vna_measurement
+
+artifacts:
+  nominal: "../../datasets/real_world/BFU520_05V0_010mA_NF_SP.s2p"
+
+bounds:
+  active_two_port:
+    enabled: true
+    transistor_sparam: "../../datasets/real_world/BFU520_05V0_010mA_NF_SP.s2p"
+    single_stage_device: true
+    external_neutralization: false
+    target_band: ["800 MHz", "1800 MHz"]
+    target_gain_db: 12.0
+
+  noise_circles:
+    enabled: true
+    load_sparam: "../../datasets/real_world/BFU520_05V0_010mA_NF_SP.s2p"
+    band: ["800 MHz", "1800 MHz"]
+    target_nf_db: "1.5 dB"
+
+  stability_circles:
+    enabled: true
+    load_sparam: "../../datasets/real_world/BFU520_05V0_010mA_NF_SP.s2p"
+    band: ["400 MHz", "2000 MHz"]
+    require_unconditional: false
+
+specs:
+  - id: nfmin_ceiling
+    metric: nfmin_db
+    band: ["600 MHz", "1800 MHz"]
+    op: "<="
+    limit: "1.5 dB"
+
+  - id: msg_floor
+    metric: msg_db
+    band: ["600 MHz", "1800 MHz"]
+    op: ">="
+    limit: "10.0 dB"
+
+  - id: mason_u_floor
+    metric: mason_u_db
+    band: ["600 MHz", "1800 MHz"]
+    op: ">="
+    limit: "10.0 dB"
+
+forensics:
+  check_passivity: false
+  check_reciprocity: false
+  check_causality: true
+  causality_mode: warn
+  check_undersampling: true

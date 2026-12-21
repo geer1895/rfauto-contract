@@ -1,0 +1,71 @@
+# `AGENTS.md` — Rapid-Start Handbook for AI Coding Agents
+
+Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` forensic judge (`rfauto-contract`, CLI alias `rf-contract`, `v0.5.0`). Part of the decoupled **RFAuto** ecosystem; 100% standalone.
+
+## Task → Command Decision Table
+
+| Task | Exact Command |
+| :--- | :--- |
+| Instant health check on any `.sNp` / `.ts` file (no YAML needed) | `rfauto-contract diagnose <file.sNp> --origin vna_measurement --json` |
+| Parallel batch audit across a folder (SHA-256 cached) | `rfauto-contract batch-diagnose <dir> --workers 4 --json` |
+| Generate starter `rf-contract.yaml` in 5 seconds | `rfauto-contract inspect <file.sNp> --init -o rf_reports/contract.yaml` |
+| Pre-flight physics bounds check (no `.sNp` required) | `rfauto-contract bounds <file.yaml> --json` |
+| Full contract check (bounds + forensics + masks + corners + diff) | `rfauto-contract check <file.yaml> --format cli,json,markdown --out-dir rf_reports/` |
+| Compare two solver exports with port-delay arbitration | `rfauto-contract diff <base.sNp> <cand.sNp> --markdown` |
+| Launch local zero-CDN Web Workbench (`zh`/`en`, dark/light) | `rfauto-contract web --host 127.0.0.1 --port 8765` |
+| Referee self-test (6 positive/negative physics controls) | `rfauto-contract self-test` |
+
+Other utilities: `rfauto-contract rules --json` (`40` bounds, `26` metrics), `rfauto-contract schema --out schema.json`, `rfauto-contract lock <file.yaml>`, `rfauto-contract validate-suite benchmarks/suite_v1 --strict`, `rfauto-contract version`.
+
+## Exit Code Contract
+
+| Exit | Meaning | Agent Action |
+| :--- | :--- | :--- |
+| `0` | `PASS` (or `OUT_OF_SCOPE` / Tier-3 `WARN`) | Check `status` per rule — `OUT_OF_SCOPE` means a precondition was missing, not a proven pass. |
+| `1` | `FAIL` (spec mask, yield, or Tier-2 conditional bound) | Read `root_causes`, `worst_freq_hz`, signed `margin` (positive = safe), and `remediation_hint`. |
+| `2` | `HARD_VIOLATION` (Tier-1 axiom) or tamper-lock mismatch | Stop optimizing; data or target violates energy/reciprocity/causality axioms or lock changed. |
+| `3` | Schema / I/O / parse error | Fix YAML syntax, explicit units, unknown keys (`extra="forbid"`), or file path. |
+
+## Minimal Python API Recipes
+
+```python
+# 1. Fluent contract DSL
+from rfauto_contract.dsl import Contract
+report = Contract("Filter Check").passive(2).verify("path/to/filter.s2p")
+
+# 2. Direct in-memory diagnosis (returns ContractReport)
+from rfauto_contract.io.touchstone import load_touchstone
+from rfauto_contract.services.diagnosis import diagnose_network
+diag = diagnose_network(load_touchstone("path/to/file.s2p"), origin="em_simulation")
+
+# 3. Direct read-only MCP tool functions (no MCP SDK needed)
+from rfauto_contract.integrations.mcp_server import (
+    rf_check_bounds, rf_check_contract, rf_audit_sparam, rf_diff_sparams,
+)
+```
+
+## Optional Read-Only MCP Server (4 Tools + 2 Resources)
+
+Install with `pip install "rfauto-contract[mcp]"`, then run via stdio:
+
+```bash
+python -c "from rfauto_contract.integrations.mcp_server import run_stdio_server; run_stdio_server()"
+```
+
+Tools: `rf_check_bounds`, `rf_check_contract`, `rf_audit_sparam`, `rf_diff_sparams`.
+Resources: `rfauto-contract://catalog/bounds`, `rfauto-contract://catalog/metrics`.
+
+## 5 Non-Negotiable Rules
+
+1. **Never mutate source `.sNp` files** and never silently apply "passivity enforcement" to hide bad simulations or calibration errors.
+2. **Never invent missing preconditions** when a rule returns `OUT_OF_SCOPE` — report the abstention honestly or ask the user for the physical assumption (e.g., `ground_plane_mode`, `mu_static`, `passive_lti_matching`).
+3. **Never name output or cache folders `contract/`** — shell cleanups like `rm -rf contract` can delete them. Use `rf_reports/` and `.rfauto_contract_cache/`.
+4. **Never add `import rfauto`** inside `src/rfauto_contract/` (zero-coupling boundary) and **never add external CDN URLs** to `src/rfauto_contract/web/static/` or `reporters/html_singlefile.py`.
+5. **Verify before finishing any code edit**: run `rfauto-contract self-test`, `ruff check src tests datasets/build_physics_corpus.py`, `mypy src`, and `pytest -q`.
+
+## Progressive Reference Map
+
+- Deep skill instructions & rule tables: [`skills/rfauto-contract/SKILL.md`](skills/rfauto-contract/SKILL.md) (mirrored at `.agents/skills/rfauto-contract/`)
+- Exact physics tiers, assumptions & blind spots (B1–B40): [`docs/FIDELITY.md`](docs/FIDELITY.md)
+- Hands-on walkthroughs: [`docs/TUTORIAL.md`](docs/TUTORIAL.md) · [`docs/TUTORIAL_zh.md`](docs/TUTORIAL_zh.md)
+- Ecosystem documentation standard: [`docs/DOCS_SPEC.md`](docs/DOCS_SPEC.md)

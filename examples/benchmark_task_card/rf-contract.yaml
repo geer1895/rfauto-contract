@@ -1,0 +1,85 @@
+schema_version: "0.1"
+name: "L2-004 Non-Standard 4.73 GHz Compact Dual-Zero Bandpass Filter"
+description: "Benchmark task card demonstrating L2 unseen engineering constraints, anti-contamination metadata, corner yield gate, and dual-solver arbitration."
+
+benchmark:
+  task_id: "rf-bench-l2-004"
+  tier: "L2"
+  prototype_family: "coupled_resonator_bpf"
+  mutation_seed: 20261219
+  holdout: false
+  difficulty: "hard"
+  tags: ["passive", "non-standard-freq", "transmission-zeros", "process-corners"]
+  clarification_addendum: "Substrate Rogers RO4350B nominal Er=3.66 (Design Dk), tanD=0.0037, copper thickness 35 um; port reference impedance 50 Ohm."
+
+device:
+  passive: true
+  reciprocal: true
+  linear_small_signal: true
+  num_ports: 2
+  topology_class: filter
+
+artifacts:
+  nominal: "./submission/nominal.s2p"
+  secondary_solver: "./submission/secondary.s2p"
+  corners:
+    - "./submission/corners/*.s2p"
+
+bounds:
+  cohn_filter_loss:
+    enabled: true
+    order: 4
+    prototype: chebyshev
+    ripple_db: 0.1
+    f_low: "4.60 GHz"
+    f_high: "4.86 GHz"
+    estimated_qu: 160.0
+
+specs:
+  - id: passband_il
+    metric: s_db
+    port_out: 2
+    port_in: 1
+    band: ["4.60 GHz", "4.86 GHz"]
+    op: ">="
+    limit: "-2.2 dB"
+
+  - id: passband_rl
+    metric: s_db
+    port_out: 1
+    port_in: 1
+    band: ["4.60 GHz", "4.86 GHz"]
+    op: "<="
+    limit: "-14.0 dB"
+
+  - id: lower_tz
+    metric: s_db
+    port_out: 2
+    port_in: 1
+    band: ["4.10 GHz", "4.35 GHz"]
+    op: "<="
+    limit: "-35.0 dB"
+
+  - id: upper_tz
+    metric: s_db
+    port_out: 2
+    port_in: 1
+    band: ["5.10 GHz", "5.40 GHz"]
+    op: "<="
+    limit: "-35.0 dB"
+
+forensics:
+  check_passivity: true
+  check_reciprocity: true
+  check_causality: true
+  causality_mode: fail
+  check_undersampling: true
+
+corners:
+  min_yield: 0.80
+
+arbitration:
+  enabled: true
+  band: ["4.0 GHz", "5.5 GHz"]
+  max_mag_diff_db: 1.2
+  max_center_freq_shift: "40 MHz"

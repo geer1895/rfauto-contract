@@ -1,0 +1,19 @@
+schema_version: "0.1"
+name: "L1-03 X-Band WR-90 Single-Mode Waveguide"
+benchmark:
+  task_id: "rf-bench-l1-03"
+  tier: "L1"
+  prototype_family: "waveguide"
+  mutation_seed: 20260103
+  clarification_addendum: "Air-filled rectangular WR-90 waveguide (22.86 mm x 10.16 mm)."
+device: {passive: true, reciprocal: true, num_ports: 2, topology_class: interconnect}
+bounds:
+  waveguide_cutoff_mode:
+    shape: rectangular
+    a_mm: 22.86
+    b_mm: 10.16
+    f_min: "8.2 GHz"
+    f_max: "12.0 GHz"
+specs:
+  - {id: il, metric: s_db, port_out: 2, port_in: 1, band: ["8.2 GHz", "12.0 GHz"], op: ">=", limit: "-0.5 dB"}
+forensics: {check_passivity: true, check_reciprocity: true, check_causality: true, causality_mode: warn}

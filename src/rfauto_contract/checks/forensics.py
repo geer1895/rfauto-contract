@@ -1,0 +1,437 @@
+"""S-parameter forensics: power-wave renorm, integrity, passivity, .T reciprocity, sampling."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from rfauto_contract.core.enums import CheckStatus, VerdictTier
+from rfauto_contract.core.models import CheckResult, ContractSpec, NetworkData
+from rfauto_contract.core.renorm import renormalize_network
+from rfauto_contract.core.units import parse_frequency_hz
+
+# Default tolerances keyed by artifact_origin (IEEE Std 370-2020 aligned).
+_DEFAULT_PASSIVITY_TOL: dict[str, float] = {
+    "em_simulation": 5e-4,
+    "vna_measurement": 8e-3,
+}
+_DEFAULT_RECIPROCITY_TOL: dict[str, float] = {
+    "em_simulation": 1e-4,
+    "vna_measurement": 1.5e-2,
+}
+
+
+def select_dominant_pairs(
+    s: np.ndarray, *, max_pairs: int | None = 12
+) -> list[tuple[int, int]]:
+    """Return all (i, j) pairs for N <= 4, or diagonals + highest-energy off-diagonals."""
+    n_ports = int(s.shape[1])
+    if max_pairs is None or n_ports <= 4 or n_ports * n_ports <= max_pairs:
+        return [(i, j) for i in range(n_ports) for j in range(n_ports)]
+    diags = [(i, i) for i in range(n_ports)]
+    off_energy: list[tuple[float, int, int]] = []
+    for i in range(n_ports):
+        for j in range(n_ports):
+            if i == j:
+                continue
+            energy = float(np.mean(np.abs(s[:, i, j]) ** 2))
+            off_energy.append((energy, i, j))
+    off_energy.sort(key=lambda item: item[0], reverse=True)
+    budget = max(0, max_pairs - len(diags))
+    chosen_off = [(i, j) for _, i, j in off_energy[:budget]]
+    return diags + chosen_off
+
+
+def compute_pqmi_percent(sigma_max: np.ndarray) -> float:
+    """Compute IEEE Std 370-2020 style Passivity Quality Metric (PQMi, 0..100%)."""
+    excess = np.maximum(sigma_max - 1.0, 0.0)
+    mean_excess = float(np.mean(excess))
+    return float(max(0.0, min(100.0, 100.0 * (1.0 - mean_excess))))
+
+
+def compute_rqmi_percent(rec_err: np.ndarray) -> float:
+    """Compute IEEE Std 370-2020 style Reciprocity Quality Metric (RQMi, 0..100%)."""
+    return float(max(0.0, min(100.0, 100.0 * (1.0 - float(np.mean(rec_err))))))
+
+
+def check_integrity(net: NetworkData) -> CheckResult:
+    """Verify finite entries and strictly ascending frequency grid."""
+    issues: list[str] = []
+    if not net.is_finite:
+        issues.append("contains NaN or Inf values")
+    if not net.is_freq_strictly_ascending:
+        issues.append("frequency vector is not strictly ascending")
+
+    if issues:
+        return CheckResult(
+            rule_id="checks.forensics.integrity",
+            category="forensics",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.FAIL,
+            message=f"S-parameter integrity violation: {'; '.join(issues)}.",
+            remediation_hint=(
+                "Re-export clean Touchstone data with strictly ascending unique frequencies "
+                "and no NaN/Inf entries."
+            ),
+            interpretation=(
+                "Invalid numerical entries corrupt all downstream physical and spec checks; "
+                "re-export the Touchstone file before interpreting any metric."
+            ),
+        )
+    return CheckResult(
+        rule_id="checks.forensics.integrity",
+        category="forensics",
+        tier=VerdictTier.HARD_VIOLATION,
+        status=CheckStatus.PASS,
+        message=f"Data integrity verified ({net.n_freqs} points, {net.n_ports} ports).",
+    )
+
+
+def check_sampling_guard(
+    net: NetworkData,
+    *,
+    min_freq_points: int | None = None,
+    max_freq_step_hz: float | None = None,
+) -> CheckResult | None:
+    """Enforce contract-locked minimum frequency density to block coarse-sweep cheating."""
+    if min_freq_points is None and max_freq_step_hz is None:
+        return None
+    if not net.is_freq_strictly_ascending:
+        return CheckResult(
+            rule_id="checks.forensics.sampling_guard",
+            category="forensics",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.FAIL,
+            message="Sampling guard failed: frequency vector is not strictly ascending.",
+        )
+
+    issues: list[str] = []
+    if min_freq_points is not None and net.n_freqs < min_freq_points:
+        issues.append(f"n_freqs={net.n_freqs} < min_freq_points={min_freq_points}")
+
+    max_step = float(np.max(np.diff(net.freq_hz))) if net.n_freqs > 1 else 0.0
+    if max_freq_step_hz is not None and max_step > max_freq_step_hz * (1.0 + 1e-9):
+        issues.append(
+            f"max_freq_step={max_step/1e6:.3g} MHz > limit {max_freq_step_hz/1e6:.3g} MHz"
+        )
+
+    passed = not issues
+    return CheckResult(
+        rule_id="checks.forensics.sampling_guard",
+        category="forensics",
+        tier=VerdictTier.HARD_VIOLATION,
+        status=CheckStatus.PASS if passed else CheckStatus.FAIL,
+        measured=float(net.n_freqs),
+        limit=float(min_freq_points) if min_freq_points is not None else None,
+        margin=(
+            float(net.n_freqs - min_freq_points) if min_freq_points is not None else 0.0
+        ),
+        units="points",
+        message=(
+            f"Sampling guard passed ({net.n_freqs} points, max step={max_step/1e6:.3g} MHz)."
+            if passed
+            else f"Sampling guard violation: {'; '.join(issues)}."
+        ),
+        remediation_hint=(
+            None
+            if passed
+            else "Increase sweep point density to satisfy the frozen contract sampling_guard."
+        ),
+        details={"n_freqs": net.n_freqs, "max_step_hz": max_step},
+    )
+
+
+def check_passivity(
+    net: NetworkData,
+    *,
+    tol: float | None = None,
+    artifact_origin: str = "em_simulation",
+    z_ref_ohm: float = 50.0,
+) -> CheckResult:
+    """Check max_f sigma_max(S(f)) <= 1 + tol after power-wave renormalization to real z_ref."""
+    if not net.is_finite:
+        return CheckResult(
+            rule_id="checks.forensics.passivity",
+            category="forensics",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message="Abstained: cannot compute singular values on non-finite S-parameters.",
+        )
+
+    eff_tol = _DEFAULT_PASSIVITY_TOL.get(artifact_origin, 1e-3) if tol is None else tol
+    try:
+        renorm = renormalize_network(net, z_ref=z_ref_ohm)
+    except (ValueError, np.linalg.LinAlgError) as exc:
+        return CheckResult(
+            rule_id="checks.forensics.passivity",
+            category="forensics",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message=f"Abstained: power-wave renormalization failed ({exc}).",
+        )
+
+    sv = np.linalg.svd(renorm.s, compute_uv=False)
+    sigma_max = np.max(sv, axis=1)
+    worst_idx = int(np.argmax(sigma_max))
+    worst_sigma = float(sigma_max[worst_idx])
+    worst_freq = float(renorm.freq_hz[worst_idx])
+    pqmi = compute_pqmi_percent(sigma_max)
+
+    limit = 1.0 + eff_tol
+    margin = limit - worst_sigma
+    if artifact_origin == "vna_measurement":
+        passed = (margin >= 0.0) and (pqmi >= 99.0)
+    else:
+        passed = margin >= 0.0
+
+    return CheckResult(
+        rule_id="checks.forensics.passivity",
+        category="forensics",
+        tier=VerdictTier.HARD_VIOLATION,
+        status=CheckStatus.PASS if passed else CheckStatus.FAIL,
+        measured=worst_sigma,
+        limit=limit,
+        margin=margin,
+        units="sigma_max",
+        worst_freq_hz=worst_freq,
+        assumptions_checked=[
+            "device.passive == True",
+            f"artifact_origin == {artifact_origin}",
+            f"power-wave renorm -> {z_ref_ohm:g} Ohm",
+        ],
+        provenance="Conservation of energy: ||S(jw)||_2 <= 1; IEEE Std 370-2020 PQMi.",
+        message=(
+            f"Passivity check ({artifact_origin}): max sigma_max(S) = {worst_sigma:.6f} at "
+            f"{worst_freq/1e9:.4g} GHz (limit <= {limit:.6f}, PQMi={pqmi:.2f}%)."
+        ),
+        remediation_hint=(
+            None
+            if passed
+            else (
+                f"Passive device exhibits artificial gain (sigma_max={worst_sigma:.5f}) at "
+                f"{worst_freq/1e9:.4g} GHz. Check mesh convergence, port calibration, or "
+                "radiation boundary reflections. Do NOT silently enforce passivity to hide bugs."
+            )
+        ),
+        interpretation=(
+            "Passivity PASS only confirms energy conservation; it does NOT imply the device "
+            "meets electrical frequency masks or cross-solver accuracy."
+            if passed
+            else (
+                "If this DUT is actually an active amplifier/oscillator, set device.passive: false."
+            )
+        ),
+        details={"pqmi_percent": pqmi, "renorm_z_ref_ohm": z_ref_ohm},
+    )
+
+
+def check_reciprocity(
+    net: NetworkData,
+    *,
+    tol: float | None = None,
+    artifact_origin: str = "em_simulation",
+    z_ref_ohm: float = 50.0,
+    measured_mask: np.ndarray | None = None,
+) -> CheckResult:
+    """Check max_f ||S(f) - S(f)^T||_inf <= tol after power-wave renormalization."""
+    if net.n_ports < 2:
+        return CheckResult(
+            rule_id="checks.forensics.reciprocity",
+            category="forensics",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message="Abstained: reciprocity is trivially satisfied for 1-port networks.",
+        )
+    if not net.is_finite:
+        return CheckResult(
+            rule_id="checks.forensics.reciprocity",
+            category="forensics",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message="Abstained: cannot evaluate reciprocity on non-finite S-parameters.",
+        )
+
+    eff_tol = _DEFAULT_RECIPROCITY_TOL.get(artifact_origin, 1e-3) if tol is None else tol
+    try:
+        renorm = renormalize_network(net, z_ref=z_ref_ohm)
+    except (ValueError, np.linalg.LinAlgError) as exc:
+        return CheckResult(
+            rule_id="checks.forensics.reciprocity",
+            category="forensics",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message=f"Abstained: power-wave renormalization failed ({exc}).",
+        )
+
+    # Strictly non-conjugate transpose (.T), never Hermitian (.conj().T).
+    diff = np.abs(renorm.s - np.swapaxes(renorm.s, 1, 2))
+    mask_applied = False
+    measured_pairs: list[tuple[int, int]] = []
+    if measured_mask is not None:
+        m = np.asarray(measured_mask, dtype=bool)
+        if m.shape != (net.n_ports, net.n_ports):
+            return CheckResult(
+                rule_id="checks.forensics.reciprocity",
+                category="forensics",
+                tier=VerdictTier.HARD_VIOLATION,
+                status=CheckStatus.OUT_OF_SCOPE,
+                message=(
+                    f"Abstained: measured_mask shape {m.shape} does not match "
+                    f"({net.n_ports}, {net.n_ports})."
+                ),
+            )
+        pair_mask = np.zeros((net.n_ports, net.n_ports), dtype=bool)
+        for i in range(net.n_ports):
+            for j in range(i + 1, net.n_ports):
+                if bool(m[i, j]) and bool(m[j, i]):
+                    pair_mask[i, j] = True
+                    pair_mask[j, i] = True
+                    measured_pairs.append((i + 1, j + 1))
+        if not measured_pairs:
+            return CheckResult(
+                rule_id="checks.forensics.reciprocity",
+                category="forensics",
+                tier=VerdictTier.HARD_VIOLATION,
+                status=CheckStatus.OUT_OF_SCOPE,
+                assumptions_checked=["measured_mask_applied == True"],
+                message=(
+                    "No independently measured reciprocal port pairs per measured_mask "
+                    "(rfauto #314 discipline)."
+                ),
+                details={"measured_mask_applied": True, "measured_pairs": []},
+            )
+        diff = np.where(pair_mask[None, :, :], diff, 0.0)
+        mask_applied = True
+
+    per_freq = np.max(diff, axis=(1, 2))
+    worst_idx = int(np.argmax(per_freq))
+    worst_err = float(per_freq[worst_idx])
+    worst_freq = float(renorm.freq_hz[worst_idx])
+    rqmi = compute_rqmi_percent(per_freq)
+    margin = eff_tol - worst_err
+    if artifact_origin == "vna_measurement":
+        passed = (margin >= 0.0) and (rqmi >= 99.0)
+    else:
+        passed = margin >= 0.0
+
+    assumptions = [
+        "device.reciprocal == True",
+        f"artifact_origin == {artifact_origin}",
+        f"power-wave renorm -> {z_ref_ohm:g} Ohm",
+    ]
+    if mask_applied:
+        assumptions.append("measured_mask_applied == True")
+
+    return CheckResult(
+        rule_id="checks.forensics.reciprocity",
+        category="forensics",
+        tier=VerdictTier.HARD_VIOLATION,
+        status=CheckStatus.PASS if passed else CheckStatus.FAIL,
+        measured=worst_err,
+        limit=eff_tol,
+        margin=margin,
+        units="|S - S^T|",
+        worst_freq_hz=worst_freq,
+        assumptions_checked=assumptions,
+        provenance="Lorentz reciprocity: S = S^T (non-conjugate transpose); IEEE Std 370 RQMi.",
+        message=(
+            f"Reciprocity check ({artifact_origin}): max |S - S^T| = {worst_err:.6g} at "
+            f"{worst_freq/1e9:.4g} GHz (limit <= {eff_tol:.6g}, RQMi={rqmi:.2f}%)."
+        ),
+        remediation_hint=(
+            None
+            if passed
+            else (
+                f"Reciprocity violation (max |S - S^T|={worst_err:.5f}) at "
+                f"{worst_freq/1e9:.4g} GHz. Check for asymmetric mesh/port excitation."
+            )
+        ),
+        interpretation=(
+            "If this DUT is a ferrite isolator, circulator, or active amplifier, non-reciprocity "
+            "is expected physics: declare device.reciprocal: false instead of forcing symmetry."
+            if not passed
+            else None
+        ),
+        details={
+            "rqmi_percent": rqmi,
+            "renorm_z_ref_ohm": z_ref_ohm,
+            "measured_mask_applied": mask_applied,
+            "measured_pairs": measured_pairs if mask_applied else None,
+        },
+    )
+
+
+class ForensicsCheck:
+    """Run integrity, sampling guard, passivity, and reciprocity honoring origin tolerances."""
+
+    rule_id = "checks.forensics"
+
+    def evaluate(
+        self,
+        spec: ContractSpec,
+        nominal: NetworkData | None,
+        *,
+        secondary: NetworkData | None = None,
+        corners: list[NetworkData] | None = None,
+        measured_mask: np.ndarray | None = None,
+    ) -> list[CheckResult]:
+        _ = (secondary, corners)
+        if nominal is None:
+            return []
+
+        origin = spec.device.artifact_origin
+        results: list[CheckResult] = [check_integrity(nominal)]
+
+        max_step_hz = (
+            parse_frequency_hz(spec.forensics.max_freq_step)
+            if spec.forensics.max_freq_step is not None
+            else None
+        )
+        sg = check_sampling_guard(
+            nominal,
+            min_freq_points=spec.forensics.min_freq_points,
+            max_freq_step_hz=max_step_hz,
+        )
+        if sg is not None:
+            results.append(sg)
+
+        if spec.forensics.check_passivity:
+            if spec.device.passive:
+                results.append(
+                    check_passivity(
+                        nominal,
+                        tol=spec.forensics.passivity_tol,
+                        artifact_origin=origin,
+                    )
+                )
+            else:
+                results.append(
+                    CheckResult(
+                        rule_id="checks.forensics.passivity",
+                        category="forensics",
+                        tier=VerdictTier.HARD_VIOLATION,
+                        status=CheckStatus.OUT_OF_SCOPE,
+                        message="Abstained: device.passive is False.",
+                    )
+                )
+
+        if spec.forensics.check_reciprocity:
+            if spec.device.reciprocal:
+                results.append(
+                    check_reciprocity(
+                        nominal,
+                        tol=spec.forensics.reciprocity_tol,
+                        artifact_origin=origin,
+                        measured_mask=measured_mask,
+                    )
+                )
+            else:
+                results.append(
+                    CheckResult(
+                        rule_id="checks.forensics.reciprocity",
+                        category="forensics",
+                        tier=VerdictTier.HARD_VIOLATION,
+                        status=CheckStatus.OUT_OF_SCOPE,
+                        message="Abstained: device.reciprocal is False.",
+                    )
+                )
+        return results

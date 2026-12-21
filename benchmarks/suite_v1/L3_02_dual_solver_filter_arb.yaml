@@ -1,0 +1,23 @@
+schema_version: "0.1"
+name: "L3-02 Dual-Solver Arbitrated Compact Filter"
+benchmark:
+  task_id: "rf-bench-l3-02"
+  tier: "L3"
+  prototype_family: "coupled_resonator_bpf"
+  paper_id: "rfauto-bench:dual-solver-bpf-2026"
+  published_date: "2026-12-10"
+  clarification_addendum: "Requires independent secondary EM solver within 1.0 dB and 35 MHz center shift."
+device: {passive: true, reciprocal: true, num_ports: 2, topology_class: filter}
+bounds:
+  harmonic_filter_order:
+    prototype: chebyshev
+    ws_ratio: 1.5
+    passband_ripple_db: 0.1
+    stopband_atten_db: 40.0
+    claimed_order: 5
+specs:
+  - {id: il, metric: s_db, port_out: 2, port_in: 1, band: ["4.6 GHz", "4.85 GHz"], op: ">=", limit: "-2.5 dB"}
+  - {id: rl, metric: s_db, port_out: 1, port_in: 1, band: ["4.6 GHz", "4.85 GHz"], op: "<=", limit: "-12 dB"}
+forensics: {check_passivity: true, check_reciprocity: true, check_causality: true, causality_mode: fail, min_freq_points: 201}
+corners: {min_yield: 0.8}
+arbitration: {enabled: true, band: ["4.0 GHz", "5.5 GHz"], max_mag_diff_db: 1.0, max_center_freq_shift: "35 MHz"}

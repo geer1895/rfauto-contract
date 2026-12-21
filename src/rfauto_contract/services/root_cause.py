@@ -1,0 +1,138 @@
+"""Actionable root-cause synthesis turning raw checks into concise RF engineering diagnoses."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from rfauto_contract.core.enums import CheckStatus, VerdictTier
+from rfauto_contract.core.models import ContractReport
+
+
+def summarize_root_causes(report: ContractReport) -> list[dict[str, Any]]:
+    """Synthesize non-redundant engineering root causes and next actions from a ContractReport."""
+    causes: list[dict[str, Any]] = []
+    origin = str(report.metadata.get("artifact_origin") or "em_simulation")
+
+    by_id = {r.rule_id: r for r in report.results}
+
+    r_pas = by_id.get("checks.forensics.passivity")
+    if r_pas is not None and r_pas.status == CheckStatus.FAIL:
+        sigma = r_pas.measured
+        if origin == "vna_measurement" and sigma is not None and sigma <= 1.03:
+            causes.append(
+                {
+                    "code": "PASSIVITY_VNA_RIPPLE",
+                    "severity": "warn",
+                    "summary": f"Minor VNA passivity ripple (sigma_max={sigma:.4f}).",
+                    "evidence": r_pas.message,
+                    "next_actions": [
+                        "Verify SOLT/TRL calibration kit & cable drift before re-measuring.",
+                        "Do NOT silently enforce passivity to mask fixture errors.",
+                    ],
+                }
+            )
+        else:
+            causes.append(
+                {
+                    "code": "PASSIVITY_UNCONVERGED_MESH",
+                    "severity": "high",
+                    "summary": "Artificial power gain violates passive energy conservation.",
+                    "evidence": r_pas.message,
+                    "next_actions": [
+                        "If this is an active amplifier/oscillator, set device.passive: false.",
+                        "Otherwise tighten EM mesh Delta-S and inspect port/boundary reflections.",
+                    ],
+                }
+            )
+
+    r_cau = by_id.get("checks.causality")
+    r_tdr = by_id.get("checks.tdr")
+    if r_cau is not None and r_cau.status == CheckStatus.OUT_OF_SCOPE:
+        causes.append(
+            {
+                "code": "BANDWIDTH_TOO_NARROW_CAUSALITY",
+                "severity": "info",
+                "summary": "Bandwidth too narrow for conclusive FDR causality check.",
+                "evidence": r_cau.message,
+                "next_actions": [
+                    "Extend sweep closer to DC and/or higher f_max for rigorous causality signoff."
+                ],
+            }
+        )
+    elif r_cau is not None and r_cau.status in (CheckStatus.FAIL, CheckStatus.WARN):
+        tdr_note = ""
+        if r_tdr is not None and r_tdr.status == CheckStatus.WARN:
+            tdr_note = f" TDR precursor confirmed: {r_tdr.message}"
+        causes.append(
+            {
+                "code": "NON_CAUSAL_TDR_PRECURSOR",
+                "severity": "high" if r_cau.status == CheckStatus.FAIL else "warn",
+                "summary": "Dispersion / causality residual exceeded tolerance.",
+                "evidence": r_cau.message + tdr_note,
+                "next_actions": [
+                    "Enable causal dielectric materials (Djordjevic-Sarkar) in the EM solver.",
+                    "Check interpolation/fast-sweep accuracy and low-frequency DC coverage.",
+                ],
+            }
+        )
+
+    r_us = by_id.get("checks.undersampling")
+    if r_us is not None and r_us.status in (CheckStatus.FAIL, CheckStatus.WARN):
+        causes.append(
+            {
+                "code": "UNDERSAMPLED_HIDDEN_RESONANCE",
+                "severity": "high" if r_us.status == CheckStatus.FAIL else "warn",
+                "summary": "Sweep grid may skip a sharp resonance or alias phase delay.",
+                "evidence": r_us.message,
+                "next_actions": [
+                    "Refine frequency step around the flagged frequency (use adaptive sweep).",
+                ],
+            }
+        )
+
+    for r in report.results:
+        if r.category in ("bound", "bounds") and r.status == CheckStatus.FAIL:
+            causes.append(
+                {
+                    "code": "HARD_PHYSICS_BOUND_VIOLATION",
+                    "severity": "high" if r.tier == VerdictTier.HARD_VIOLATION else "warn",
+                    "summary": f"Spec exceeds physical bound {r.rule_id}.",
+                    "evidence": r.message,
+                    "next_actions": [
+                        r.remediation_hint or "Relax target spec or revise device topology/volume."
+                    ],
+                }
+            )
+
+    r_arb = by_id.get("checks.arbitration")
+    if r_arb is not None and r_arb.status == CheckStatus.FAIL:
+        causes.append(
+            {
+                "code": "DUAL_SOLVER_PORT_DELAY_OR_FLIP",
+                "severity": "high",
+                "summary": "Primary and secondary solvers diverge beyond tolerance.",
+                "evidence": r_arb.message,
+                "next_actions": [
+                    "Audit port de-embedding planes, mesh convergence, and dielectric models.",
+                ],
+            }
+        )
+
+    spec_fails = [
+        r for r in report.results if r.category == "spec" and r.status == CheckStatus.FAIL
+    ]
+    if spec_fails:
+        worst = min(spec_fails, key=lambda x: x.margin if x.margin is not None else 0.0)
+        causes.append(
+            {
+                "code": "MASK_SPEC_MARGIN_DEFICIT",
+                "severity": "high",
+                "summary": f"{len(spec_fails)} spec mask(s) failed; worst is {worst.rule_id}.",
+                "evidence": worst.message,
+                "next_actions": [
+                    worst.remediation_hint or "Tune geometry/matching to recover worst-band margin."
+                ],
+            }
+        )
+
+    return causes
