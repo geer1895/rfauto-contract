@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Annotated
 
@@ -301,9 +302,10 @@ def inspect(
         typer.echo(f"Refusing to overwrite existing file: {output} (pass --force).", err=True)
         raise typer.Exit(code=3)
 
-    rel_sp = str(sparam.name) if output.resolve().parent == sparam.resolve().parent else str(
-        sparam.resolve()
-    )
+    try:
+        rel_sp = os.path.relpath(sparam.resolve(), output.resolve().parent).replace("\\", "/")
+    except ValueError:
+        rel_sp = str(sparam.resolve())
     specs: list[dict[str, object]] = [
         {
             "id": "port1_match",
@@ -312,11 +314,11 @@ def inspect(
             "port_in": 1,
             "band": [f"{f_lo_ghz:.4g} GHz", f"{f_hi_ghz:.4g} GHz"],
             "op": "<=",
-            "limit": f"{min(-1.0, float(np.max(s11_db)) + 1.0):.2f} dB",
+            "limit": f"{float(np.max(s11_db)) + 1.0:.2f} dB",
         }
     ]
     if net.n_ports >= 2:
-        s21_max = float(np.max(20.0 * np.log10(np.maximum(np.abs(net.s[:, 1, 0]), 1e-15))))
+        s21_min = float(np.min(20.0 * np.log10(np.maximum(np.abs(net.s[:, 1, 0]), 1e-15))))
         specs.append(
             {
                 "id": "insertion_loss",
@@ -325,7 +327,7 @@ def inspect(
                 "port_in": 1,
                 "band": [f"{f_lo_ghz:.4g} GHz", f"{f_hi_ghz:.4g} GHz"],
                 "op": ">=",
-                "limit": f"{s21_max - 3.0:.2f} dB",
+                "limit": f"{s21_min - 1.0:.2f} dB",
             }
         )
     doc = {

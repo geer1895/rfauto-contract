@@ -68,7 +68,7 @@ def test_cli_inspect_init_and_check(tmp_path: Path) -> None:
             str(out_dir),
         ],
     )
-    assert res_check.exit_code in (0, 1)
+    assert res_check.exit_code == 0
 
     sarif = json.loads((out_dir / "report.sarif").read_text(encoding="utf-8"))
     assert sarif["version"] == "2.1.0"
@@ -149,3 +149,49 @@ def test_skill_progressive_disclosure_and_mirror() -> None:
     for ref in ("bounds-assumptions.md", "schema-reference.md"):
         assert (root / "skills" / "rfauto-contract" / "references" / ref).exists()
         assert (root / ".agents" / "skills" / "rfauto-contract" / "references" / ref).exists()
+
+
+def test_cli_inspect_init_portable_relpath_and_dispersive_pass(tmp_path: Path) -> None:
+    import yaml
+
+    # Build a genuinely passive dispersive 2-port (6+ dB roll-off, near-0 dB stopband reflection)
+    # Using exact phase quadrature: s11 = j*x * 0.90/(1+j*x), s21 = 0.90/(1+j*x) -> sigma_max=0.90
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    freqs = np.linspace(1.0e9, 5.0e9, 41)
+    u = (freqs - 3.0e9) / 0.8e9
+    s21 = 0.90 / (1.0 + 1j * u)
+    s11 = 0.90 * (1j * u) / (1.0 + 1j * u)
+    s = np.zeros((41, 2, 2), dtype=np.complex128)
+    s[:, 0, 0] = s[:, 1, 1] = s11
+    s[:, 1, 0] = s[:, 0, 1] = s21
+    net = NetworkData(freq_hz=freqs, s=s, z0=np.array([50.0, 50.0], dtype=np.complex128))
+    s2p = write_touchstone(net, data_dir / "dispersive.s2p")
+
+    cfg = tmp_path / "rf_reports" / "starter.yaml"
+    res_init = runner.invoke(app, ["inspect", str(s2p), "--init", "-o", str(cfg)])
+    assert res_init.exit_code == 0
+
+    parsed = yaml.safe_load(cfg.read_text(encoding="utf-8"))
+    nominal = parsed["artifacts"]["nominal"]
+    assert nominal == "../data/dispersive.s2p"
+    assert "\\" not in nominal and not Path(nominal).is_absolute()
+
+    res_check = runner.invoke(app, ["check", str(cfg)])
+    assert res_check.exit_code == 0
+
+    # Also verify real data_ring_slot.s2p (copied under tmp_path so same-drive relpath works on Win)
+    import shutil
+
+    repo_root = Path(__file__).resolve().parents[2]
+    real_ring = repo_root / "datasets" / "real_world" / "data_ring_slot.s2p"
+    if real_ring.exists():
+        ring_copy = data_dir / "data_ring_slot.s2p"
+        shutil.copy2(real_ring, ring_copy)
+        ring_cfg = tmp_path / "rf_reports" / "ring_slot.yaml"
+        res_rinit = runner.invoke(app, ["inspect", str(ring_copy), "--init", "-o", str(ring_cfg)])
+        assert res_rinit.exit_code == 0
+        ring_doc = yaml.safe_load(ring_cfg.read_text(encoding="utf-8"))
+        assert ring_doc["artifacts"]["nominal"] == "../data/data_ring_slot.s2p"
+        res_rchk = runner.invoke(app, ["check", str(ring_cfg)])
+        assert res_rchk.exit_code == 0
