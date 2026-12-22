@@ -37,4 +37,5 @@
 
 - **统一退出码**：`0` 通过 / `WARN` / `OUT_OF_SCOPE`，`1` 指标或良率未达标 / Tier-2 违例，`2` Tier-1 硬公理违例或锁校验失败，`3` Schema / IO 错误。
 - **离线交付物**：支持 Rich CLI、JSON、Markdown PR diff、JUnit XML、SARIF、**零外部 CDN 双签 `.rfproof` HTML 报告**（内嵌 Touchstone SHA-256 与可选 `rfauto-helm` `AccuracyCertificate`），以及 **`.rfpack.zip` v1.0** 中性便携包检查。
+- **系统级级联链路预算与 CI Action（`v0.7.0`）**：`rfauto-contract budget` 直接复用 SymPy 核验公式计算级联增益、噪声系数、IIP3/IP1dB、SFDR、MDS、EVM 与 ADC 裕度，在有源级缺参时诚实返回 `OUT_OF_SCOPE`，并支持瓶颈级归因、相干电压叠加 IIP3 警示界、逐级 `rf-contract.yaml` 生成及仓库根目录复合 GitHub Action（`action.yml`，详见 [`GITHUB_ACTION.md`](GITHUB_ACTION.md)）。
 - **严格只读承诺**：绝不修改原始 `.sNp` 文件，也**绝不做静默无源强制**来掩盖错误仿真或校准故障。

@@ -51,6 +51,14 @@ from rfauto_contract.reporters import (
     render_smith_svg,
     render_tdr_svg,
 )
+from rfauto_contract.services.budget import (
+    LinkBudgetLoadError,
+    emit_stage_contracts,
+    evaluate_link_budget,
+    load_budget_file,
+    render_budget_html,
+    render_budget_markdown,
+)
 from rfauto_contract.services.catalog import RuleCatalogService
 from rfauto_contract.services.diagnosis import diagnose_network
 from rfauto_contract.services.feasibility import compute_feasibility_map, render_feasibility_html
@@ -857,6 +865,78 @@ def rfpack_inspect(
             f"(sha256={loaded['touchstone_sha256'][:16]}..., "
             f"files={', '.join(summary['payload_keys']) or 'none'})"
         )
+
+
+@app.command()
+def budget(
+    link_yaml: Annotated[Path, typer.Argument(help="Path to cascaded link budget YAML.")],
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Emit structured JSON link budget result.")
+    ] = False,
+    markdown: Annotated[
+        bool, typer.Option("--markdown", help="Emit PR-friendly Markdown report.")
+    ] = False,
+    html_out: Annotated[
+        Path | None,
+        typer.Option("--html", help="Write zero-CDN cascade waterfall HTML report."),
+    ] = None,
+    emit_contracts_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--emit-contracts-dir",
+            help="Emit a validated schema_version='0.1' rf-contract.yaml per stage.",
+        ),
+    ] = None,
+    force: Annotated[
+        bool, typer.Option("--force", help="Overwrite existing output files if present.")
+    ] = False,
+) -> None:
+    """Evaluate a cascaded RF link budget (Gain, NF, IIP3, IP1dB, SFDR, MDS, EVM, ADC)."""
+    try:
+        spec = load_budget_file(link_yaml)
+    except LinkBudgetLoadError as exc:
+        typer.echo(f"Link budget error: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
+
+    if html_out is not None and html_out.exists() and not force:
+        typer.echo(f"Refusing to overwrite existing file: {html_out} (pass --force).", err=True)
+        raise typer.Exit(code=3)
+
+    if emit_contracts_dir is not None and emit_contracts_dir.exists() and not force:
+        existing_yamls = list(emit_contracts_dir.glob("*.yaml"))
+        if existing_yamls:
+            typer.echo(
+                f"Refusing to overwrite existing stage contracts in {emit_contracts_dir} "
+                "(pass --force).",
+                err=True,
+            )
+            raise typer.Exit(code=3)
+
+    res = evaluate_link_budget(spec)
+
+    if html_out is not None:
+        html_out.parent.mkdir(parents=True, exist_ok=True)
+        html_out.write_text(render_budget_html(res), encoding="utf-8")
+        typer.echo(f"Wrote link budget HTML to {html_out}", err=True)
+
+    if emit_contracts_dir is not None:
+        written = emit_stage_contracts(res, emit_contracts_dir)
+        typer.echo(f"Emitted {len(written)} stage contract(s) to {emit_contracts_dir}", err=True)
+
+    if as_json:
+        typer.echo(res.model_dump_json(indent=2))
+    elif markdown:
+        typer.echo(render_budget_markdown(res))
+    else:
+        typer.echo(
+            f"[rf-contract budget] {res.name}: {res.overall_status.value} "
+            f"(exit {res.exit_code}) | G={res.total_gain_db} dB | "
+            f"NF={res.total_nf_db} dB | IIP3={res.total_iip3_dbm} dBm | "
+            f"SFDR={res.sfdr_db} dB | Bottleneck={res.bottleneck_stage or 'none'}"
+        )
+
+    if res.exit_code != 0:
+        raise typer.Exit(code=res.exit_code)
 
 
 @app.command()

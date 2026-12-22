@@ -1,4 +1,4 @@
-"""Integration tests for the 4 atomic MCP tool functions and lazy SDK import."""
+"""Integration tests for the 5 atomic MCP tool functions and lazy SDK import."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from rfauto_contract.core.models import NetworkData
 from rfauto_contract.integrations.mcp_server import (
     create_mcp_server,
     rf_audit_sparam,
+    rf_calc_link_budget,
     rf_check_bounds,
     rf_check_contract,
     rf_diff_sparams,
@@ -103,6 +104,39 @@ forensics:
     checked = rf_check_contract(str(contract_path), artifact_overrides={"nominal": str(p1)})
     assert checked["exit_code"] == 0
     assert checked["rlvr_reward"]["forensics_score"] == 1.0
+
+    # Tool #5: rf_calc_link_budget
+    budget_yaml = """
+schema_version: "0.1"
+name: "MCP RX Budget"
+bandwidth: "10 MHz"
+stages:
+  - name: "BPF"
+    kind: "filter"
+    loss_db: 1.5
+  - name: "LNA"
+    kind: "lna"
+    gain_db: 18.0
+    nf_db: 1.2
+    iip3_dbm: 4.0
+targets:
+  max_nf_db: 4.0
+  min_gain_db: 15.0
+"""
+    b_ok = rf_calc_link_budget(budget_yaml)
+    assert b_ok["exit_code"] == 0
+    assert b_ok["is_error"] is False
+    assert b_ok["total_gain_db"] == pytest.approx(16.5, abs=1e-3)
+
+    b_hard = rf_calc_link_budget(
+        budget_yaml + '  max_mds_dbm: -140.0\n'
+    )
+    assert b_hard["exit_code"] == 2
+    assert b_hard["is_error"] is True
+
+    b_bad = rf_calc_link_budget("name: [broken")
+    assert b_bad["exit_code"] == 3
+    assert b_bad["is_error"] is True
 
 
 def _snapshot_tree(root: Path) -> dict[str, str]:

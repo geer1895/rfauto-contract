@@ -112,6 +112,7 @@ export const state = {
     { name: "IF Amp", gain_db: 22, nf_db: 3.5, iip3_dbm: 16 },
   ],
   cascadeResp: null,
+  budgetResp: null,
   // Compare
   cmpBaseUpload: null,
   cmpCandUpload: null,

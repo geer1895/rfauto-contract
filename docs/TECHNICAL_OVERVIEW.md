@@ -37,4 +37,5 @@ Crucially, **missing physical preconditions never become fake passes or fake fai
 
 - **Exit codes**: `0` pass / `WARN` / `OUT_OF_SCOPE`, `1` spec/yield fail or Tier-2 conditional breach, `2` Tier-1 hard axiom violation or lock mismatch, `3` schema/I/O error.
 - **Offline outputs**: CLI Rich tables, JSON, Markdown PR diff, JUnit XML, SARIF, **dual-signed zero-CDN `.rfproof` HTML reports** (embedding Touchstone SHA-256 + optional `rfauto-helm` `AccuracyCertificate`), and neutral **`.rfpack.zip` v1.0** bundle inspection.
+- **System-level link budget & CI action (`v0.7.0`)**: `rfauto-contract budget` evaluates cascaded Gain/NF/IIP3/IP1dB/SFDR/MDS/EVM/ADC headroom directly from SymPy-verified bounds with honest `OUT_OF_SCOPE` abstention on missing active-stage parameters, bottleneck attribution, coherent voltage-sum IIP3 warning bounds, validated per-stage contract emission, and a root composite GitHub Action (`action.yml`, see [`GITHUB_ACTION.md`](GITHUB_ACTION.md)).
 - **Read-only guarantees**: never modifies source `.sNp` files and **never performs silent passivity enforcement** to mask flawed simulations or measurements.

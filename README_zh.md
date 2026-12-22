@@ -198,7 +198,7 @@ print(report.overall_status.value, report.exit_code)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {0.6.0},
+  version = {0.7.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ print(report.overall_status.value, report.exit_code)
 
 ## 更新日志
 
-更新日志：本次更新了 `.rfpack.zip` v1.0 中性便携包校验、事前可行性雷达图（`feasibility`）、双签 `.rfproof` 离线物理签证报告、`diff` 端口参考面去嵌时延建议（`suggested_deembed_delay_ps`）与预置纯浏览器零外链 `.s2p` 演示页（`docs/web-demo/`）；优化了中英双语一致性、关键术语 `?` 解释提示以及无内置 `datasets/` 目录下的纯净 `.whl` 独立运行体验；以及对于安装与发布流程实现了更改（移除全部 PyPI 安装指令，新增 GitHub Release 自动打包校验和工作流）。目前版本 v0.6.0。
+更新日志：本次更新了系统级级联射频链路预算模块（`services/budget.py`、`rfauto-contract budget`、MCP 工具 `rf_calc_link_budget`、`POST /api/budget`）、仓库根目录复合 GitHub Action（`action.yml`，支持 `check | diagnose | diff | budget` 与纯 GitHub 安装）及 `docs/GITHUB_ACTION.md`；优化了 Loop Bench v3.1 极限面板，新增双语级联链路预算卡片、内联瀑布图与关键术语（`IIP3`、`SFDR`、`MDS`、`ENOB`、`瓶颈级`）的 `?` 提示和术语表条目；以及对于版本号、Agent 技能卡与中英文技术文档实现了同步更改（保持 40 条规则、26 项指标、零 CDN 与零 PyPI 铁律不变）。目前版本 v0.7.0。

@@ -2,6 +2,19 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [0.7.0] - 2026-12-22
+
+### Added
+- **System-level cascaded RF link budget (`services/budget.py` & `rfauto-contract budget`)**:
+  - Strict Pydantic v2 (`extra="forbid"`) models (`LinkBudgetSpec`, `StageSpec`, `ChainTargets`, `RfLinkParams`) with SI unit parsing via `core.units`.
+  - Directly reuses SymPy-verified functions (`bounds.friis_noise`, `bounds.iip3_sfdr`, `bounds.p1db_iip3` when `memoryless_cubic_compressive=True`, `bounds.thermal_mds`, `bounds.evm_floor`, `bounds.adc_enob`, `bounds.link_budget`) with zero duplicated math.
+  - Honest `OUT_OF_SCOPE` abstention when active stages omit required NF or linearity inputs; thermodynamic passive-loss noise factors at `temp_k` (default `290 K`).
+  - Per-stage cumulative Gain/NF/IIP3/IP1dB, fractional noise and `1/IIP3` distortion attribution, `nf_bottleneck_stage` / `linearity_bottleneck_stage` / `bottleneck_stage`, conservative coherent voltage-sum IIP3 warning bound, and validated per-stage contract emission (`emit_stage_contracts`).
+  - Zero-CDN bilingual dual-theme HTML waterfall report (`render_budget_html`) and PR-friendly Markdown report (`render_budget_markdown`).
+- **MCP Tool #5 (`integrations/mcp_server.py`)**: Added read-only `rf_calc_link_budget(budget_yaml)` (total 5 atomic tools + 2 catalog resources; keeps `bounds_count == 40`, `core_rf_count == 30`, `metrics_count == 26`).
+- **Root Composite GitHub Action (`action.yml`) & `docs/GITHUB_ACTION.md`**: Supports `mode: check | diagnose | diff | budget`, Markdown `$GITHUB_STEP_SUMMARY`, optional `sarif-file` output, and strictly GitHub-only install (no PyPI).
+- **Loop Bench v3.1 Cascaded Link Budget UI**: Added `POST /api/budget` (`web/routes/bounds_routes.py`, built-in 5.8 GHz RX demo preset), compact panel in `view_bounds.js` / `index.html`, and symmetrical bilingual `I18N` / `GLOSSARY` entries with `?` tooltips for `IIP3`, `SFDR`, `MDS`, `ENOB`, and `Bottleneck Stage`.
+
 ## [0.6.0] - 2026-12-22
 
 ### Added

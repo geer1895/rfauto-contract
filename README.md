@@ -198,7 +198,7 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {0.6.0},
+  version = {0.7.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 
 ## Release Notes
 
-Release Notes: This release adds neutral `.rfpack.zip` v1.0 portable bundle verification, pre-flight feasibility radar maps (`feasibility`), dual-signed `.rfproof` offline HTML reports, `suggested_deembed_delay_ps` port-plane guidance in `diff`, and a pre-staged zero-CDN pure-browser `.s2p` demo (`docs/web-demo/`); optimizes bilingual ZH/EN parity, first-occurrence `?` glossary tooltips, and clean-wheel standalone deployment without bundled `datasets/`; and updates packaging/docs to GitHub-only distribution with automated Release artifacts (zero PyPI uploads). Current version: `v0.6.0`.
+Release Notes: This release adds the system-level cascaded RF link budget service (`services/budget.py`, `rfauto-contract budget`, MCP tool `rf_calc_link_budget`, `POST /api/budget`), a root composite GitHub Action (`action.yml` supporting `check | diagnose | diff | budget` with GitHub-only install), and `docs/GITHUB_ACTION.md`; optimizes the Loop Bench v3.1 Bounds view with a compact bilingual Cascaded Link Budget panel, inline waterfall chart, and `?` tooltips/glossary entries (`IIP3`, `SFDR`, `MDS`, `ENOB`, `Bottleneck Stage`); and updates docs, Agent skills, and version metadata while keeping all 40 bounds, 26 metrics, zero-CDN, and zero-PyPI guarantees unchanged. Current version: `v0.7.0`.

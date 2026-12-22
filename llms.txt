@@ -13,6 +13,7 @@
 - [docs/FIDELITY.md](docs/FIDELITY.md): B1–B40 tiers, preconditions, and known blind spots.
 - [docs/MATHEMATICAL_SPEC.md](docs/MATHEMATICAL_SPEC.md): Exact mathematical formulas and self-test controls.
 - [docs/TUTORIAL.md](docs/TUTORIAL.md): Step-by-step walkthrough (Chinese: [docs/TUTORIAL_zh.md](docs/TUTORIAL_zh.md)).
+- [docs/GITHUB_ACTION.md](docs/GITHUB_ACTION.md): Root composite GitHub Action (`action.yml`) usage for CI gates (no PyPI).
 
 ## Key CLI Commands
 - `rfauto-contract diagnose <file.sNp> --origin vna_measurement --json`
@@ -23,9 +24,10 @@
 - `rfauto-contract diff <base.sNp> <cand.sNp> --markdown`
 - `rfauto-contract feasibility --f-ghz 3.5 --bw-frac 0.06 --out rf_reports/feas.json --html rf_reports/feas.html`
 - `rfauto-contract rfpack-inspect bundle.rfpack.zip --json --html rf_reports/proof.html`
+- `rfauto-contract budget link.yaml --json --markdown --html rf_reports/budget.html --emit-contracts-dir rf_reports/stages/`
 - `rfauto-contract web --host 127.0.0.1 --port 8765`
 - `rfauto-contract self-test`
 
 ## Installation (GitHub-Only, No PyPI)
-- Wheel/sdist: https://github.com/geer1895/rfauto-contract/releases/tag/v0.6.0
-- Source: `pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v0.6.0"`
+- Wheel/sdist: https://github.com/geer1895/rfauto-contract/releases/tag/v0.7.0
+- Source: `pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v0.7.0"`

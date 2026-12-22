@@ -204,6 +204,66 @@ I18N: dict[str, dict[str, str]] = {
     },
     "cascade_add": {"zh": "+ 添加一级", "en": "+ Add Stage"},
     "cascade_run": {"zh": "更新瀑布图", "en": "Compute"},
+    "budget_title": {"zh": "级联链路预算", "en": "Cascaded Link Budget"},
+    "budget_desc": {
+        "zh": "基于 SymPy 核验公式计算级联增益、噪声系数、IIP3、SFDR、MDS、EVM 与 ADC 裕度。",
+        "en": (
+            "Compute cascaded gain, NF, IIP3, SFDR, MDS, EVM, and ADC headroom "
+            "from SymPy-verified bounds."
+        ),
+    },
+    "budget_demo_btn": {"zh": "载入 5.8 GHz 接收链路示例", "en": "Load 5.8 GHz RX Demo"},
+    "budget_run_btn": {"zh": "计算预算", "en": "Run Budget"},
+    "budget_kpi_gain": {"zh": "总增益", "en": "Total Gain"},
+    "budget_kpi_nf": {"zh": "级联噪声系数", "en": "Cascaded NF"},
+    "budget_kpi_iip3": {"zh": "IIP3（功率叠加）", "en": "IIP3 (Power-Sum)"},
+    "budget_kpi_sfdr": {"zh": "SFDR 动态范围", "en": "SFDR"},
+    "budget_kpi_mds": {"zh": "MDS 灵敏度底限", "en": "MDS Floor"},
+    "budget_kpi_bn": {"zh": "瓶颈级", "en": "Bottleneck Stage"},
+    "budget_th_nc": {"zh": "噪声占比", "en": "Noise %"},
+    "budget_th_dc": {"zh": "失真占比", "en": "IM3 %"},
+    "budget_empty": {
+        "zh": "点击「载入 5.8 GHz 接收链路示例」或「计算预算」查看逐级贡献与瓶颈级。",
+        "en": "Click Load 5.8 GHz RX Demo or Run Budget to inspect per-stage attribution.",
+    },
+    "tip_iip3": {
+        "zh": "IIP3（三阶输入截点）：衡量器件抗双音三阶互调失真的线性度指标，越高越线性。",
+        "en": (
+            "IIP3 (Input 3rd-Order Intercept): linearity figure for two-tone IM3 distortion; "
+            "higher is more linear."
+        ),
+    },
+    "tip_sfdr": {
+        "zh": (
+            "SFDR（无杂散动态范围）：热噪声底限到三阶互调抬起前的可用信号范围，"
+            "公式 2/3 × (IIP3 - N)。"
+        ),
+        "en": (
+            "SFDR (Spurious-Free Dynamic Range): usable range between noise floor and IM3 spur, "
+            "equal to 2/3 × (IIP3 - N)."
+        ),
+    },
+    "tip_mds": {
+        "zh": "MDS（最小可检信号）：由热噪声 kTB、级联噪声系数与所需最低信噪比决定的灵敏度底限。",
+        "en": "MDS (Minimum Detectable Signal): kTB + NF + SNR_min thermal sensitivity floor.",
+    },
+    "tip_enob": {
+        "zh": "ENOB（有效位数）：计入量化噪声与时钟孔径抖动后的 ADC 实际有效分辨率。",
+        "en": (
+            "ENOB (Effective Number of Bits): actual ADC resolution after quantization "
+            "and clock aperture jitter."
+        ),
+    },
+    "tip_bottleneck": {
+        "zh": (
+            "瓶颈级（Bottleneck Stage）：在整条链路中对噪声恶化、失真或目标超限"
+            "贡献最大的那一级。"
+        ),
+        "en": (
+            "Bottleneck Stage: the stage contributing the largest share of noise, distortion, "
+            "or a failed system target."
+        ),
+    },
     "kpi_meas": {"zh": "当前目标 / 实测", "en": "Measured"},
     "kpi_lim": {"zh": "物理极限 / 门限", "en": "Physical Limit"},
     "kpi_mgn": {"zh": "安全裕度", "en": "Margin"},
@@ -623,6 +683,49 @@ GLOSSARY: list[dict[str, str]] = [
         "term_en": "Fraunhofer Far-Field",
         "desc_zh": "口径天线暗室远场判定门限 2D²/λ，保证中心与边缘球面波相位差 ≤ 22.5°。",
         "desc_en": "2D²/λ criterion keeping spherical wavefront phase taper ≤ 22.5°.",
+    },
+    {
+        "term_zh": "IIP3（三阶输入截点）",
+        "term_en": "IIP3 (Input Third-Order Intercept)",
+        "desc_zh": "衡量接收机或放大器抗双音三阶互调失真的线性度指标；数值越高线性度越好。",
+        "desc_en": (
+            "Hypothetical input power where IM3 equals fundamental output; "
+            "higher values indicate better linearity."
+        ),
+    },
+    {
+        "term_zh": "SFDR（无杂散动态范围）",
+        "term_en": "SFDR (Spurious-Free Dynamic Range)",
+        "desc_zh": "从噪声底限到三阶互调杂散抬起前的可用信号跨度，定义为 2/3 × (IIP3 - N)。",
+        "desc_en": (
+            "Usable range between thermal noise floor and emerging IM3 distortion: "
+            "2/3 × (IIP3 - N)."
+        ),
+    },
+    {
+        "term_zh": "MDS（最小可检信号）",
+        "term_en": "MDS (Minimum Detectable Signal)",
+        "desc_zh": "热噪声 kTB 叠加级联噪声系数与解调最低信噪比决定的接收机灵敏度下界。",
+        "desc_en": (
+            "Thermal sensitivity lower bound computed as 10log10(kTB) + NF + SNR_min."
+        ),
+    },
+    {
+        "term_zh": "ENOB（有效位数）",
+        "term_en": "ENOB (Effective Number of Bits)",
+        "desc_zh": "同时考虑理想量化噪声与采样时钟孔径抖动后，ADC 实际能达到的有效分辨率位数。",
+        "desc_en": (
+            "Effective ADC resolution combining ideal quantization noise and clock aperture jitter."
+        ),
+    },
+    {
+        "term_zh": "瓶颈级（Bottleneck Stage）",
+        "term_en": "Bottleneck Stage",
+        "desc_zh": "整条级联链路中对噪声系数恶化、三阶互调失真或未达标项贡献最大的一级器件。",
+        "desc_en": (
+            "Stage in a cascaded chain causing the largest excess noise, IM3 distortion, "
+            "or failed target margin."
+        ),
     },
     {
         "term_zh": "暂不适用（Out of Scope）",

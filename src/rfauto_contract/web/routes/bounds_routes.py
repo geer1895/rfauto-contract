@@ -7,6 +7,14 @@ from typing import Any
 
 from rfauto_contract.core.models import ContractSpec
 from rfauto_contract.engine.runner import ContractRunner
+from rfauto_contract.services.budget import (
+    DEMO_5P8GHZ_RX_BUDGET,
+    LinkBudgetLoadError,
+    LinkBudgetSpec,
+    evaluate_link_budget,
+    load_budget_from_text,
+    render_budget_markdown,
+)
 from rfauto_contract.services.datasets import DatasetCatalogService
 from rfauto_contract.services.pareto import compute_pareto_curve
 from rfauto_contract.web.routes.common import json_resp
@@ -89,6 +97,32 @@ def handle_post_bounds_route(
         except (TypeError, ValueError, OverflowError) as exc:
             return json_resp(422, {"error": str(exc)})
         return json_resp(200, out)
+
+    if path == "/api/budget":
+        try:
+            raw_yaml = payload.get("budget_yaml")
+            if raw_yaml is None:
+                raw_yaml = payload.get("yaml")
+            if isinstance(raw_yaml, str) and raw_yaml.strip():
+                budget_spec = load_budget_from_text(raw_yaml, source_name="web_budget.yaml")
+            elif payload.get("demo") is True or not payload.get("stages"):
+                budget_spec = LinkBudgetSpec.model_validate(DEMO_5P8GHZ_RX_BUDGET)
+            else:
+                spec_doc = dict(payload)
+                spec_doc.setdefault("schema_version", "0.1")
+                spec_doc.setdefault("name", "Web Cascaded Link Budget")
+                budget_spec = LinkBudgetSpec.model_validate(spec_doc)
+        except (LinkBudgetLoadError, ValueError, TypeError) as exc:
+            return json_resp(422, {"error": str(exc), "exit_code": 3})
+        res = evaluate_link_budget(budget_spec)
+        return json_resp(
+            200,
+            {
+                "budget": res.model_dump(mode="json"),
+                "markdown": render_budget_markdown(res),
+                "demo_preset": DEMO_5P8GHZ_RX_BUDGET,
+            },
+        )
 
     if path == "/api/bounds":
         rule_key = str(payload.get("rule_key") or "").strip()

@@ -1,0 +1,194 @@
+name: "rfauto-contract Verification Gate"
+description: "Read-only, zero-solver RF physical contract verification, S-parameter diagnostics, diff arbitration, and cascaded link budget gate."
+branding:
+  icon: "check-circle"
+  color: "orange"
+
+inputs:
+  mode:
+    description: "Execution mode: check | diagnose | diff | budget"
+    required: false
+    default: "check"
+  target:
+    description: "Primary input path (contract YAML, .sNp file, baseline .sNp for diff, or link budget YAML)"
+    required: true
+  candidate:
+    description: "Candidate Touchstone (.sNp) path (required when mode is 'diff')"
+    required: false
+    default: ""
+  contract:
+    description: "Optional contract YAML path when mode is 'diff'"
+    required: false
+    default: ""
+  origin:
+    description: "Artifact origin for mode 'diagnose': em_simulation | vna_measurement"
+    required: false
+    default: "em_simulation"
+  out-dir:
+    description: "Output directory for generated reports (never name it 'contract/')"
+    required: false
+    default: "rf_reports"
+  formats:
+    description: "Comma-separated report formats for mode 'check'"
+    required: false
+    default: "cli,json,markdown,html,junit,sarif"
+  version:
+    description: "Git ref (tag/branch/commit) of geer1895/rfauto-contract to install from GitHub"
+    required: false
+    default: "v0.7.0"
+  install-method:
+    description: "GitHub-only install method: git | wheel | skip"
+    required: false
+    default: "git"
+  wheel-url:
+    description: "Optional GitHub Release wheel URL when install-method is 'wheel'"
+    required: false
+    default: ""
+  python-version:
+    description: "Python version for actions/setup-python"
+    required: false
+    default: "3.12"
+  upload-sarif:
+    description: "Upload generated SARIF 2.1.0 report to GitHub Code Scanning (mode 'check')"
+    required: false
+    default: "false"
+
+outputs:
+  exit-code:
+    description: "Deterministic exit code (0=PASS/OOS/WARN, 1=FAIL, 2=HARD_VIOLATION, 3=ERROR)"
+    value: "${{ steps.run.outputs.exit_code }}"
+  summary-path:
+    description: "Path to generated Markdown summary file"
+    value: "${{ steps.run.outputs.summary_path }}"
+  sarif-file:
+    description: "Path to generated SARIF 2.1.0 file when available"
+    value: "${{ steps.run.outputs.sarif_file }}"
+  html-report:
+    description: "Path to generated standalone offline HTML report when available"
+    value: "${{ steps.run.outputs.html_report }}"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      if: inputs.install-method != 'skip'
+      uses: actions/setup-python@v5
+      with:
+        python-version: "${{ inputs.python-version }}"
+
+    - name: Install rfauto-contract from GitHub (no PyPI)
+      if: inputs.install-method != 'skip'
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ "${{ inputs.install-method }}" = "wheel" ]; then
+          if [ -z "${{ inputs.wheel-url }}" ]; then
+            echo "wheel-url input is required when install-method is 'wheel'." >&2
+            exit 3
+          fi
+          python -m pip install --no-input "${{ inputs.wheel-url }}"
+        elif [ "${{ inputs.install-method }}" = "git" ]; then
+          python -m pip install --no-input "git+https://github.com/geer1895/rfauto-contract.git@${{ inputs.version }}"
+        else
+          echo "Unsupported install-method: ${{ inputs.install-method }}" >&2
+          exit 3
+        fi
+
+    - name: Run rfauto-contract (${{ inputs.mode }})
+      id: run
+      shell: bash
+      run: |
+        set +e
+        mkdir -p "${{ inputs.out-dir }}"
+        MODE="${{ inputs.mode }}"
+        OUT_DIR="${{ inputs.out-dir }}"
+        SUMMARY_MD="${OUT_DIR}/summary.md"
+        SARIF_PATH=""
+        HTML_PATH=""
+        EXIT_CODE=0
+
+        rfauto-contract self-test
+        SELF_RC=$?
+        if [ "$SELF_RC" -ne 0 ]; then
+          echo "exit_code=${SELF_RC}" >> "$GITHUB_OUTPUT"
+          echo "summary_path=" >> "$GITHUB_OUTPUT"
+          echo "sarif_file=" >> "$GITHUB_OUTPUT"
+          echo "html_report=" >> "$GITHUB_OUTPUT"
+          exit "$SELF_RC"
+        fi
+
+        case "$MODE" in
+          check)
+            rfauto-contract check "${{ inputs.target }}" \
+              --format "${{ inputs.formats }}" \
+              --out-dir "${OUT_DIR}"
+            EXIT_CODE=$?
+            if [ -f "${OUT_DIR}/report.md" ]; then
+              cp "${OUT_DIR}/report.md" "${SUMMARY_MD}"
+            fi
+            if [ -f "${OUT_DIR}/report.sarif" ]; then
+              SARIF_PATH="${OUT_DIR}/report.sarif"
+            fi
+            if [ -f "${OUT_DIR}/report.html" ]; then
+              HTML_PATH="${OUT_DIR}/report.html"
+            fi
+            ;;
+          diagnose)
+            HTML_PATH="${OUT_DIR}/diagnose.html"
+            rfauto-contract diagnose "${{ inputs.target }}" \
+              --origin "${{ inputs.origin }}" \
+              --html "${HTML_PATH}" \
+              --json > "${OUT_DIR}/diagnose.json"
+            EXIT_CODE=$?
+            {
+              echo "## rfauto-contract Diagnose"
+              echo ""
+              echo "- **Target**: \`${{ inputs.target }}\`"
+              echo "- **Origin**: \`${{ inputs.origin }}\`"
+              echo "- **Exit Code**: \`${EXIT_CODE}\`"
+            } > "${SUMMARY_MD}"
+            ;;
+          diff)
+            if [ -z "${{ inputs.candidate }}" ]; then
+              echo "candidate input is required when mode is 'diff'." >&2
+              EXIT_CODE=3
+            else
+              EXTRA_ARGS=()
+              if [ -n "${{ inputs.contract }}" ]; then
+                EXTRA_ARGS+=(--contract "${{ inputs.contract }}")
+              fi
+              rfauto-contract diff "${{ inputs.target }}" "${{ inputs.candidate }}" \
+                "${EXTRA_ARGS[@]}" --markdown > "${SUMMARY_MD}"
+              EXIT_CODE=$?
+            fi
+            ;;
+          budget)
+            HTML_PATH="${OUT_DIR}/budget.html"
+            rfauto-contract budget "${{ inputs.target }}" \
+              --markdown \
+              --html "${HTML_PATH}" \
+              --force > "${SUMMARY_MD}"
+            EXIT_CODE=$?
+            ;;
+          *)
+            echo "Unsupported mode '${MODE}'. Expected check | diagnose | diff | budget." >&2
+            EXIT_CODE=3
+            ;;
+        esac
+
+        echo "exit_code=${EXIT_CODE}" >> "$GITHUB_OUTPUT"
+        if [ -f "${SUMMARY_MD}" ]; then
+          echo "summary_path=${SUMMARY_MD}" >> "$GITHUB_OUTPUT"
+          cat "${SUMMARY_MD}" >> "$GITHUB_STEP_SUMMARY"
+        else
+          echo "summary_path=" >> "$GITHUB_OUTPUT"
+        fi
+        echo "sarif_file=${SARIF_PATH}" >> "$GITHUB_OUTPUT"
+        echo "html_report=${HTML_PATH}" >> "$GITHUB_OUTPUT"
+        exit "$EXIT_CODE"
+
+    - name: Upload SARIF report
+      if: inputs.upload-sarif == 'true' && inputs.mode == 'check' && steps.run.outputs.sarif_file != '' && always()
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: "${{ steps.run.outputs.sarif_file }}"

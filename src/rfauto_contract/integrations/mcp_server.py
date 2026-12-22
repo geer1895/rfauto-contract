@@ -1,4 +1,4 @@
-"""Optional read-only MCP server exposing 4 atomic tools + 2 catalog resources.
+"""Optional read-only MCP server exposing 5 atomic tools + 2 catalog resources.
 
 The tool & resource functions require zero MCP SDK dependency and can be imported directly.
 Installing ``pip install -e ".[mcp]"`` enables ``create_mcp_server()`` and
@@ -20,6 +20,11 @@ from rfauto_contract.io.contract_loader import (
     load_contract_from_text,
 )
 from rfauto_contract.io.touchstone import TouchstoneLoadError, load_touchstone
+from rfauto_contract.services.budget import (
+    LinkBudgetLoadError,
+    evaluate_link_budget,
+    load_budget_from_text,
+)
 from rfauto_contract.services.catalog import RuleCatalogService
 from rfauto_contract.services.diagnosis import diagnose_network
 
@@ -114,6 +119,19 @@ def rf_diff_sparams(
     return out
 
 
+def rf_calc_link_budget(budget_yaml: str) -> dict[str, Any]:
+    """Evaluate a cascaded RF link budget YAML (Gain/NF/IIP3/SFDR/MDS/EVM/ADC)."""
+    try:
+        spec = load_budget_from_text(budget_yaml, source_name="mcp_inline_budget.yaml")
+    except LinkBudgetLoadError as exc:
+        return {"error": str(exc), "exit_code": 3, "is_error": True}
+
+    res = evaluate_link_budget(spec)
+    out = res.model_dump(mode="json")
+    out["is_error"] = res.exit_code != 0
+    return out
+
+
 def rf_resource_bounds_catalog() -> str:
     """Return JSON catalog of all 40 RF-Bounds rules (30 core_rf + 10 rf_system) and presets."""
     summary = RuleCatalogService().summary()
@@ -143,14 +161,15 @@ def rf_resource_metrics_catalog() -> str:
 
 
 def create_mcp_server() -> Any:
-    """Instantiate a FastMCP server exposing 4 atomic tools + 2 read-only catalog resources."""
+    """Instantiate a FastMCP server exposing 5 atomic tools + 2 read-only catalog resources."""
     try:
         from mcp.server.fastmcp import FastMCP
     except ImportError as exc:
         raise ImportError(
             "Optional MCP dependency is not installed. "
             'Install it with: pip install -e ".[mcp]" '
-            '(or from GitHub Release / git+https://github.com/geer1895/rfauto-contract.git@v0.6.0#egg=rfauto-contract[mcp])'
+            "(or from GitHub Release / "
+            "git+https://github.com/geer1895/rfauto-contract.git@v0.7.0#egg=rfauto-contract[mcp])"
         ) from exc
 
     server = FastMCP("rfauto-contract")
@@ -158,6 +177,7 @@ def create_mcp_server() -> Any:
     server.tool()(rf_check_contract)
     server.tool()(rf_audit_sparam)
     server.tool()(rf_diff_sparams)
+    server.tool()(rf_calc_link_budget)
     server.resource("rfauto-contract://catalog/bounds")(rf_resource_bounds_catalog)
     server.resource("rfauto-contract://catalog/metrics")(rf_resource_metrics_catalog)
     return server

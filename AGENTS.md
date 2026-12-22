@@ -1,6 +1,6 @@
 # `AGENTS.md` — Rapid-Start Handbook for AI Coding Agents
 
-Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` forensic judge (`rfauto-contract`, CLI alias `rf-contract`, `v0.6.0`). Part of the decoupled **RFAuto** ecosystem; 100% standalone.
+Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` forensic judge (`rfauto-contract`, CLI alias `rf-contract`, `v0.7.0`). Part of the decoupled **RFAuto** ecosystem; 100% standalone.
 
 ## Task → Command Decision Table
 
@@ -15,6 +15,7 @@ Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Tou
 | Launch local zero-CDN Web Workbench (`zh`/`en`, dark/light) | `rfauto-contract web --host 127.0.0.1 --port 8765` |
 | Pre-flight feasibility radar map (4 canonical bounds) | `rfauto-contract feasibility --f-ghz 3.5 --bw-frac 0.06 --out rf_reports/feas.json --html rf_reports/feas.html` |
 | Validate & inspect neutral `.rfpack.zip` bundle | `rfauto-contract rfpack-inspect bundle.rfpack.zip --json --html rf_reports/proof.html` |
+| Evaluate cascaded RF link budget (Gain/NF/IIP3/SFDR/MDS/EVM/ADC) | `rfauto-contract budget link.yaml --markdown --html rf_reports/budget.html --emit-contracts-dir rf_reports/stages/` |
 | Referee self-test (6 positive/negative physics controls) | `rfauto-contract self-test` |
 
 Other utilities: `rfauto-contract rules --json` (`40` bounds, `26` metrics), `rfauto-contract schema --out schema.json`, `rfauto-contract lock <file.yaml>`, `rfauto-contract validate-suite benchmarks/suite_v1 --strict`, `rfauto-contract version`.
@@ -46,15 +47,15 @@ from rfauto_contract.integrations.mcp_server import (
 )
 ```
 
-## Optional Read-Only MCP Server (4 Tools + 2 Resources)
+## Optional Read-Only MCP Server (5 Tools + 2 Resources)
 
-Install with `pip install -e ".[mcp]"` (GitHub-only, no PyPI; or `git+https://github.com/geer1895/rfauto-contract.git@v0.6.0`), then run via stdio:
+Install with `pip install -e ".[mcp]"` (GitHub-only, no PyPI; or `git+https://github.com/geer1895/rfauto-contract.git@v0.7.0`), then run via stdio:
 
 ```bash
 python -c "from rfauto_contract.integrations.mcp_server import run_stdio_server; run_stdio_server()"
 ```
 
-Tools: `rf_check_bounds`, `rf_check_contract`, `rf_audit_sparam`, `rf_diff_sparams`.
+Tools: `rf_check_bounds`, `rf_check_contract`, `rf_audit_sparam`, `rf_diff_sparams`, `rf_calc_link_budget`.
 Resources: `rfauto-contract://catalog/bounds`, `rfauto-contract://catalog/metrics`.
 
 ## 5 Non-Negotiable Rules
@@ -72,4 +73,5 @@ Resources: `rfauto-contract://catalog/bounds`, `rfauto-contract://catalog/metric
 - Deep skill instructions & rule tables: [`skills/rfauto-contract/SKILL.md`](skills/rfauto-contract/SKILL.md) (mirrored at `.agents/skills/rfauto-contract/`)
 - Exact physics tiers, assumptions & blind spots (B1–B40): [`docs/FIDELITY.md`](docs/FIDELITY.md)
 - Hands-on walkthroughs: [`docs/TUTORIAL.md`](docs/TUTORIAL.md) · [`docs/TUTORIAL_zh.md`](docs/TUTORIAL_zh.md)
+- Composite GitHub Action guide: [`docs/GITHUB_ACTION.md`](docs/GITHUB_ACTION.md)
 - Ecosystem documentation standard: [`docs/DOCS_SPEC.md`](docs/DOCS_SPEC.md)

@@ -176,6 +176,112 @@ export async function runCascadeCompute() {
   }
 }
 
+export function renderLinkBudgetResult() {
+  const data = state.budgetResp;
+  const empty = $("budgetEmpty");
+  const content = $("budgetContent");
+  if (!empty || !content) return;
+  if (!data || !data.budget) {
+    empty.hidden = false;
+    content.hidden = true;
+    return;
+  }
+  const b = data.budget;
+  empty.hidden = true;
+  content.hidden = false;
+  const fmtOpt = (v, unit) => (v == null || !Number.isFinite(Number(v)) ? "—" : `${Number(v).toFixed(2)} ${unit}`);
+  $("lbGain").textContent = fmtOpt(b.total_gain_db, "dB");
+  $("lbNf").textContent = fmtOpt(b.total_nf_db, "dB");
+  $("lbIip3").textContent = fmtOpt(b.total_iip3_dbm, "dBm");
+  $("lbSfdr").textContent = fmtOpt(b.sfdr_db, "dB");
+  $("lbMds").textContent = fmtOpt(b.mds_dbm, "dBm");
+  $("lbBottleneck").textContent = b.bottleneck_stage || "—";
+
+  const cls = stCls(b.overall_status);
+  const coh =
+    b.coherent_iip3_dbm != null ? ` · Coherent IIP3: ${Number(b.coherent_iip3_dbm).toFixed(2)} dBm` : "";
+  const enob = b.adc_enob != null ? ` · ADC ENOB: ${Number(b.adc_enob).toFixed(2)} bits` : "";
+  $("budgetVerdict").innerHTML =
+    `<div class="rf-verdict rf-verdict--${cls}">` +
+    `<span class="rf-verdict__dot"></span><div class="rf-verdict__body">` +
+    `<div class="rf-verdict__title">${esc(stTxt(b.overall_status))} · ${esc(b.name)} (exit ${b.exit_code})</div>` +
+    `<div class="rf-verdict__msg">NF BN: ${esc(b.nf_bottleneck_stage || "—")} · IM3 BN: ${esc(b.linearity_bottleneck_stage || "—")}${esc(coh)}${esc(enob)}</div>` +
+    `</div></div>`;
+
+  const wfData = {
+    stages: (b.stages || []).map((st) => ({
+      name: st.name,
+      cum_gain_db: st.cum_gain_db ?? 0,
+      cum_nf_db: st.cum_nf_db ?? 0,
+      cum_iip3_dbm: st.cum_iip3_dbm ?? 0,
+    })),
+  };
+  $("budgetPlotHost").innerHTML = renderCascadeWaterfallSvg(wfData);
+
+  const fmtPct = (v) => (v == null || !Number.isFinite(Number(v)) ? "—" : `${(Number(v) * 100).toFixed(1)}%`);
+  const rowsHtml = (b.stages || [])
+    .map((st) => {
+      const isBn = st.name === b.bottleneck_stage;
+      const bnBadge = isBn ? ` <span class="rf-badge rf-badge--err">BN</span>` : "";
+      return (
+        `<tr>` +
+        `<td><b>${esc(st.name)}</b>${bnBadge}</td>` +
+        `<td><code>${esc(st.kind)}</code></td>` +
+        `<td class="rf-td--num">${fmtNum(st.gain_db)}</td>` +
+        `<td class="rf-td--num">${fmtNum(st.nf_db)}</td>` +
+        `<td class="rf-td--num">${fmtNum(st.iip3_dbm)}</td>` +
+        `<td class="rf-td--num">${fmtNum(st.cum_gain_db)}</td>` +
+        `<td class="rf-td--num">${fmtNum(st.cum_nf_db)}</td>` +
+        `<td class="rf-td--num">${fmtNum(st.cum_iip3_dbm)}</td>` +
+        `<td class="rf-td--num">${fmtPct(st.noise_contrib_frac)}</td>` +
+        `<td class="rf-td--num">${fmtPct(st.distortion_contrib_frac)}</td>` +
+        `</tr>`
+      );
+    })
+    .join("");
+  $("budgetTableWrap").innerHTML =
+    `<table class="rf-table"><thead><tr>` +
+    `<th>Stage</th><th>Kind</th>` +
+    `<th class="rf-td--num">Gain (dB)</th><th class="rf-td--num">NF (dB)</th><th class="rf-td--num">IIP3 (dBm)</th>` +
+    `<th class="rf-td--num">Cum G</th><th class="rf-td--num">Cum NF</th><th class="rf-td--num">Cum IIP3</th>` +
+    `<th class="rf-td--num">${esc(t("budget_th_nc"))}</th><th class="rf-td--num">${esc(t("budget_th_dc"))}</th>` +
+    `</tr></thead><tbody>${rowsHtml}</tbody></table>`;
+}
+
+function _inferStageKind(name) {
+  const n = String(name || "").toLowerCase();
+  if (n.includes("ant")) return "antenna";
+  if (n.includes("bpf") || n.includes("lpf") || n.includes("filter")) return "filter";
+  if (n.includes("mix")) return "mixer";
+  if (n.includes("att") || n.includes("pad")) return "attenuator";
+  if (n.includes("adc")) return "adc";
+  if (n.includes("pa")) return "pa";
+  return "lna";
+}
+
+export async function runLinkBudgetDemo(useDemo = true) {
+  try {
+    const payload = useDemo
+      ? { demo: true }
+      : {
+          name: "Custom Cascade Budget",
+          bandwidth: "20 MHz",
+          temp_k: 290.0,
+          stages: state.cascadeStages.map((s) => ({
+            name: s.name,
+            kind: _inferStageKind(s.name),
+            gain_db: Number(s.gain_db),
+            nf_db: Number(s.nf_db),
+            iip3_dbm: Number(s.iip3_dbm),
+          })),
+        };
+    state.budgetResp = await postJson("/api/budget", payload);
+    renderLinkBudgetResult();
+  } catch (err) {
+    toast(err.message, "fail");
+  }
+}
+
 export function renderBoundResult() {
   const rep = state.boundResp;
   const r = rep && rep.results && rep.results[0];

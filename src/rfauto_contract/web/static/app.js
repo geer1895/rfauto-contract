@@ -22,7 +22,9 @@ import {
   renderBoundList,
   renderBoundResult,
   renderCascadeBuilder,
+  renderLinkBudgetResult,
   runCascadeCompute,
+  runLinkBudgetDemo,
   selectBound,
   evaluateActiveBound,
 } from "./view_bounds.js";
@@ -222,6 +224,7 @@ function applyI18n() {
   if (state.yamlResp) renderYamlResult();
   if (state.batchResp) renderBatchResult();
   if (state.selfTestResp) renderSelfTestResult();
+  if (state.budgetResp) renderLinkBudgetResult();
   renderDatasetRows(_dsHandlers);
   if (guide && guide.isOpen()) guide.refresh();
 }
@@ -747,6 +750,8 @@ async function boot() {
     runCascadeCompute();
   });
   $("cascadeRunBtn").addEventListener("click", runCascadeCompute);
+  $("budgetDemoBtn")?.addEventListener("click", () => runLinkBudgetDemo(true));
+  $("budgetRunBtn")?.addEventListener("click", () => runLinkBudgetDemo(false));
 
   // Compare controls
   $("runCmpBtn").addEventListener("click", runCompare);
