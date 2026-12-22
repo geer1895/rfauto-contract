@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -32,6 +33,7 @@ def compute_tdr_profile(
     port: int = 1,
     z_ref: float = 50.0,
     pad_factor: int = 8,
+    taper_frac: float = 0.0,
 ) -> TdrProfile:
     """Compute windowed Hermitian IRFFT step-response TDR profile Z(t) for S_pp(f)."""
     if port < 1 or port > net.n_ports:
@@ -48,13 +50,40 @@ def compute_tdr_profile(
     df = float(f_u[1] - f_u[0])
     s_re = np.interp(f_u, freqs, s_pp.real)
     s_im = np.interp(f_u, freqs, s_pp.imag)
-    # Enforce real DC value for real-valued impulse response.
+    # Phase-consistent Hermitian low-frequency DC extrapolation for non-DC sweeps.
+    if float(freqs[0]) > 0.0 and float(np.abs(s_pp[0])) > 1e-9:
+        lo_mask = f_u < float(freqs[0])
+        if np.any(lo_mask):
+            mag_0 = float(np.abs(s_pp[0]))
+            if freqs.size >= 3 and float(np.abs(s_pp[1])) > 1e-9:
+                # Linearly extrapolate unwrapped phase to 0 or pi (real DC value).
+                f_lo_seg = freqs[: min(4, freqs.size)]
+                ph_lo = np.unwrap(np.angle(s_pp[: f_lo_seg.size]))
+                slope = float(
+                    np.median(np.diff(ph_lo) / np.maximum(np.diff(f_lo_seg), 1.0))
+                )
+                ph_dc_raw = float(ph_lo[0] - slope * float(freqs[0]))
+                ph_dc = round(ph_dc_raw / math.pi) * math.pi
+                ph_ext = ph_dc + (ph_lo[0] - ph_dc) * (f_u[lo_mask] / float(freqs[0]))
+                mag_ext = mag_0
+            else:
+                ph_dc = 0.0 if s_pp[0].real >= 0.0 else math.pi
+                ph_ext = ph_dc + (np.angle(s_pp[0]) - ph_dc) * (f_u[lo_mask] / float(freqs[0]))
+                mag_ext = mag_0
+            s_lo = mag_ext * np.exp(1j * ph_ext)
+            s_re[lo_mask] = s_lo.real
+            s_im[lo_mask] = s_lo.imag
+    # Strictly enforce real DC value for real-valued impulse response.
     s_im[0] = 0.0
     s_u = s_re + 1j * s_im
 
     # One-sided Kaiser window (beta=6) preserves low sidelobes for step impedance.
     win_full = np.kaiser(2 * n_u - 1, 6.0)
     win = win_full[n_u - 1 :]
+    if taper_frac > 0.0:
+        n_tap = max(2, int(round(min(0.45, taper_frac) * n_u)))
+        win = win.copy()
+        win[-n_tap:] *= 0.5 * (1.0 + np.cos(np.linspace(0.0, math.pi, n_tap)))
     s_win = s_u * win
 
     n_fft = max(256, 2 * (n_u - 1) * max(1, pad_factor))

@@ -155,9 +155,9 @@ class SingleFileHtmlReporter:
 
             rows_html.append(
                 f'<tr data-status="{esc(r.status.value)}" data-rule="{esc(r.rule_id.lower())}">'
-                f"<td><code>{esc(r.rule_id)}</code></td>"
-                f"<td><code>{esc(r.tier.value)}</code></td>"
-                f'<td><span class="pill {rcls}">{esc(r.status.value)}</span></td>'
+                f"<td class='nowrap'><code>{esc(r.rule_id)}</code></td>"
+                f"<td class='nowrap'><code>{esc(r.tier.value)}</code></td>"
+                f'<td class="nowrap"><span class="pill {rcls}">{esc(r.status.value)}</span></td>'
                 f'<td class="num">{measured}</td>'
                 f'<td class="num">{limit}</td>'
                 f'<td class="num">{margin}<br>{bar_svg}</td>'
@@ -487,6 +487,7 @@ _REPORT_TEMPLATE = """<!DOCTYPE html>
     background: var(--raised); border: 1px solid var(--border); border-radius: 6px; padding: 8px;
     min-width: 0;
   }}
+  .canvas-box svg {{ display: block; max-width: 100%; height: auto; border-radius: 4px; }}
   .ctitle {{ font-size: 11px; color: var(--t3); margin-bottom: 4px; }}
   canvas {{
     width: 100%; height: auto; display: block; background: var(--plot);
@@ -502,8 +503,10 @@ _REPORT_TEMPLATE = """<!DOCTYPE html>
   table {{ width: 100%; border-collapse: collapse; font-size: 12.2px; table-layout: auto; }}
   th, td {{
     border-bottom: 1px solid var(--border); padding: 8px 9px; text-align: left;
-    vertical-align: top; overflow-wrap: anywhere; word-break: break-word;
+    vertical-align: top; overflow-wrap: break-word; word-break: normal;
   }}
+  td.nowrap {{ white-space: nowrap; }}
+  td.nowrap code {{ white-space: nowrap; word-break: normal; }}
   th {{ font-size: 11px; color: var(--t3); background: var(--raised); white-space: nowrap; }}
   td.num {{
     font-family: ui-monospace, Consolas, monospace; white-space: nowrap;

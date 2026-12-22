@@ -198,7 +198,7 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {0.8.0},
+  version = {0.9.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 
 ## Release Notes
 
-Release Notes: This release adds mixed `.sNp`/`.rfpack.zip` measured stages with cascaded VSWR, mismatch loss, available gain $G_a$, and IEEE `NoiseData` ($F_{\min}, \Gamma_{\text{opt}}, R_n$) noise-factor evaluation in `services/budget.py`, the first-class `ContractRunner.run_rfpack()` entry point, and `.rfpack.zip v2` optional payload keys (`farfield`, `budget_context`, `thermal_drift`, `calibration_profile`, `causal_receipt`, backward-compatible `schema_version="1.0"`); optimizes `rfpack-inspect --html` to render all present payloads in zero-CDN dual-theme bilingual cards with `?` tooltips; and updates `checks/mask_assertions.py` to reuse shared 50 Ω power-wave renormalization consistently with `forensics.py` and `arbitration.py` (keeping all 40 bounds, 26 metrics, 5 MCP tools, zero-CDN, and zero-PyPI guarantees intact). Current version: `v0.8.0`.
+Release Notes: This release adds IEEE Std 1597.1 FSV (`ADM`/`FDM`/`GDM`, 6-tier grade), magnitude + unwrapped-phase anti-ringing resampling, $O(N^2)$ polarity detection for `N > 4`, and $K \ge 3$ consensus medoid/outlier arbitration (`arbitrate_consensus`); adds read-only IEEE Std 370 2x-Thru fixture and de-embedding forensics (`checks/fixture_forensics.py`); optimizes `undersampling.py` (structured `aaa_warnings` telemetry + `>= 2N` pair coverage for `N >= 8`), multi-port TDR across all ports in `diagnosis.py` with Hermitian DC extrapolation in `time_domain.py`, and dark/paper responsive SVG & table polish in `rfpack-inspect --html`; and updates docs, Agent skills, and version metadata (keeping all 40 bounds, 26 metrics, 5 MCP tools, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v0.9.0`.

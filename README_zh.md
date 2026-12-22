@@ -198,7 +198,7 @@ print(report.overall_status.value, report.exit_code)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {0.8.0},
+  version = {0.9.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ print(report.overall_status.value, report.exit_code)
 
 ## 更新日志
 
-更新日志：本次更新了混合实测 `.sNp`/`.rfpack.zip` 级联链路预算能力（支持级联 VSWR、失配损耗、可用功率增益 $G_a$ 与 IEEE `NoiseData` 噪声参数 `Fmin/Gamma_opt/Rn` 失配计算）、`ContractRunner.run_rfpack()` 一等公民入口以及 `.rfpack.zip v2` 可选载荷键（`farfield`、`budget_context`、`thermal_drift`、`calibration_profile`、`causal_receipt`，保持 `manifest.schema_version="1.0"` 向后兼容）；优化了 `rfpack-inspect --html` 离线 `.rfproof` 报告，完整渲染所有载荷卡片并配备零 CDN 双主题中英文 `?` 提示；以及对于 `checks/mask_assertions.py` 的非 50 Ω 功率波重归一化逻辑与 `forensics.py`/`arbitration.py` 同源对齐、版本号与双语文档实现了同步更改（保持 40 条规则、26 项指标、5 个 MCP 工具、零 CDN 与零 PyPI 铁律不变）。目前版本 v0.8.0。
+更新日志：本次更新了 IEEE Std 1597.1 FSV 评分（`ADM`/`FDM`/`GDM` 与 6 级定性评定）、幅度+解卷绕相位防振铃重采样、支持 `N > 4` 的 $O(N^2)$ 极性传播检测、$K \ge 3$ 多求解器共识仲裁（`arbitrate_consensus`）以及只读 IEEE Std 370 2x-Thru 夹具去嵌质量取证（`checks/fixture_forensics.py`）；优化了 `undersampling.py`（消除静默吞异常并记录 `aaa_warnings`，提升 $N \ge 8$ 弱串扰陷波覆盖）、`diagnosis.py` 全端口 TDR 体检与 `time_domain.py` 低频 Hermitian 相位一致外推，以及 `.rfproof` HTML 静态矢量图的深浅色自适应与防断字排版；以及对于版本号、Agent 技能卡与双语技术文档实现了同步更改（保持 40 条规则、26 项指标、5 个 MCP 工具、零 CDN 与零 PyPI 铁律不变）。目前版本 v0.9.0。

@@ -33,11 +33,21 @@ def render_mask_svg(
     width: int = 720,
     height: int = 240,
     include_xmlns: bool = True,
+    use_css_tokens: bool = False,
 ) -> str:
     """Render a zero-JS static SVG plot of S-parameters and declarative dB mask boxes."""
     pad_l, pad_r, pad_t, pad_b = 52, 20, 18, 34
     pw = width - pad_l - pad_r
     ph = height - pad_t - pad_b
+
+    bg_outer = "var(--raised)" if use_css_tokens else "#ffffff"
+    bg_plot = "var(--plot)" if use_css_tokens else "#f8fafc"
+    c_border = "var(--border-strong)" if use_css_tokens else "#cbd5e1"
+    c_grid = "var(--grid-major)" if use_css_tokens else "#e2e8f0"
+    c_text = "var(--t3)" if use_css_tokens else "#475569"
+    c_s11 = "var(--s11)" if use_css_tokens else "#475569"
+    c_s21 = "var(--s21)" if use_css_tokens else "#2563eb"
+    c_fail = "var(--fail)" if use_css_tokens else "#dc2626"
 
     f_ghz = nominal.freq_hz / 1e9
     f_min, f_max = float(f_ghz[0]), float(f_ghz[-1])
@@ -54,18 +64,18 @@ def render_mask_svg(
     xmlns_attr = ' xmlns="http://www.w3.org/2000/svg"' if include_xmlns else ""
     elems = [
         f'<svg{xmlns_attr} width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
-        '<rect x="0" y="0" width="100%" height="100%" fill="#ffffff" rx="6"/>',
+        f'<rect x="0" y="0" width="100%" height="100%" fill="{bg_outer}" rx="6"/>',
         f'<rect x="{pad_l}" y="{pad_t}" width="{pw}" height="{ph}" '
-        'fill="#f8fafc" stroke="#cbd5e1"/>',
+        f'fill="{bg_plot}" stroke="{c_border}"/>',
     ]
 
     for g_db in (-60, -40, -20, -10, 0):
         yy = _y(float(g_db))
         elems.append(
             f'<line x1="{pad_l}" y1="{yy:.1f}" x2="{pad_l + pw}" y2="{yy:.1f}" '
-            f'stroke="#e2e8f0" stroke-dasharray="3,3"/>'
+            f'stroke="{c_grid}" stroke-dasharray="3,3"/>'
             f'<text x="{pad_l - 6}" y="{yy + 4:.1f}" font-size="10" '
-            f'text-anchor="end" fill="#475569">{g_db}</text>'
+            f'text-anchor="end" fill="{c_text}">{g_db}</text>'
         )
 
     if spec is not None:
@@ -87,13 +97,13 @@ def render_mask_svg(
                 y1, y2 = _y(lim), _y(db_min)
             elems.append(
                 f'<rect x="{x1:.1f}" y="{y1:.1f}" width="{x2 - x1:.1f}" '
-                f'height="{max(y2 - y1, 1.0):.1f}" fill="#ef4444" fill-opacity="0.16" '
-                'stroke="#dc2626" stroke-width="0.8"/>'
+                f'height="{max(y2 - y1, 1.0):.1f}" fill="{c_fail}" fill-opacity="0.16" '
+                f'stroke="{c_fail}" stroke-width="0.8"/>'
             )
 
-    traces: list[tuple[int, int, str]] = [(0, 0, "#475569")]
+    traces: list[tuple[int, int, str]] = [(0, 0, c_s11)]
     if nominal.n_ports >= 2:
-        traces.append((1, 0, "#2563eb"))
+        traces.append((1, 0, c_s21))
     for i, j, color in traces:
         mag_db = 20.0 * np.log10(np.maximum(np.abs(nominal.s[:, i, j]), 1e-15))
         pts = " ".join(
@@ -103,10 +113,10 @@ def render_mask_svg(
         elems.append(f'<polyline fill="none" stroke="{color}" stroke-width="1.8" points="{pts}"/>')
 
     elems.append(
-        f'<text x="{pad_l}" y="{height - 10}" font-size="10" fill="#475569">'
+        f'<text x="{pad_l}" y="{height - 10}" font-size="10" fill="{c_text}">'
         f"{f_min:.2f} GHz</text>"
         f'<text x="{pad_l + pw}" y="{height - 10}" font-size="10" text-anchor="end" '
-        f'fill="#475569">{f_max:.2f} GHz</text>'
+        f'fill="{c_text}">{f_max:.2f} GHz</text>'
     )
     elems.append("</svg>")
     return "".join(elems)
@@ -117,11 +127,21 @@ def render_smith_svg(
     *,
     size: int = 240,
     include_xmlns: bool = True,
+    use_css_tokens: bool = False,
 ) -> str:
     """Render a zero-JS pure-SVG Smith Chart with S11 trace, VSWR=2 circle & optional Gamma_opt."""
     cx = size / 2.0
     cy = size / 2.0
     rad = size * 0.42
+    bg_outer = "var(--raised)" if use_css_tokens else "#ffffff"
+    bg_plot = "var(--plot)" if use_css_tokens else "#f8fafc"
+    c_border = "var(--border-strong)" if use_css_tokens else "#334155"
+    c_grid = "var(--grid-major)" if use_css_tokens else "#e2e8f0"
+    c_axis = "var(--border-strong)" if use_css_tokens else "#cbd5e1"
+    c_vswr = "var(--copper)" if use_css_tokens else "#f59e0b"
+    c_s11 = "var(--s11)" if use_css_tokens else "#2563eb"
+    c_noise = "var(--pass)" if use_css_tokens else "#16a34a"
+    c_text = "var(--t3)" if use_css_tokens else "#475569"
 
     def _px(g: complex) -> tuple[float, float]:
         return cx + g.real * rad, cy - g.imag * rad
@@ -129,22 +149,22 @@ def render_smith_svg(
     xmlns_attr = ' xmlns="http://www.w3.org/2000/svg"' if include_xmlns else ""
     elems = [
         f'<svg{xmlns_attr} width="{size}" height="{size}" viewBox="0 0 {size} {size}">',
-        '<rect x="0" y="0" width="100%" height="100%" fill="#ffffff" rx="6"/>',
+        f'<rect x="0" y="0" width="100%" height="100%" fill="{bg_outer}" rx="6"/>',
         f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{rad:.1f}" '
-        'fill="#f8fafc" stroke="#334155" stroke-width="1.3"/>',
+        f'fill="{bg_plot}" stroke="{c_border}" stroke-width="1.3"/>',
         f'<line x1="{cx - rad:.1f}" y1="{cy:.1f}" x2="{cx + rad:.1f}" y2="{cy:.1f}" '
-        'stroke="#cbd5e1" stroke-width="0.9"/>',
+        f'stroke="{c_axis}" stroke-width="0.9"/>',
     ]
     for r_val in (0.2, 0.5, 1.0, 2.0, 5.0):
         ccx = cx + (r_val / (1.0 + r_val)) * rad
         cr = (1.0 / (1.0 + r_val)) * rad
         elems.append(
             f'<circle cx="{ccx:.1f}" cy="{cy:.1f}" r="{cr:.1f}" '
-            'fill="none" stroke="#e2e8f0" stroke-width="0.8"/>'
+            f'fill="none" stroke="{c_grid}" stroke-width="0.8"/>'
         )
     elems.append(
         f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{rad / 3.0:.1f}" '
-        'fill="none" stroke="#f59e0b" stroke-width="0.9" stroke-dasharray="3,2"/>'
+        f'fill="none" stroke="{c_vswr}" stroke-width="0.9" stroke-dasharray="3,2"/>'
     )
     pts_list: list[str] = []
     for g in nominal.s[:, 0, 0]:
@@ -154,7 +174,7 @@ def render_smith_svg(
         px, py = _px(gm)
         pts_list.append(f"{px:.1f},{py:.1f}")
     elems.append(
-        f'<polyline fill="none" stroke="#2563eb" stroke-width="1.8" '
+        f'<polyline fill="none" stroke="{c_s11}" stroke-width="1.8" '
         f'points="{" ".join(pts_list)}"/>'
     )
     if nominal.noise is not None:
@@ -166,12 +186,12 @@ def render_smith_svg(
                 g_pts.append(f"{px:.1f},{py:.1f}")
         if g_pts:
             elems.append(
-                f'<polyline fill="none" stroke="#16a34a" stroke-width="1.4" '
+                f'<polyline fill="none" stroke="{c_noise}" stroke-width="1.4" '
                 f'stroke-dasharray="2,2" points="{" ".join(g_pts)}"/>'
             )
     elems.append(
         f'<text x="{cx:.1f}" y="{size - 8}" font-size="10" text-anchor="middle" '
-        'fill="#475569">Smith Chart (S11, VSWR=2)</text>'
+        f'fill="{c_text}">Smith Chart (S11, VSWR=2)</text>'
     )
     elems.append("</svg>")
     return "".join(elems)
@@ -184,15 +204,24 @@ def render_tdr_svg(
     height: int = 240,
     z_ref: float = 50.0,
     include_xmlns: bool = True,
+    use_css_tokens: bool = False,
 ) -> str:
     """Render a zero-JS pure-SVG TDR step impedance Z(t) profile."""
+    bg_outer = "var(--raised)" if use_css_tokens else "#ffffff"
+    bg_plot = "var(--plot)" if use_css_tokens else "#f8fafc"
+    c_border = "var(--border-strong)" if use_css_tokens else "#cbd5e1"
+    c_ref = "var(--copper)" if use_css_tokens else "#f59e0b"
+    c_ref_txt = "var(--copper)" if use_css_tokens else "#b45309"
+    c_trace = "var(--s31)" if use_css_tokens else "#0f766e"
+    c_text = "var(--t3)" if use_css_tokens else "#475569"
+
     xmlns_attr = ' xmlns="http://www.w3.org/2000/svg"' if include_xmlns else ""
     if nominal.n_freqs < 8 or not nominal.is_finite or not nominal.is_freq_strictly_ascending:
         return (
             f'<svg{xmlns_attr} width="{width}" height="{height}" viewBox="0 0 {width} {height}">'
-            '<rect width="100%" height="100%" fill="#f8fafc" rx="6"/>'
+            f'<rect width="100%" height="100%" fill="{bg_plot}" rx="6"/>'
             f'<text x="{width/2:.0f}" y="{height/2:.0f}" font-size="11" '
-            'text-anchor="middle" fill="#64748b">TDR unavailable (&lt;8 pts)</text></svg>'
+            f'text-anchor="middle" fill="{c_text}">TDR unavailable (&lt;8 pts)</text></svg>'
         )
     prof = compute_tdr_profile(nominal, port=1, z_ref=z_ref)
     t_ps = prof.time_s * 1e12
@@ -219,22 +248,22 @@ def render_tdr_svg(
 
     elems = [
         f'<svg{xmlns_attr} width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
-        '<rect x="0" y="0" width="100%" height="100%" fill="#ffffff" rx="6"/>',
+        f'<rect x="0" y="0" width="100%" height="100%" fill="{bg_outer}" rx="6"/>',
         f'<rect x="{pad_l}" y="{pad_t}" width="{pw}" height="{ph}" '
-        'fill="#f8fafc" stroke="#cbd5e1"/>',
+        f'fill="{bg_plot}" stroke="{c_border}"/>',
         f'<line x1="{pad_l}" y1="{_y(z_ref):.1f}" x2="{pad_l + pw}" y2="{_y(z_ref):.1f}" '
-        'stroke="#f59e0b" stroke-dasharray="4,3" stroke-width="1"/>',
+        f'stroke="{c_ref}" stroke-dasharray="4,3" stroke-width="1"/>',
         f'<text x="{pad_l - 6}" y="{_y(z_ref) + 4:.1f}" font-size="10" '
-        f'text-anchor="end" fill="#b45309">{z_ref:.0f}Ω</text>',
+        f'text-anchor="end" fill="{c_ref_txt}">{z_ref:.0f}Ω</text>',
     ]
     pts = " ".join(
         f"{_x(float(tt)):.1f},{_y(float(zz)):.1f}"
         for tt, zz in zip(tv, zv, strict=False)
     )
-    elems.append(f'<polyline fill="none" stroke="#0f766e" stroke-width="1.8" points="{pts}"/>')
+    elems.append(f'<polyline fill="none" stroke="{c_trace}" stroke-width="1.8" points="{pts}"/>')
     elems.append(
         f'<text x="{pad_l + pw / 2:.1f}" y="{height - 10}" font-size="10" '
-        'text-anchor="middle" fill="#475569">TDR Impedance Z(t) [ps]</text>'
+        f'text-anchor="middle" fill="{c_text}">TDR Impedance Z(t) [ps]</text>'
     )
     elems.append("</svg>")
     return "".join(elems)

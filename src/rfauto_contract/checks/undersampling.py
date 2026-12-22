@@ -12,6 +12,34 @@ from rfauto_contract.core.models import CheckResult, ContractSpec, NetworkData
 from rfauto_contract.core.units import db_to_linear_mag, parse_db
 
 
+def _select_undersampling_pairs(
+    s: np.ndarray, *, max_pairs: int | None
+) -> list[tuple[int, int]]:
+    """Select all reflections + energy/curvature-ranked crosstalk pairs for N >= 8."""
+    n_ports = int(s.shape[1])
+    if max_pairs is None or n_ports <= 4 or n_ports * n_ports <= max_pairs:
+        return [(i, j) for i in range(n_ports) for j in range(n_ports)]
+    diags = [(i, i) for i in range(n_ports)]
+    # Ensure N >= 8 covers all N reflections plus at least N top crosstalk pairs.
+    eff_max = max(max_pairs, 2 * n_ports) if n_ports >= 8 else max_pairs
+    off_scores: list[tuple[float, int, int]] = []
+    for i in range(n_ports):
+        for j in range(n_ports):
+            if i == j:
+                continue
+            sij = s[:, i, j]
+            energy = float(np.mean(np.abs(sij) ** 2))
+            mag_db = 20.0 * np.log10(np.maximum(np.abs(sij), 1e-15))
+            curv = float(np.max(np.abs(np.diff(mag_db, n=2)))) if mag_db.size >= 3 else 0.0
+            # Weighted score ensures weak narrow crosstalk notches are not skipped.
+            score = energy + 1e-3 * curv
+            off_scores.append((score, i, j))
+    off_scores.sort(key=lambda item: item[0], reverse=True)
+    budget = max(0, eff_max - len(diags))
+    chosen_off = [(i, j) for _, i, j in off_scores[:budget]]
+    return diags + chosen_off
+
+
 def check_undersampling(
     net: NetworkData,
     *,
@@ -51,10 +79,10 @@ def check_undersampling(
     worst_aaa_freq = f_lo
     min_pole_fwhm_ratio = math.inf
     hidden_resonances: list[dict[str, float]] = []
+    aaa_warnings: list[dict[str, str]] = []
+    aaa_fallback_pairs: list[str] = []
 
-    from rfauto_contract.checks.forensics import select_dominant_pairs
-
-    pairs = select_dominant_pairs(net.s, max_pairs=max_pairs)
+    pairs = _select_undersampling_pairs(net.s, max_pairs=max_pairs)
     for i, j in pairs:
         sij = net.s[:, i, j]
         mag_db = 20.0 * np.log10(np.maximum(np.abs(sij), 1e-15))
@@ -126,8 +154,16 @@ def check_undersampling(
                                     "intergrid_gap": gap_val,
                                 }
                             )
-            except Exception:
-                pass
+            except Exception as exc:
+                pair_label = f"S{i + 1}{j + 1}"
+                aaa_warnings.append(
+                    {
+                        "pair": pair_label,
+                        "error_type": type(exc).__name__,
+                        "message": str(exc),
+                    }
+                )
+                aaa_fallback_pairs.append(pair_label)
 
         # Fallback explicit sparse narrow notch detector (< 3 pts in 3 dB window).
         baseline = float(np.median(mag_db))
@@ -178,7 +214,12 @@ def check_undersampling(
             remediation_hint=(
                 "Halve the frequency sweep step so median phase advance stays well below 135 deg."
             ),
-            details={"reason_code": "NYQUIST_DELAY_UNDERSAMPLED"},
+            details={
+                "reason_code": "NYQUIST_DELAY_UNDERSAMPLED",
+                "pairs_checked": len(pairs),
+                "aaa_warnings": aaa_warnings,
+                "aaa_fallback_pairs": aaa_fallback_pairs,
+            },
         )
 
     has_phase_warn = worst_phase_jump > max_phase_step_deg
@@ -237,6 +278,9 @@ def check_undersampling(
                 ),
                 "max_curvature_z": worst_curv_z,
                 "median_raw_phase_step_deg": nyquist_step_deg,
+                "pairs_checked": len(pairs),
+                "aaa_warnings": aaa_warnings,
+                "aaa_fallback_pairs": aaa_fallback_pairs,
             },
         )
 
@@ -261,6 +305,9 @@ def check_undersampling(
             ),
             "max_curvature_z": worst_curv_z,
             "median_raw_phase_step_deg": nyquist_step_deg,
+            "pairs_checked": len(pairs),
+            "aaa_warnings": aaa_warnings,
+            "aaa_fallback_pairs": aaa_fallback_pairs,
         },
     )
 

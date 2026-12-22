@@ -42,7 +42,30 @@ def diagnose_network(
         check_causality(net, mode="warn", is_passive=not is_active, artifact_origin=origin)
     )
     results.append(check_undersampling(net))
-    results.append(check_tdr_profile(net, port=1))
+    per_port_tdr: list[dict[str, Any]] = []
+    worst_tdr = None
+    for p_idx in range(1, net.n_ports + 1):
+        r_p = check_tdr_profile(net, port=p_idx)
+        if r_p.status == CheckStatus.OUT_OF_SCOPE:
+            worst_tdr = r_p
+            break
+        per_port_tdr.append(
+            {
+                "port": p_idx,
+                "status": r_p.status.value,
+                "z_min_ohm": r_p.details.get("z_min_ohm"),
+                "z_max_ohm": r_p.details.get("z_max_ohm"),
+                "peak_discontinuity_ps": r_p.details.get("peak_discontinuity_ps"),
+                "precursor_energy_ratio": r_p.details.get("precursor_energy_ratio"),
+            }
+        )
+        if worst_tdr is None or float(r_p.measured or 0.0) > float(worst_tdr.measured or 0.0):
+            worst_tdr = r_p
+    if worst_tdr is not None:
+        if per_port_tdr:
+            worst_tdr.details["per_port_tdr"] = per_port_tdr
+            worst_tdr.details["ports_checked"] = len(per_port_tdr)
+        results.append(worst_tdr)
 
     active_summary: dict[str, float] | None = None
     if net.n_ports == 2 and net.is_finite:

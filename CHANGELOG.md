@@ -2,6 +2,21 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [0.9.0] - 2026-12-22
+
+### Added
+- **IEEE Std 1597.1 FSV & $K \ge 3$ consensus arbitration (`checks/arbitration.py`, `C-090-1`)**:
+  - Implemented `compute_fsv_metrics` (`ADM`, `FDM`, `GDM`, 6-tier IEEE qualitative scale `Excellent..Very Poor`).
+  - Upgraded complex resampling to magnitude + unwrapped phase (anti-ringing on electrically long lines) with Re/Im spline fallback near deep nulls.
+  - Added $O(N^2)$ correlation-graph port polarity detection lifting the `N <= 4` brute-force limit.
+  - Added `arbitrate_consensus(networks, ...)` computing symmetric $K \times K$ pairwise FSV GDM matrix, consensus medoid, and outlier solver flags.
+- **Read-only IEEE Std 370 2x-Thru fixture forensics (`checks/fixture_forensics.py`)**: Added `check_fixture_2x_thru` and `check_deembed_quality` separating `CLEAN`, `FIXTURE_OVER_DEEMBED`, `FIXTURE_UNDER_DEEMBED`, `FIXTURE_ASYMMETRY`, `FIXTURE_NON_PASSIVE`, and `DUT_DEFECT_SUSPECTED` (zero source mutation or passivity clamping).
+
+### Fixed
+- **Zero silent exception swallowing in `checks/undersampling.py`**: Replaced `except Exception: pass` with structured `aaa_warnings` and `aaa_fallback_pairs` telemetry; upgraded $N \ge 8$ port-pair selection (all $N$ reflections + energy/curvature-ranked crosstalk pairs, `>= 2N` pairs) to prevent weak crosstalk notch misses.
+- **Multi-port TDR & Hermitian DC extrapolation (`services/diagnosis.py`, `checks/time_domain.py`)**: Replaced hardcoded `port=1` with full-port `1..N` TDR (`details["per_port_tdr"]`, worst-port summary); added phase-consistent Hermitian low-frequency DC extrapolation and optional `taper_frac` boundary taper.
+- **`.rfproof` HTML polish (`reporters/charts.py`, `reporters/html_singlefile.py`, `integrations/cli.py`)**: Added `use_css_tokens` dark/paper theme adaptation on static Bode/Smith/TDR SVGs, responsive `.canvas-box svg` scaling, and `td.nowrap` preventing mid-word breaks on `HARD_VIOLATION` / `rule_id`.
+
 ## [0.8.0] - 2026-12-22
 
 ### Added

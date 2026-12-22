@@ -847,9 +847,9 @@ def rfpack_inspect(
             html_out.write_text(
                 SingleFileHtmlReporter().render(
                     rep,
-                    svg_plot=render_mask_svg(net, include_xmlns=False),
-                    smith_svg=render_smith_svg(net, include_xmlns=False),
-                    tdr_svg=render_tdr_svg(net, include_xmlns=False),
+                    svg_plot=render_mask_svg(net, include_xmlns=False, use_css_tokens=True),
+                    smith_svg=render_smith_svg(net, include_xmlns=False, use_css_tokens=True),
+                    tdr_svg=render_tdr_svg(net, include_xmlns=False, use_css_tokens=True),
                     nominal=net,
                     touchstone_sha256=loaded["touchstone_sha256"],
                     touchstone_name=loaded["touchstone_name"],

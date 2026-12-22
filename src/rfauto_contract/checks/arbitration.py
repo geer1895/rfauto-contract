@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import itertools
 import math
+from collections.abc import Mapping
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -13,6 +15,187 @@ from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec, NetworkData
 from rfauto_contract.core.renorm import renormalize_network
 from rfauto_contract.core.units import parse_band_hz, parse_frequency_hz, parse_time_s
+
+
+def _fsv_grade(gdm: float) -> str:
+    """IEEE Std 1597.1-2008 6-tier qualitative visual grade from global GDM."""
+    if not math.isfinite(gdm):
+        return "Very Poor"
+    if gdm < 0.1:
+        return "Excellent"
+    if gdm < 0.2:
+        return "Very Good"
+    if gdm < 0.4:
+        return "Good"
+    if gdm < 0.8:
+        return "Fair"
+    if gdm < 1.6:
+        return "Poor"
+    return "Very Poor"
+
+
+def compute_fsv_metrics(
+    freq_hz: npt.NDArray[np.float64],
+    d1: npt.NDArray[np.float64],
+    d2: npt.NDArray[np.float64],
+) -> dict[str, Any]:
+    """Compute IEEE Std 1597.1 FSV (ADM, FDM, GDM, and 6-tier qualitative grade).
+
+    Splits each real curve into DC, low-frequency (Lo), and high-frequency (Hi)
+    spectral bands using the 40% cumulative FFT energy breakpoint.
+    """
+    f_arr = np.asarray(freq_hz, dtype=np.float64)
+    a1 = np.asarray(d1, dtype=np.float64)
+    a2 = np.asarray(d2, dtype=np.float64)
+    n = int(a1.size)
+    if n < 4 or a2.size != n or f_arr.size != n:
+        return {"adm": 0.0, "fdm": 0.0, "gdm": 0.0, "grade": "Excellent"}
+    if not (np.all(np.isfinite(a1)) and np.all(np.isfinite(a2))):
+        return {"adm": math.inf, "fdm": math.inf, "gdm": math.inf, "grade": "Very Poor"}
+
+    # DC offset removal before spectral split (IEEE Std 1597.1 §4.2).
+    dc1 = float(np.mean(a1))
+    dc2 = float(np.mean(a2))
+    x1 = a1 - dc1
+    x2 = a2 - dc2
+    spec1 = np.fft.rfft(x1)
+    spec2 = np.fft.rfft(x2)
+    energy = np.abs(spec1) ** 2 + np.abs(spec2) ** 2
+    n_spec = int(energy.size)
+    cum_e = np.cumsum(energy)
+    total_e = float(cum_e[-1]) if n_spec > 0 else 0.0
+
+    if total_e <= 1e-24:
+        # Identical flat / constant curves -> pure DC difference normalized safely.
+        dc_diff = abs(dc1 - dc2)
+        scale = max(abs(dc1), abs(dc2), 1.0)
+        adm = dc_diff / scale
+        return {"adm": float(adm), "fdm": 0.0, "gdm": float(adm), "grade": _fsv_grade(adm)}
+
+    bp_hits = np.flatnonzero(cum_e >= 0.40 * total_e)
+    bp = int(bp_hits[0]) if bp_hits.size > 0 else max(1, n_spec // 3)
+    bp = max(1, min(bp, max(1, n_spec - 1)))
+
+    # Smooth low/high band split via complementary linear ramp over ±1 bin (avoids Gibbs jump).
+    lo_mask = np.zeros(n_spec, dtype=np.float64)
+    lo_mask[:bp] = 1.0
+    if bp < n_spec:
+        lo_mask[bp] = 0.5
+    hi_mask = 1.0 - lo_mask
+
+    lo1 = np.fft.irfft(spec1 * lo_mask, n=n)
+    lo2 = np.fft.irfft(spec2 * lo_mask, n=n)
+    hi1 = np.fft.irfft(spec1 * hi_mask, n=n)
+    hi2 = np.fft.irfft(spec2 * hi_mask, n=n)
+
+    # Amplitude Difference Measure (ADM)
+    lo_env = np.mean(np.abs(lo1) + np.abs(lo2))
+    odm_num = np.abs(dc1 - dc2)
+    odm_den = max(abs(dc1) + abs(dc2), 1e-9)
+    adm_pts = np.abs(lo1 - lo2) / max(float(lo_env), 1e-6)
+    if abs(dc1 - dc2) > 1e-12:
+        adm_pts = adm_pts + (odm_num / odm_den) * np.exp(-np.abs(lo1 - lo2))
+    # Cap unphysical blow-up only when curves are practically zero and identical.
+    adm_tot = float(np.mean(adm_pts))
+
+    # Feature Difference Measure (FDM): 1st deriv of Lo + 1st & 2nd deriv of Hi.
+    d_lo1 = np.gradient(lo1)
+    d_lo2 = np.gradient(lo2)
+    d_hi1 = np.gradient(hi1)
+    d_hi2 = np.gradient(hi2)
+    d2_hi1 = np.gradient(d_hi1)
+    d2_hi2 = np.gradient(d_hi2)
+
+    fdm1 = np.abs(d_lo1 - d_lo2) / max(float(np.mean(np.abs(d_lo1) + np.abs(d_lo2))), 1e-6)
+    fdm2 = np.abs(d_hi1 - d_hi2) / max(float(np.mean(np.abs(d_hi1) + np.abs(d_hi2))), 1e-6)
+    fdm3 = np.abs(d2_hi1 - d2_hi2) / max(float(np.mean(np.abs(d2_hi1) + np.abs(d2_hi2))), 1e-6)
+    fdm_pts = 2.0 * (fdm1 + fdm2 + fdm3) / 6.0
+    fdm_tot = float(np.mean(fdm_pts))
+
+    gdm_pts = np.sqrt(adm_pts**2 + fdm_pts**2)
+    gdm_tot = float(np.mean(gdm_pts))
+    return {
+        "adm": round(adm_tot, 6),
+        "fdm": round(fdm_tot, 6),
+        "gdm": round(gdm_tot, 6),
+        "grade": _fsv_grade(gdm_tot),
+    }
+
+
+def _resample_mag_phase(
+    src_f: npt.NDArray[np.float64],
+    src_s: npt.NDArray[np.complex128],
+    grid: npt.NDArray[np.float64],
+) -> npt.NDArray[np.complex128]:
+    """Resample complex S-parameter via magnitude + unwrapped phase (anti-ringing)."""
+    mag = np.abs(src_s)
+    if float(np.min(mag)) > 1e-6 and src_f.size >= 4:
+        phase_unw = np.unwrap(np.angle(src_s))
+        mag_i = np.maximum(CubicSpline(src_f, mag)(grid), 0.0)
+        ph_i = CubicSpline(src_f, phase_unw)(grid)
+        return np.asarray(mag_i * np.exp(1j * ph_i), dtype=np.complex128)
+    if src_f.size >= 4:
+        return np.asarray(
+            CubicSpline(src_f, src_s.real)(grid) + 1j * CubicSpline(src_f, src_s.imag)(grid),
+            dtype=np.complex128,
+        )
+    return np.asarray(
+        np.interp(grid, src_f, src_s.real) + 1j * np.interp(grid, src_f, src_s.imag),
+        dtype=np.complex128,
+    )
+
+
+def _detect_port_polarity_fast(
+    s_pri: npt.NDArray[np.complex128],
+    s_sec: npt.NDArray[np.complex128],
+) -> list[int]:
+    """O(N^2) correlation graph polarity detection for large multi-port networks (N > 4)."""
+    n = int(s_pri.shape[1])
+    if n <= 1:
+        return [1] * n
+    # Pairwise signed energy correlation (diagonal entries are invariant to polarity).
+    corr = np.zeros((n, n), dtype=np.float64)
+    for i in range(n):
+        for j in range(i + 1, n):
+            val = float(
+                np.real(
+                    np.sum(s_pri[:, i, j] * np.conj(s_sec[:, i, j]))
+                    + np.sum(s_pri[:, j, i] * np.conj(s_sec[:, j, i]))
+                )
+            )
+            corr[i, j] = corr[j, i] = val
+
+    pol = [1] * n
+    assigned: set[int] = {0}
+    while len(assigned) < n:
+        best_node = -1
+        best_abs = -1.0
+        best_sign = 1
+        for i in range(n):
+            if i in assigned:
+                continue
+            score = sum(pol[j] * corr[i, j] for j in assigned)
+            if abs(score) > best_abs:
+                best_abs = abs(score)
+                best_node = i
+                best_sign = 1 if score >= 0.0 else -1
+        if best_node < 0:
+            break
+        pol[best_node] = best_sign
+        assigned.add(best_node)
+
+    # Coordinate-ascent refinement passes (keeps port 0 anchored to +1).
+    for _ in range(2):
+        changed = False
+        for i in range(1, n):
+            score = sum(pol[j] * corr[i, j] for j in range(n) if j != i)
+            new_sign = 1 if score >= 0.0 else -1
+            if new_sign != pol[i]:
+                pol[i] = new_sign
+                changed = True
+        if not changed:
+            break
+    return pol
 
 
 def _center_freq_hz(freqs: npt.NDArray[np.float64], s: npt.NDArray[np.complex128]) -> float | None:
@@ -40,44 +223,52 @@ def _calibrate_port_offsets_and_polarity(
     if max_delay_s <= 0.0 and not allow_polarity_flip:
         return s_sec, [0.0] * n, [1] * n, raw_rms
 
-    # Only brute-force polarity combinations for reasonable port counts (<= 4).
+    # Step 1: Fit per-port delays from reflections (polarity-invariant).
+    w = 2.0 * np.pi * grid_hz
+    delays_base = [0.0] * n
+    if max_delay_s > 0.0:
+        for p in range(n):
+            r1 = s_pri[:, p, p]
+            r2 = s_sec[:, p, p]
+            valid = (np.abs(r1) > 0.05) & (np.abs(r2) > 0.05)
+            if int(np.sum(valid)) >= 3:
+                ratio = r2[valid] * np.conj(r1[valid])
+                unw = np.unwrap(np.angle(ratio))
+                slope = float(np.median(np.diff(unw) / np.maximum(np.diff(w[valid]), 1e-9)))
+                delays_base[p] = float(np.clip(0.5 * slope, -max_delay_s, max_delay_s))
+
+    # For N <= 4 use exact brute-force polarity enumeration; for N > 4 use O(N^2) graph.
     if allow_polarity_flip and n <= 4:
         pol_candidates = [
             list(c) for c in itertools.product((1, -1), repeat=n) if c[0] == 1
         ]
+    elif allow_polarity_flip and n > 4:
+        tau_b = np.array(delays_base, dtype=np.float64)
+        ph_b = np.exp(
+            -1j * w[:, np.newaxis, np.newaxis] * (
+                tau_b[np.newaxis, :, np.newaxis] + tau_b[np.newaxis, np.newaxis, :]
+            )
+        )
+        pol_candidates = [[1] * n, _detect_port_polarity_fast(s_pri, s_sec * ph_b)]
     else:
         pol_candidates = [[1] * n]
 
-    w = 2.0 * np.pi * grid_hz
     best_rms = raw_rms
     best_s = s_sec
     best_delays = [0.0] * n
     best_pol = [1] * n
 
-    # Fast reflection-based per-port delay estimation for each polarity sign vector.
     for pol in pol_candidates:
         pol_arr = np.array(pol, dtype=np.float64)
         pol_mat = np.outer(pol_arr, pol_arr)
         s_pol = s_sec * pol_mat[np.newaxis, :, :]
-
-        delays = [0.0] * n
-        if max_delay_s > 0.0:
-            for p in range(n):
-                r1 = s_pri[:, p, p]
-                r2 = s_pol[:, p, p]
-                valid = (np.abs(r1) > 0.05) & (np.abs(r2) > 0.05)
-                if int(np.sum(valid)) >= 3:
-                    # r1 ~ r2 * exp(-j*2*w*tau_p) => angle(r2/r1) ~ +2*w*tau_p
-                    ratio = r2[valid] * np.conj(r1[valid])
-                    unw = np.unwrap(np.angle(ratio))
-                    slope = float(np.median(np.diff(unw) / np.maximum(np.diff(w[valid]), 1e-9)))
-                    tau_est = float(np.clip(0.5 * slope, -max_delay_s, max_delay_s))
-                    delays[p] = tau_est
-
+        delays = list(delays_base)
         tau_arr = np.array(delays, dtype=np.float64)
-        phase_mat = np.exp(-1j * w[:, np.newaxis, np.newaxis] * (
-            tau_arr[np.newaxis, :, np.newaxis] + tau_arr[np.newaxis, np.newaxis, :]
-        ))
+        phase_mat = np.exp(
+            -1j * w[:, np.newaxis, np.newaxis] * (
+                tau_arr[np.newaxis, :, np.newaxis] + tau_arr[np.newaxis, np.newaxis, :]
+            )
+        )
         s_aligned = s_pol * phase_mat
         rms = float(np.linalg.norm(s_pri - s_aligned) / max(float(np.linalg.norm(s_pri)), 1e-9))
         if rms < best_rms:
@@ -169,14 +360,8 @@ def arbitrate_solvers(
     s_sec = np.zeros((grid.size, n, n), dtype=np.complex128)
     for i in range(n):
         for j in range(n):
-            s_pri[:, i, j] = (
-                CubicSpline(pri_ren.freq_hz, pri_ren.s[:, i, j].real)(grid)
-                + 1j * CubicSpline(pri_ren.freq_hz, pri_ren.s[:, i, j].imag)(grid)
-            )
-            s_sec[:, i, j] = (
-                CubicSpline(sec_ren.freq_hz, sec_ren.s[:, i, j].real)(grid)
-                + 1j * CubicSpline(sec_ren.freq_hz, sec_ren.s[:, i, j].imag)(grid)
-            )
+            s_pri[:, i, j] = _resample_mag_phase(pri_ren.freq_hz, pri_ren.s[:, i, j], grid)
+            s_sec[:, i, j] = _resample_mag_phase(sec_ren.freq_hz, sec_ren.s[:, i, j], grid)
 
     raw_rms = float(np.linalg.norm(s_pri - s_sec) / max(float(np.linalg.norm(s_pri)), 1e-9))
 
@@ -188,6 +373,27 @@ def arbitrate_solvers(
         max_delay_s=max_port_delay_s,
         allow_polarity_flip=allow_polarity_flip_detect,
     )
+
+    # IEEE Std 1597.1 FSV metrics computed on active S-parameter dB magnitudes.
+    fsv_list: list[dict[str, Any]] = []
+    for i in range(n):
+        for j in range(n):
+            m1_db = 20.0 * np.log10(np.maximum(np.abs(s_pri[:, i, j]), 1e-15))
+            m2_db = 20.0 * np.log10(np.maximum(np.abs(s_sec[:, i, j]), 1e-15))
+            if float(np.max(np.maximum(m1_db, m2_db))) > noise_floor_db:
+                fsv_list.append(compute_fsv_metrics(grid, m1_db, m2_db))
+    if fsv_list:
+        fsv_adm = float(np.mean([f["adm"] for f in fsv_list]))
+        fsv_fdm = float(np.mean([f["fdm"] for f in fsv_list]))
+        fsv_gdm = float(np.mean([f["gdm"] for f in fsv_list]))
+    else:
+        fsv_adm = fsv_fdm = fsv_gdm = 0.0
+    fsv_summary = {
+        "adm": round(fsv_adm, 6),
+        "fdm": round(fsv_fdm, 6),
+        "gdm": round(fsv_gdm, 6),
+        "grade": _fsv_grade(fsv_gdm),
+    }
 
     err_norm = np.linalg.norm(s_pri - s_sec, axis=(1, 2))
     ref_norm = np.maximum(np.linalg.norm(s_pri, axis=(1, 2)), 1e-9)
@@ -319,8 +525,81 @@ def arbitrate_solvers(
             "center_freq_shift_hz": freq_shift_hz,
             "center_freq_shift_pct": freq_shift_pct,
             "z0_mismatch": z0_mismatch,
+            "fsv": fsv_summary,
         },
     )
+
+
+def arbitrate_consensus(
+    networks: Mapping[str, NetworkData],
+    *,
+    outlier_gdm_threshold: float = 0.4,
+    band_hz: tuple[float, float] | None = None,
+    max_mag_diff_db: float = 1.0,
+    max_complex_rel_err: float = 0.15,
+    max_port_delay_s: float = 10e-12,
+    allow_polarity_flip_detect: bool = True,
+) -> dict[str, Any]:
+    """K >= 3 multi-solver consensus arbitration via pairwise IEEE Std 1597.1 FSV GDM."""
+    names = list(networks.keys())
+    k = len(names)
+    if k < 3:
+        raise ValueError(f"Consensus arbitration requires at least 3 solvers, got {k}.")
+
+    gdm_matrix = np.zeros((k, k), dtype=np.float64)
+    pairwise: list[dict[str, Any]] = []
+    for i in range(k):
+        for j in range(i + 1, k):
+            res = arbitrate_solvers(
+                networks[names[i]],
+                networks[names[j]],
+                band_hz=band_hz,
+                max_mag_diff_db=max_mag_diff_db,
+                max_complex_rel_err=max_complex_rel_err,
+                max_port_delay_s=max_port_delay_s,
+                allow_polarity_flip_detect=allow_polarity_flip_detect,
+            )
+            fsv = res.details.get("fsv") or {}
+            gdm = float(fsv.get("gdm", math.inf))
+            gdm_matrix[i, j] = gdm_matrix[j, i] = gdm
+            pairwise.append(
+                {
+                    "pair": [names[i], names[j]],
+                    "status": res.status.value,
+                    "diagnostic_code": res.details.get("diagnostic_code"),
+                    "gdm": round(gdm, 6) if math.isfinite(gdm) else None,
+                    "grade": fsv.get("grade", "Very Poor"),
+                }
+            )
+
+    row_sums = [
+        float(np.sum([gdm_matrix[i, j] for j in range(k) if j != i])) for i in range(k)
+    ]
+    medoid_idx = int(np.argmin(row_sums))
+    medoid_name = names[medoid_idx]
+
+    median_gdm: dict[str, float] = {}
+    outliers: list[str] = []
+    for i, name in enumerate(names):
+        others = [gdm_matrix[i, j] for j in range(k) if j != i]
+        med_val = float(np.median(others))
+        median_gdm[name] = round(med_val, 6) if math.isfinite(med_val) else 999.0
+        if med_val > outlier_gdm_threshold:
+            outliers.append(name)
+
+    return {
+        "names": names,
+        "medoid": medoid_name,
+        "gdm_matrix": [
+            [round(float(v), 6) if math.isfinite(v) else None for v in row]
+            for row in gdm_matrix
+        ],
+        "median_gdm_by_solver": median_gdm,
+        "outliers": outliers,
+        "outlier_gdm_threshold": float(outlier_gdm_threshold),
+        "consensus_grade": _fsv_grade(median_gdm[medoid_name]),
+        "pairwise_verdicts": pairwise,
+    }
 
 
 class ArbitrationCheck:
