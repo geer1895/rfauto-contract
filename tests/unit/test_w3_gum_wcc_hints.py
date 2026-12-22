@@ -33,8 +33,8 @@ from rfauto_contract.engine.runner import ContractRunner
 from rfauto_contract.io.rfpack import export_adaptive_solver_hints
 
 
-def test_version_095() -> None:
-    assert __version__ == "0.9.5"
+def test_version_100() -> None:
+    assert __version__ == "1.0.0"
 
 
 def test_gum_uncertainty_welch_satterthwaite_and_guard_bands() -> None:

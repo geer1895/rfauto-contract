@@ -1,4 +1,4 @@
-"""Optional read-only MCP server exposing 5 atomic tools + 2 catalog resources.
+"""Optional read-only MCP server exposing 10 atomic tools + 2 catalog resources.
 
 The tool & resource functions require zero MCP SDK dependency and can be imported directly.
 Installing ``pip install -e ".[mcp]"`` enables ``create_mcp_server()`` and
@@ -12,13 +12,19 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
+from rfauto_contract.checks.corners import evaluate_corners
 from rfauto_contract.core.enums import CheckStatus
+from rfauto_contract.core.renorm import renormalize_network
+from rfauto_contract.engine.batch import batch_diagnose_dir
 from rfauto_contract.engine.runner import ContractRunner, diff_networks
 from rfauto_contract.io.contract_loader import (
     ContractLoadError,
     load_contract,
     load_contract_from_text,
 )
+from rfauto_contract.io.rfpack import load_rfpack
 from rfauto_contract.io.touchstone import TouchstoneLoadError, load_touchstone
 from rfauto_contract.services.budget import (
     LinkBudgetLoadError,
@@ -27,6 +33,8 @@ from rfauto_contract.services.budget import (
 )
 from rfauto_contract.services.catalog import RuleCatalogService
 from rfauto_contract.services.diagnosis import diagnose_network
+from rfauto_contract.services.feasibility import compute_feasibility_map
+from rfauto_contract.services.matching import synthesize_l_match
 
 
 def rf_check_bounds(contract_yaml: str) -> dict[str, Any]:
@@ -66,6 +74,8 @@ def rf_audit_sparam(
     passive: bool = True,
     reciprocal: bool = True,
     artifact_origin: str = "em_simulation",
+    measured_mask: list[list[bool]] | None = None,
+    z_ref_ohm: float | None = None,
 ) -> dict[str, Any]:
     """Audit a Touchstone (.sNp / .ts) file with forensics, TDR, and root-cause synthesis."""
     try:
@@ -73,7 +83,26 @@ def rf_audit_sparam(
     except TouchstoneLoadError as exc:
         return {"error": str(exc), "exit_code": 3, "is_error": True}
 
-    report = diagnose_network(net, origin=artifact_origin)
+    if z_ref_ohm is not None:
+        try:
+            net = renormalize_network(net, z_ref=float(z_ref_ohm))
+        except ValueError as exc:
+            return {"error": str(exc), "exit_code": 3, "is_error": True}
+
+    mask_arr: np.ndarray | None = None
+    if measured_mask is not None:
+        mask_arr = np.asarray(measured_mask, dtype=bool)
+        if mask_arr.shape != (net.n_ports, net.n_ports):
+            return {
+                "error": (
+                    f"measured_mask shape {mask_arr.shape} does not match "
+                    f"({net.n_ports}, {net.n_ports})."
+                ),
+                "exit_code": 3,
+                "is_error": True,
+            }
+
+    report = diagnose_network(net, origin=artifact_origin, measured_mask=mask_arr)
     filtered = [
         r
         for r in report.results
@@ -85,6 +114,7 @@ def rf_audit_sparam(
         "source_path": str(net.source_path) if net.source_path else touchstone_path,
         "n_ports": net.n_ports,
         "n_freqs": net.n_freqs,
+        "z_ref_ohm": float(z_ref_ohm) if z_ref_ohm is not None else None,
         "artifact_origin": artifact_origin,
         "forensics_clean": forensics_clean,
         "is_error": not forensics_clean,
@@ -132,6 +162,112 @@ def rf_calc_link_budget(budget_yaml: str) -> dict[str, Any]:
     return out
 
 
+def rf_check_feasibility(
+    f_ghz: float,
+    bw_frac: float,
+    *,
+    er: float | None = None,
+    loss_budget_db: float | None = None,
+    prior_points: list[dict[str, Any]] | None = None,
+    spec_targets: dict[str, Any] | list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Compute certified pre-flight RF feasibility map, Chebyshev ball & 2D polytope slices."""
+    try:
+        out = compute_feasibility_map(
+            f_ghz=f_ghz,
+            bw_frac=bw_frac,
+            er=er,
+            loss_budget_db=loss_budget_db,
+            prior_points=prior_points,
+            spec_targets=spec_targets,
+        )
+    except ValueError as exc:
+        return {"error": str(exc), "exit_code": 3, "is_error": True}
+    poly = out.get("polytope") or {}
+    out["is_error"] = not bool(poly.get("feasible", False))
+    return out
+
+
+def rf_inspect_rfpack(
+    rfpack_path: str,
+    contract_path: str | None = None,
+) -> dict[str, Any]:
+    """Validate and inspect a neutral .rfpack.zip v1/v2 bundle without mutating it."""
+    try:
+        loaded = load_rfpack(rfpack_path)
+    except (FileNotFoundError, OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
+        return {"error": str(exc), "exit_code": 3, "is_error": True}
+
+    payloads: dict[str, Any] = loaded["payloads"]
+    out: dict[str, Any] = {
+        "valid": True,
+        "manifest": loaded["manifest"],
+        "touchstone_name": loaded["touchstone_name"],
+        "touchstone_sha256": loaded["touchstone_sha256"],
+        "sha256_verified": loaded["sha256_verified"],
+        "payload_keys": sorted(payloads.keys()),
+        "payloads": payloads,
+        "is_error": not bool(loaded["sha256_verified"]),
+    }
+    if contract_path is not None:
+        try:
+            rep = ContractRunner().run_rfpack(rfpack_path, contract=contract_path)
+        except (ContractLoadError, OSError, ValueError) as exc:
+            return {"error": str(exc), "exit_code": 3, "is_error": True}
+        out["contract_report"] = rep.model_dump(mode="json")
+        out["is_error"] = rep.exit_code != 0
+    return out
+
+
+def rf_batch_diagnose(
+    directory: str,
+    *,
+    origin: str = "auto",
+    workers: int = 4,
+    use_cache: bool = False,
+) -> dict[str, Any]:
+    """Run read-only parallel Touchstone diagnosis across a folder."""
+    try:
+        res = batch_diagnose_dir(directory, origin=origin, workers=workers, use_cache=use_cache)
+    except FileNotFoundError as exc:
+        return {"error": str(exc), "exit_code": 3, "is_error": True}
+    res["is_error"] = bool(res.get("parse_errors", 0) or res.get("runtime_errors", 0))
+    return res
+
+
+def rf_check_corners(
+    contract_path: str,
+    corner_paths: list[str],
+) -> dict[str, Any]:
+    """Evaluate process-corner Touchstone files for yield, Cpk, and Clopper-Pearson LCB."""
+    try:
+        loaded = load_contract(contract_path)
+        nets = [load_touchstone(p) for p in corner_paths]
+    except (ContractLoadError, TouchstoneLoadError) as exc:
+        return {"error": str(exc), "exit_code": 3, "is_error": True}
+    res = evaluate_corners(loaded.spec, nets)
+    out = res.model_dump(mode="json")
+    out["is_error"] = res.status == CheckStatus.FAIL
+    return out
+
+
+def rf_synthesize_l_match(
+    touchstone_path: str,
+    *,
+    freq_hz: float | None = None,
+    z0_ohm: float = 50.0,
+    port: int = 1,
+) -> dict[str, Any]:
+    """Synthesize closed-form 2-element lossless L-section matching networks (Pozar §5.2)."""
+    try:
+        net = load_touchstone(touchstone_path)
+    except TouchstoneLoadError as exc:
+        return {"error": str(exc), "exit_code": 3, "is_error": True}
+    out = synthesize_l_match(net, freq_hz=freq_hz, z0_ohm=z0_ohm, port=port)
+    out["is_error"] = not bool(out.get("feasible", False))
+    return out
+
+
 def rf_resource_bounds_catalog() -> str:
     """Return JSON catalog of all 40 RF-Bounds rules (30 core_rf + 10 rf_system) and presets."""
     summary = RuleCatalogService().summary()
@@ -161,7 +297,7 @@ def rf_resource_metrics_catalog() -> str:
 
 
 def create_mcp_server() -> Any:
-    """Instantiate a FastMCP server exposing 5 atomic tools + 2 read-only catalog resources."""
+    """Instantiate a FastMCP server exposing 10 atomic tools + 2 read-only catalog resources."""
     try:
         from mcp.server.fastmcp import FastMCP
     except ImportError as exc:
@@ -169,7 +305,7 @@ def create_mcp_server() -> Any:
             "Optional MCP dependency is not installed. "
             'Install it with: pip install -e ".[mcp]" '
             "(or from GitHub Release / "
-            "git+https://github.com/geer1895/rfauto-contract.git@v0.7.0#egg=rfauto-contract[mcp])"
+            "git+https://github.com/geer1895/rfauto-contract.git@v1.0.0#egg=rfauto-contract[mcp])"
         ) from exc
 
     server = FastMCP("rfauto-contract")
@@ -178,6 +314,11 @@ def create_mcp_server() -> Any:
     server.tool()(rf_audit_sparam)
     server.tool()(rf_diff_sparams)
     server.tool()(rf_calc_link_budget)
+    server.tool()(rf_check_feasibility)
+    server.tool()(rf_inspect_rfpack)
+    server.tool()(rf_batch_diagnose)
+    server.tool()(rf_check_corners)
+    server.tool()(rf_synthesize_l_match)
     server.resource("rfauto-contract://catalog/bounds")(rf_resource_bounds_catalog)
     server.resource("rfauto-contract://catalog/metrics")(rf_resource_metrics_catalog)
     return server

@@ -363,3 +363,145 @@ export async function selectBound(key) {
     await runCascadeCompute();
   }
 }
+
+/* ── Loop Bench v4.0: Certified Feasibility Polytope & Chebyshev Ball ── */
+function _renderPolytopeSliceSvg(sl, priors) {
+  if (!sl) return "";
+  const w = 680;
+  const h = 300;
+  const pl = 56;
+  const pr = 24;
+  const pt = 28;
+  const pb = 42;
+  const pw = w - pl - pr;
+  const ph = h - pt - pb;
+  const xr = sl.x_range || [0, 1];
+  const yr = sl.y_range || [0, 1];
+  const x0 = Number(xr[0]);
+  const x1 = Number(xr[1]);
+  const y0 = Number(yr[0]);
+  const y1 = Number(yr[1]);
+  const dx = Math.max(x1 - x0, 1e-9);
+  const dy = Math.max(y1 - y0, 1e-9);
+  const sx = (v) => pl + ((Number(v) - x0) / dx) * pw;
+  const sy = (v) => pt + ph - ((Number(v) - y0) / dy) * ph;
+
+  const gridLines = [];
+  for (let i = 0; i <= 4; i++) {
+    const gx = pl + (pw * i) / 4;
+    const gy = pt + (ph * i) / 4;
+    const xv = x0 + (dx * i) / 4;
+    const yv = y1 - (dy * i) / 4;
+    gridLines.push(
+      `<line x1="${gx.toFixed(1)}" y1="${pt}" x2="${gx.toFixed(1)}" y2="${pt + ph}" stroke="var(--grid-minor)" stroke-width="1"/>` +
+        `<text x="${gx.toFixed(1)}" y="${pt + ph + 16}" text-anchor="middle" fill="var(--t3)" font-size="11">${xv.toFixed(3)}</text>` +
+        `<line x1="${pl}" y1="${gy.toFixed(1)}" x2="${pl + pw}" y2="${gy.toFixed(1)}" stroke="var(--grid-minor)" stroke-width="1"/>` +
+        `<text x="${pl - 8}" y="${(gy + 4).toFixed(1)}" text-anchor="end" fill="var(--t3)" font-size="11">${yv.toFixed(2)}</text>`
+    );
+  }
+
+  const verts = Array.isArray(sl.vertices) ? sl.vertices : [];
+  const polyEl =
+    verts.length >= 3
+      ? `<polygon points="${verts.map(([vx, vy]) => `${sx(vx).toFixed(1)},${sy(vy).toFixed(1)}`).join(" ")}" fill="var(--int-soft)" stroke="var(--int)" stroke-width="2"/>`
+      : "";
+
+  const [cxV, cyV] = sl.center || [0.5 * (x0 + x1), 0.5 * (y0 + y1)];
+  const [rxV, ryV] = sl.radii || [0, 0];
+  const rxPx = Math.max(2, (Number(rxV) / dx) * pw);
+  const ryPx = Math.max(2, (Number(ryV) / dy) * ph);
+  const ballEl =
+    `<ellipse cx="${sx(cxV).toFixed(1)}" cy="${sy(cyV).toFixed(1)}" rx="${rxPx.toFixed(1)}" ry="${ryPx.toFixed(1)}" fill="var(--copper-dim)" stroke="var(--copper)" stroke-width="1.8" stroke-dasharray="5 3"/>` +
+    `<circle cx="${sx(cxV).toFixed(1)}" cy="${sy(cyV).toFixed(1)}" r="4.5" fill="var(--copper)"/>`;
+
+  const pkMap = { fbw: "bw_frac", rl_db: "rl_db", il_db: "il_db", ka: "ka" };
+  const pxKey = pkMap[sl.x_var] || sl.x_var;
+  const pyKey = pkMap[sl.y_var] || sl.y_var;
+  const priorEls = (priors || [])
+    .map((p) => {
+      const px = p[pxKey];
+      const py = p[pyKey];
+      if (px == null || py == null) return "";
+      if (Number(px) < x0 || Number(px) > x1 || Number(py) < y0 || Number(py) > y1) return "";
+      const cxP = sx(px).toFixed(1);
+      const cyP = sy(py).toFixed(1);
+      return (
+        `<circle cx="${cxP}" cy="${cyP}" r="5" fill="var(--ok)" stroke="var(--surface)" stroke-width="1.2">` +
+        `<title>${esc(p.label || "prior")}: (${Number(px).toFixed(3)}, ${Number(py).toFixed(3)})</title></circle>` +
+        `<text x="${(Number(cxP) + 7).toFixed(1)}" y="${(Number(cyP) + 4).toFixed(1)}" fill="var(--t1)" font-size="10.5">${esc(p.label || "prior")}</text>`
+      );
+    })
+    .join("");
+
+  return (
+    `<svg viewBox="0 0 ${w} ${h}" width="100%" style="display:block;max-height:320px">` +
+    `<rect x="${pl}" y="${pt}" width="${pw}" height="${ph}" fill="var(--canvas)" stroke="var(--grid-major)" stroke-width="1"/>` +
+    gridLines.join("") +
+    polyEl +
+    ballEl +
+    priorEls +
+    `<text x="${pl + pw / 2}" y="${h - 8}" text-anchor="middle" fill="var(--t1)" font-size="12" font-weight="600">${esc(sl.x_label || sl.x_var)}</text>` +
+    `<text x="16" y="${pt + ph / 2}" text-anchor="middle" transform="rotate(-90 16 ${pt + ph / 2})" fill="var(--t1)" font-size="12" font-weight="600">${esc(sl.y_label || sl.y_var)}</text>` +
+    `<text x="${pl + 6}" y="17" fill="var(--t2)" font-size="11.5" font-weight="600">${esc(sl.x_label || sl.x_var)} vs ${esc(sl.y_label || sl.y_var)} · center=(${Number(cxV).toFixed(3)}, ${Number(cyV).toFixed(3)})</text>` +
+    `</svg>`
+  );
+}
+
+export function renderFeasibilityPolytope() {
+  const data = state.feasResp;
+  const empty = $("polyEmpty");
+  const content = $("polyContent");
+  if (!empty || !content) return;
+  const poly = data && data.polytope;
+  if (!poly || !poly.slices) {
+    empty.hidden = false;
+    content.hidden = true;
+    return;
+  }
+  empty.hidden = true;
+  content.hidden = false;
+  const cb = poly.chebyshev_ball || {};
+  const bv = poly.bounds_verification || {};
+  if ($("pkRadius")) $("pkRadius").textContent = cb.radius_normalized != null ? Number(cb.radius_normalized).toFixed(4) : "—";
+  if ($("pkHs")) $("pkHs").textContent = String(poly.halfspace_count ?? 0);
+  if ($("pkBv")) $("pkBv").textContent = `${bv.bounds_evaluated ?? 0}/${bv.bounds_total ?? 40}`;
+  if ($("pkFp")) $("pkFp").textContent = String(bv.false_positive_count ?? 0);
+
+  const ok = Boolean(poly.feasible) && Number(bv.false_positive_count ?? 0) === 0;
+  const ctr = cb.center || {};
+  $("polyVerdict").innerHTML =
+    `<div class="rf-verdict rf-verdict--${ok ? "ok" : "err"}">` +
+    `<span class="rf-verdict__dot"></span><div class="rf-verdict__body">` +
+    `<div class="rf-verdict__title">${ok ? (state.lang === "zh" ? "认证可行（零误报）" : "CERTIFIED FEASIBLE (0 FP)") : (state.lang === "zh" ? "当前约束空集" : "INFEASIBLE")} · derived=true · not_a_solver_result=true</div>` +
+    `<div class="rf-verdict__msg">Center: FBW=${fmtNum(ctr.fbw)} · RL=${fmtNum(ctr.rl_db)} dB · IL=${fmtNum(ctr.il_db)} dB · ka=${fmtNum(ctr.ka)} · Cohn=${esc(bv.cohn_scope || "—")}</div>` +
+    `</div></div>`;
+
+  const sl = poly.slices[state.feasSlice] || poly.slices.fbw_vs_rl;
+  $("polyPlotHost").innerHTML = _renderPolytopeSliceSvg(sl, poly.prior_points || data.prior_points || []);
+}
+
+export async function runFeasibilityDemo(useDemo = true) {
+  try {
+    const fGhz = useDemo ? 3.5 : Number($("polyFghz")?.value || 3.5);
+    const bwFrac = useDemo ? 0.06 : Number($("polyFbw")?.value || 0.06);
+    const erRaw = useDemo ? "3.55" : ($("polyEr")?.value || "").trim();
+    const lbRaw = useDemo ? "2.0" : ($("polyLoss")?.value || "").trim();
+    if (useDemo) {
+      if ($("polyFghz")) $("polyFghz").value = "3.5";
+      if ($("polyFbw")) $("polyFbw").value = "0.06";
+      if ($("polyEr")) $("polyEr").value = "3.55";
+      if ($("polyLoss")) $("polyLoss").value = "2.0";
+    }
+    const payload = {
+      f_ghz: fGhz,
+      bw_frac: bwFrac,
+      ...(erRaw ? { er: Number(erRaw) } : {}),
+      ...(lbRaw ? { loss_budget_db: Number(lbRaw) } : {}),
+      demo: true,
+    };
+    state.feasResp = await postJson("/api/feasibility", payload);
+    renderFeasibilityPolytope();
+  } catch (err) {
+    toast(err.message, "fail");
+  }
+}

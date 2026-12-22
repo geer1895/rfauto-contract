@@ -352,3 +352,67 @@ export async function fetchDatasetsPage() {
     toast(err.message, "fail");
   }
 }
+
+/* ── Loop Bench v4.0: .rfpack.zip v2 Full-Payload Bundle Inspector ── */
+export function renderRfpackResult() {
+  const d = state.rfpackResp;
+  const empty = $("rfpackEmpty");
+  const content = $("rfpackContent");
+  if (!empty || !content) return;
+  if (!d) {
+    empty.hidden = false;
+    content.hidden = true;
+    return;
+  }
+  empty.hidden = true;
+  content.hidden = false;
+  const shaOk = Boolean(d.sha256_verified);
+  const keys = Array.isArray(d.payload_keys) ? d.payload_keys : [];
+  const v2Keys = (d.summary && Array.isArray(d.summary.v2_present_keys)) ? d.summary.v2_present_keys : [];
+  if ($("rpSha")) $("rpSha").textContent = shaOk ? "PASS" : "FAIL";
+  if ($("rpKeyCount")) $("rpKeyCount").textContent = String(keys.length);
+  if ($("rpV2Count")) $("rpV2Count").textContent = String(v2Keys.length);
+  if ($("rpSchema")) $("rpSchema").textContent = String(d.manifest?.schema_version || "1.0");
+
+  $("rfpackVerdict").innerHTML =
+    `<div class="rf-verdict rf-verdict--${shaOk ? "ok" : "err"}">` +
+    `<span class="rf-verdict__dot"></span><div class="rf-verdict__body">` +
+    `<div class="rf-verdict__title">${shaOk ? "VERIFIED" : "HASH MISMATCH"} · ${esc(d.touchstone_name || "bundle")}</div>` +
+    `<div class="rf-verdict__msg">SHA-256: ${esc(String(d.touchstone_sha256 || "").slice(0, 24))}… · Keys: ${esc(keys.join(", ") || "none")}</div>` +
+    `</div></div>`;
+
+  const payloads = d.payloads || {};
+  const cards = keys.map((k) => {
+    const val = payloads[k];
+    const isV2 = v2Keys.includes(k);
+    const badge = isV2 ? `<span class="rf-badge rf-badge--ok">v2</span>` : `<span class="rf-badge rf-badge--muted">v1</span>`;
+    const bodyText = JSON.stringify(val, null, 2);
+    return (
+      `<details class="rf-card" open style="padding:10px 12px">` +
+      `<summary style="cursor:pointer;display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px">` +
+      `<code>${esc(k)}</code> ${badge}</summary>` +
+      `<pre class="nx-pre" style="margin-top:8px;max-height:220px;overflow:auto">${esc(bodyText)}</pre>` +
+      `</details>`
+    );
+  });
+  $("rfpackPayloadsHost").innerHTML = cards.join("");
+}
+
+export async function runRfpackUpload(file) {
+  if (!file) return;
+  toast(t("toast_loading"));
+  try {
+    const buf = await file.arrayBuffer();
+    const res = await fetch("/api/rfpack", {
+      method: "POST",
+      headers: { "Content-Type": "application/zip" },
+      body: buf,
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    state.rfpackResp = data;
+    renderRfpackResult();
+  } catch (err) {
+    toast(err.message, "fail");
+  }
+}

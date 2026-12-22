@@ -72,6 +72,20 @@ def handle_post_rfpack(raw_bytes: bytes, content_type: str = "") -> tuple[int, s
     if isinstance(payloads.get("accuracy_certificate"), dict):
         cert = payloads["accuracy_certificate"]
         summary["accuracy_certificate_schema"] = cert.get("schema_version")
+    v2_keys = (
+        "thermal_drift",
+        "gradients",
+        "corner_manifest",
+        "contract_mask",
+        "farfield",
+        "budget_context",
+        "calibration_profile",
+        "causal_receipt",
+        "mesh_quality",
+        "geometry_spec",
+        "solver_hints",
+    )
+    summary["v2_present_keys"] = [k for k in v2_keys if k in payloads]
 
     return json_resp(
         200,
@@ -82,6 +96,7 @@ def handle_post_rfpack(raw_bytes: bytes, content_type: str = "") -> tuple[int, s
             "touchstone_sha256": loaded["touchstone_sha256"],
             "sha256_verified": loaded["sha256_verified"],
             "payload_keys": sorted(payloads.keys()),
+            "payloads": payloads,
             "summary": summary,
         },
     )

@@ -198,7 +198,7 @@ print(report.overall_status.value, report.exit_code)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {0.9.5},
+  version = {1.0.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ print(report.overall_status.value, report.exit_code)
 
 ## 更新日志
 
-更新日志：本次更新了 GUM（JCGM 100:2008）不确定度传播与 ILAC-G8 保护带判据（`checks/uncertainty.py`，Welch–Satterthwaite 有效自由度、`U_95%`、`GUARD_BAND_WARN`）、伴随引导最坏角点筛选（`CORNER_COVERAGE_GAP`）及重要抽样（带 Kish ESS 崩塌告警）、子集模拟（SuS）与 Split Conformal Prediction 有限样本良率界（`checks/corners.py`），以及从 `undersampling`/`arbitration` 诊断自动生成 `contract_mask.json` 与 `solver_hints.json` 的自适应反馈导出器（`io/rfpack.py`）；以及对于 `ContractSpec`/`ContractRunner` 接入、版本号、Agent 技能卡与双语文档实现了同步更改（保持 40 条规则、26 项指标、5 个 MCP 工具、零 CDN 与零 PyPI 铁律不变）。目前版本 v0.9.5。
+更新日志：本次更新了认证可行域多胞体综合（`services/feasibility.py`：保守半空间、`scipy.optimize.linprog` 最大内接 Chebyshev 球、2D 可行域切片、`spec_targets.json` 叠加与 40 条规则零误报复核）、10 工具只读 MCP 服务（`integrations/mcp_server.py`：新增 `rf_check_feasibility`、`rf_inspect_rfpack`、`rf_batch_diagnose`、`rf_check_corners`、`rf_synthesize_l_match` 并补齐 `rf_audit_sparam` 的 `measured_mask`/`z_ref_ohm`），以及 Loop Bench v4.0 工作台（交互式多胞体切片视图与 `.rfpack.zip v2` 全载荷审阅器）；以及对于版本号、Agent 技能卡与双语文档实现了同步更改（保持 40 条规则、26 项指标、零 CDN 与零 PyPI 铁律不变）。目前版本 v1.0.0。

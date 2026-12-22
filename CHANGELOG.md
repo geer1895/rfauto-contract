@@ -2,6 +2,19 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [1.0.0] - 2026-12-23
+
+### Added
+- **Certified Feasibility Polytope Synthesis (`services/feasibility.py`, `C-100-1`)**:
+  - Upgraded pre-flight feasibility screening with `compute_feasibility_polytope`: conservative linear half-spaces $A x \le b$ over `[fbw, rl_db, il_db, ka]`, `scipy.optimize.linprog` maximum inscribed Chebyshev ball `(center, radius)`, 2D certified polygon slices (`fbw_vs_rl`, `fbw_vs_il`, `ka_vs_fbw`), optional `rfauto-kb` `spec_targets.json` overlay, and full 40-bound back-check guaranteeing `false_positive_count == 0` (tagged `derived=True, not_a_solver_result=True`).
+- **10-Tool Read-Only MCP Server (`integrations/mcp_server.py`)**:
+  - Expanded from 5 to 10 atomic read-only tools (+ 2 catalog resources) by adding `rf_check_feasibility`, `rf_inspect_rfpack`, `rf_batch_diagnose`, `rf_check_corners`, and `rf_synthesize_l_match`.
+  - Added optional `measured_mask` and `z_ref_ohm` parameters to `rf_audit_sparam`, keeping `FastMCP` lazy-imported and zero PyPI references (`@v1.0.0`).
+- **Loop Bench v4.0 Web Workbench (`web/`)**:
+  - Added interactive Feasibility Polytope 2D slice + Chebyshev ball + prior overlay panel (`POST /api/feasibility`).
+  - Added `.rfpack.zip v2` full-payload bundle inspector tab (`POST /api/rfpack` now returns decoded v1+v2 `payloads` and `v2_present_keys`).
+  - Kept zero-CDN, `Bench Dark`/`Lab Paper` dual theme, symmetrical `ZH`/`EN` i18n, `?` tooltips, glossary, and zero `oscilloscope` guarantees.
+
 ## [0.9.5] - 2026-12-22
 
 ### Added

@@ -757,9 +757,11 @@ def feasibility(
     prior_points: list[dict[str, Any]] | None = None
     if prior_points_file is not None:
         prior_doc = _load_json_dict(prior_points_file, "Prior points")
-        raw_pts = prior_doc.get("prior_points")
-        if isinstance(raw_pts, list):
-            prior_points = [dict(p) for p in raw_pts if isinstance(p, dict)]
+        for key in ("prior_points", "targets", "pareto_points"):
+            raw_pts = prior_doc.get(key)
+            if isinstance(raw_pts, list):
+                prior_points = [dict(p) for p in raw_pts if isinstance(p, dict)]
+                break
     try:
         result = compute_feasibility_map(
             f_ghz=f_ghz,

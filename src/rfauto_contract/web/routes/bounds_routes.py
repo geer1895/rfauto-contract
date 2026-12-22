@@ -16,6 +16,7 @@ from rfauto_contract.services.budget import (
     render_budget_markdown,
 )
 from rfauto_contract.services.datasets import DatasetCatalogService
+from rfauto_contract.services.feasibility import compute_feasibility_map
 from rfauto_contract.services.pareto import compute_pareto_curve
 from rfauto_contract.web.routes.common import json_resp
 
@@ -123,6 +124,53 @@ def handle_post_bounds_route(
                 "demo_preset": DEMO_5P8GHZ_RX_BUDGET,
             },
         )
+
+    if path == "/api/feasibility":
+        try:
+            f_ghz = float(payload.get("f_ghz", 3.5))
+            bw_frac = float(payload.get("bw_frac", 0.06))
+            raw_er = payload.get("er")
+            er = float(raw_er) if raw_er not in (None, "") else None
+            raw_lb = payload.get("loss_budget_db")
+            loss_budget_db = float(raw_lb) if raw_lb not in (None, "") else None
+            prior_points = payload.get("prior_points")
+            if not isinstance(prior_points, list):
+                prior_points = None
+            spec_targets = payload.get("spec_targets")
+            if not isinstance(spec_targets, (dict, list)):
+                spec_targets = None
+            if payload.get("demo") is True and prior_points is None and spec_targets is None:
+                prior_points = [
+                    {
+                        "label": "n77_ref",
+                        "f_ghz": 3.5,
+                        "bw_frac": 0.06,
+                        "il_db": 1.6,
+                        "rl_db": 14.0,
+                        "ka": 0.95,
+                        "physics_verified": True,
+                    },
+                    {
+                        "label": "compact_bpf",
+                        "f_ghz": 3.5,
+                        "bw_frac": 0.08,
+                        "il_db": 1.35,
+                        "rl_db": 12.5,
+                        "ka": 1.15,
+                        "physics_verified": True,
+                    },
+                ]
+            fmap = compute_feasibility_map(
+                f_ghz=f_ghz,
+                bw_frac=bw_frac,
+                er=er,
+                loss_budget_db=loss_budget_db,
+                prior_points=prior_points,
+                spec_targets=spec_targets,
+            )
+        except (TypeError, ValueError) as exc:
+            return json_resp(422, {"error": str(exc), "exit_code": 3})
+        return json_resp(200, fmap)
 
     if path == "/api/bounds":
         rule_key = str(payload.get("rule_key") or "").strip()

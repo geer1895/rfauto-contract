@@ -619,6 +619,67 @@ I18N: dict[str, dict[str, str]] = {
             "with 95% Clopper-Pearson LCB and Cpk."
         ),
     },
+    # Loop Bench v4.0: Feasibility Polytope & RFPack v2 Inspector
+    "poly_title": {
+        "zh": "可行域多胞体与 Chebyshev 球",
+        "en": "Feasibility Polytope & Chebyshev Ball",
+    },
+    "poly_desc": {
+        "zh": "联合 40 条 SymPy 物理极限构建保守半空间，求解最大内接球并复核零误报。",
+        "en": (
+            "Synthesizes conservative half-spaces across all 40 SymPy bounds with "
+            "max inscribed Chebyshev ball and zero-FP back-check."
+        ),
+    },
+    "poly_demo_btn": {"zh": "载入 3.5 GHz 窄带示例", "en": "Load 3.5 GHz Demo"},
+    "poly_run_btn": {"zh": "求解多胞体", "en": "Solve Polytope"},
+    "poly_empty": {
+        "zh": "点击「载入 3.5 GHz 窄带示例」或调整参数求解 2D 切片与先验参考点叠加。",
+        "en": "Click Load 3.5 GHz Demo or adjust inputs to render certified 2D slices.",
+    },
+    "poly_lbl_fghz": {"zh": "中心频率 (GHz)", "en": "Center f0 (GHz)"},
+    "poly_lbl_fbw": {"zh": "相对带宽 FBW", "en": "Fractional BW"},
+    "poly_lbl_er": {"zh": "介电常数 εr", "en": "Substrate εr"},
+    "poly_lbl_loss": {"zh": "插损预算 (dB)", "en": "Loss Budget (dB)"},
+    "poly_kpi_r": {"zh": "最大内接球半径", "en": "Chebyshev Radius"},
+    "poly_kpi_hs": {"zh": "保守半空间数", "en": "Half-Spaces"},
+    "poly_kpi_bv": {"zh": "40 规则复核", "en": "40-Bound Check"},
+    "poly_kpi_fp": {"zh": "误报数", "en": "False Positives"},
+    "tip_polytope": {
+        "zh": (
+            "Chebyshev 球：可行域多胞体内能容纳的最大内接球，球心距离全部保守边界最远；"
+            "所有球心与顶点均回代 40 条原始规则复核。"
+        ),
+        "en": (
+            "Chebyshev Ball: largest inscribed ball inside the conservative polytope; "
+            "center and slice vertices are back-checked against all 40 bounds."
+        ),
+    },
+    "cnt_tab_rfpack": {"zh": "RFPack v2 证据包", "en": "RFPack v2 Bundle"},
+    "rfpack_title": {"zh": "RFPack v2 证据包审阅器", "en": "RFPack v2 Bundle Inspector"},
+    "rfpack_desc": {
+        "zh": "本地只读校验 SHA-256 与清单，展开全部 v1 及 v2 载荷字段（不上传外部）。",
+        "en": "Read-only SHA-256 and manifest check displaying all v1 and v2 payload blocks.",
+    },
+    "rfpack_drop_t": {"zh": "拖入或选择 .rfpack.zip 文件", "en": "Drop or pick .rfpack.zip bundle"},
+    "rfpack_empty": {
+        "zh": "拖入由 rfauto-contract 或 rfauto-helm 生成的 .rfpack.zip 证据包即可检视全部载荷。",
+        "en": "Drop a .rfpack.zip bundle from rfauto-contract or rfauto-helm to inspect payloads.",
+    },
+    "rfpack_kpi_sha": {"zh": "SHA-256 校验", "en": "SHA-256 Check"},
+    "rfpack_kpi_keys": {"zh": "载荷块总数", "en": "Payload Blocks"},
+    "rfpack_kpi_v2": {"zh": "v2 扩展字段", "en": "v2 Blocks"},
+    "rfpack_kpi_schema": {"zh": "清单版本", "en": "Manifest Schema"},
+    "tip_rfpack": {
+        "zh": (
+            "RFPack 证据包：中立的 .rfpack.zip 归档格式，打包 S 参数、SHA-256 校验、"
+            "契约报告、精度证书及热漂移、伴随梯度、远场等 v2 可选载荷。"
+        ),
+        "en": (
+            "RFPack Bundle: neutral .rfpack.zip archive carrying S-parameters, SHA-256 hash, "
+            "contract report, accuracy certificate, and optional v2 payloads."
+        ),
+    },
 }
 
 CHECK_LABELS: dict[str, dict[str, str]] = {
@@ -738,6 +799,24 @@ GLOSSARY: list[dict[str, str]] = [
         "desc_en": (
             "Stage in a cascaded chain causing the largest excess noise, IM3 distortion, "
             "or failed target margin."
+        ),
+    },
+    {
+        "term_zh": "Chebyshev 球（可行域多胞体）",
+        "term_en": "Chebyshev Ball (Feasibility Polytope)",
+        "desc_zh": "多维物理约束交集内能容纳的最大内接球，用来衡量最稳健的先验设计中心与裕度。",
+        "desc_en": (
+            "Largest inscribed ball inside the intersection of conservative physics half-spaces, "
+            "identifying the most robust nominal target."
+        ),
+    },
+    {
+        "term_zh": "RFPack v2 证据包",
+        "term_en": "RFPack v2 Bundle",
+        "desc_zh": "跨仓中立 .rfpack.zip 归档，绑定 S 参数、SHA-256 指纹与契约/梯度/热漂移等载荷。",
+        "desc_en": (
+            "Neutral .rfpack.zip archive binding S-parameters, SHA-256 checksum, "
+            "and optional v2 payloads such as gradients and thermal drift."
         ),
     },
     {

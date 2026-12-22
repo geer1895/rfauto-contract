@@ -198,7 +198,7 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {0.9.5},
+  version = {1.0.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 
 ## Release Notes
 
-Release Notes: This release adds GUM (JCGM 100:2008) uncertainty propagation with Welch–Satterthwaite effective DOF and ILAC-G8 `GUARD_BAND_WARN` (`checks/uncertainty.py`), adjoint-guided worst-case corner screening with `CORNER_COVERAGE_GAP` plus deterministic Importance Sampling (Kish ESS guard), Subset Simulation, and Split Conformal Prediction yield bounds (`checks/corners.py`), and adaptive `contract_mask.json` / `solver_hints.json` feedback exporters from `undersampling` and `arbitration` diagnostics (`io/rfpack.py`); and syncs docs, Agent skills, and version metadata (keeping all 40 bounds, 26 metrics, 5 MCP tools, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v0.9.5`.
+Release Notes: This release adds Certified Feasibility Polytope Synthesis with `scipy.optimize.linprog` max inscribed Chebyshev ball, 2D polygon slices, `spec_targets.json` overlay, and 40-bound zero-FP back-check (`services/feasibility.py`), expands the optional read-only MCP server from 5 to 10 atomic tools (+ 2 resources) with `measured_mask`/`z_ref_ohm` support in `rf_audit_sparam` (`integrations/mcp_server.py`), and ships Loop Bench v4.0 with interactive polytope slices and `.rfpack.zip v2` full-payload bundle inspection (`web/`); and syncs docs, Agent skills, and version metadata (keeping all 40 bounds, 26 metrics, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v1.0.0`.

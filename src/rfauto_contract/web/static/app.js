@@ -22,8 +22,10 @@ import {
   renderBoundList,
   renderBoundResult,
   renderCascadeBuilder,
+  renderFeasibilityPolytope,
   renderLinkBudgetResult,
   runCascadeCompute,
+  runFeasibilityDemo,
   runLinkBudgetDemo,
   selectBound,
   evaluateActiveBound,
@@ -35,11 +37,13 @@ import {
   renderBatchResult,
   renderCategoryChips,
   renderDatasetRows,
+  renderRfpackResult,
   renderSelfTestResult,
   renderYamlResult,
   runBatchDemo,
   runBatchPvt20,
   runBatchUploads,
+  runRfpackUpload,
   runSelfTest,
   runYamlVerify,
   setDatasetHandlers,
@@ -131,6 +135,7 @@ function switchCntTab(tabId) {
   });
   $("cntSinglePanel").hidden = tabId !== "single";
   $("cntBatchPanel").hidden = tabId !== "batch";
+  if ($("cntRfpackPanel")) $("cntRfpackPanel").hidden = tabId !== "rfpack";
 }
 
 function renderInspector() {
@@ -225,6 +230,8 @@ function applyI18n() {
   if (state.batchResp) renderBatchResult();
   if (state.selfTestResp) renderSelfTestResult();
   if (state.budgetResp) renderLinkBudgetResult();
+  if (state.feasResp) renderFeasibilityPolytope();
+  if (state.rfpackResp) renderRfpackResult();
   renderDatasetRows(_dsHandlers);
   if (guide && guide.isOpen()) guide.refresh();
 }
@@ -601,6 +608,9 @@ async function boot() {
     })
   );
   wireDropzone($("batchDrop"), $("batchFilesIn"), runBatchUploads, true);
+  if ($("rfpackDrop") && $("rfpackFileIn")) {
+    wireDropzone($("rfpackDrop"), $("rfpackFileIn"), runRfpackUpload);
+  }
 
   // Inspect controls
   document.querySelectorAll("#originSeg [data-origin-val]").forEach((btn) => {
@@ -752,6 +762,17 @@ async function boot() {
   $("cascadeRunBtn").addEventListener("click", runCascadeCompute);
   $("budgetDemoBtn")?.addEventListener("click", () => runLinkBudgetDemo(true));
   $("budgetRunBtn")?.addEventListener("click", () => runLinkBudgetDemo(false));
+  $("polyDemoBtn")?.addEventListener("click", () => runFeasibilityDemo(true));
+  $("polyRunBtn")?.addEventListener("click", () => runFeasibilityDemo(false));
+  document.querySelectorAll("#polySliceSeg [data-pslice]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.feasSlice = btn.getAttribute("data-pslice");
+      document.querySelectorAll("#polySliceSeg [data-pslice]").forEach((b) => {
+        b.setAttribute("aria-pressed", String(b === btn));
+      });
+      renderFeasibilityPolytope();
+    });
+  });
 
   // Compare controls
   $("runCmpBtn").addEventListener("click", runCompare);

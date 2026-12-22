@@ -113,16 +113,19 @@ export const state = {
   ],
   cascadeResp: null,
   budgetResp: null,
+  feasResp: null,
+  feasSlice: "fbw_vs_rl",
   // Compare
   cmpBaseUpload: null,
   cmpCandUpload: null,
   cmpResp: null,
   cmpPair: "S21",
-  // Contract, Batch & Self-Test
+  // Contract, Batch, RFPack & Self-Test
   cntTab: "single",
   yamlResp: null,
   batchResp: null,
   batchPair: "S21",
+  rfpackResp: null,
   selfTestResp: null,
   // Palette search
   paletteOpen: false,
