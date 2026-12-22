@@ -186,3 +186,9 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
   license = {Apache-2.0}
 }
 ```
+
+---
+
+## Release Notes
+
+Release Notes: This release adds neutral `.rfpack.zip` v1.0 portable bundle verification, pre-flight feasibility radar maps (`feasibility`), dual-signed `.rfproof` offline HTML reports, `suggested_deembed_delay_ps` port-plane guidance in `diff`, and a pre-staged zero-CDN pure-browser `.s2p` demo (`docs/web-demo/`); optimizes bilingual ZH/EN parity, first-occurrence `?` glossary tooltips, and clean-wheel standalone deployment without bundled `datasets/`; and updates packaging/docs to GitHub-only distribution with automated Release artifacts (zero PyPI uploads). Current version: `v0.6.0`.

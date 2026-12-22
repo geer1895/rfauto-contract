@@ -186,3 +186,9 @@ print(report.overall_status.value, report.exit_code)
   license = {Apache-2.0}
 }
 ```
+
+---
+
+## 更新日志
+
+更新日志：本次更新了 `.rfpack.zip` v1.0 中性便携包校验、事前可行性雷达图（`feasibility`）、双签 `.rfproof` 离线物理签证报告、`diff` 端口参考面去嵌时延建议（`suggested_deembed_delay_ps`）与预置纯浏览器零外链 `.s2p` 演示页（`docs/web-demo/`）；优化了中英双语一致性、关键术语 `?` 解释提示以及无内置 `datasets/` 目录下的纯净 `.whl` 独立运行体验；以及对于安装与发布流程实现了更改（移除全部 PyPI 安装指令，新增 GitHub Release 自动打包校验和工作流）。目前版本 v0.6.0。
