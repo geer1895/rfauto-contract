@@ -235,6 +235,9 @@ export function renderLinkBudgetResult() {
         `<td class="rf-td--num">${fmtNum(st.cum_iip3_dbm)}</td>` +
         `<td class="rf-td--num">${fmtPct(st.noise_contrib_frac)}</td>` +
         `<td class="rf-td--num">${fmtPct(st.distortion_contrib_frac)}</td>` +
+        `<td class="rf-td--num">${fmtNum(st.d_nf_sys_db_per_db_nf)}</td>` +
+        `<td class="rf-td--num">${fmtNum(st.d_iip3_sys_db_per_db_iip3)}</td>` +
+        `<td class="rf-td--num">${fmtNum(st.d_iip3_sys_db_per_db_gain)}</td>` +
         `</tr>`
       );
     })
@@ -245,6 +248,9 @@ export function renderLinkBudgetResult() {
     `<th class="rf-td--num">Gain (dB)</th><th class="rf-td--num">NF (dB)</th><th class="rf-td--num">IIP3 (dBm)</th>` +
     `<th class="rf-td--num">Cum G</th><th class="rf-td--num">Cum NF</th><th class="rf-td--num">Cum IIP3</th>` +
     `<th class="rf-td--num">${esc(t("budget_th_nc"))}</th><th class="rf-td--num">${esc(t("budget_th_dc"))}</th>` +
+    `<th class="rf-td--num" title="${esc(t("tip_elasticity"))}">${esc(t("budget_th_dnf"))}</th>` +
+    `<th class="rf-td--num" title="${esc(t("tip_elasticity"))}">${esc(t("budget_th_dip3"))}</th>` +
+    `<th class="rf-td--num" title="${esc(t("tip_elasticity"))}">${esc(t("budget_th_dg"))}</th>` +
     `</tr></thead><tbody>${rowsHtml}</tbody></table>`;
 }
 

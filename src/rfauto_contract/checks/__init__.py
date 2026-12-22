@@ -8,6 +8,7 @@ from rfauto_contract.checks.forensics import (
     check_integrity,
     check_passivity,
     check_reciprocity,
+    compute_2x2_sigma_max,
 )
 from rfauto_contract.checks.mask_assertions import MaskAssertionsCheck, evaluate_spec_rule
 from rfauto_contract.checks.metrics import (
@@ -37,6 +38,7 @@ __all__ = [
     "check_reciprocity",
     "check_tdr_profile",
     "check_undersampling",
+    "compute_2x2_sigma_max",
     "compute_tdr_profile",
     "create_default_check_registry",
     "create_default_metric_registry",

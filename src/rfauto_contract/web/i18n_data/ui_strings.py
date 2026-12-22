@@ -222,6 +222,19 @@ I18N: dict[str, dict[str, str]] = {
     "budget_kpi_bn": {"zh": "瓶颈级", "en": "Bottleneck Stage"},
     "budget_th_nc": {"zh": "噪声占比", "en": "Noise %"},
     "budget_th_dc": {"zh": "失真占比", "en": "IM3 %"},
+    "budget_th_dnf": {"zh": "dNF/dNFk", "en": "dNF/dNFk"},
+    "budget_th_dip3": {"zh": "dIIP3/dIIP3k", "en": "dIIP3/dIIP3k"},
+    "budget_th_dg": {"zh": "dIIP3/dGk", "en": "dIIP3/dGk"},
+    "tip_elasticity": {
+        "zh": (
+            "裕度弹性（dB/dB）：单级 NF、IIP3 或增益每增加 1 dB 时"
+            "系统级联 NF 与输入 IIP3 的解析变化率。"
+        ),
+        "en": (
+            "Margin elasticity (dB/dB): analytic sensitivity of system NF and input IIP3 "
+            "per +1 dB perturbation in stage NF, IIP3, or gain."
+        ),
+    },
     "budget_empty": {
         "zh": "点击「载入 5.8 GHz 接收链路示例」或「计算预算」查看逐级贡献与瓶颈级。",
         "en": "Click Load 5.8 GHz RX Demo or Run Budget to inspect per-stage attribution.",

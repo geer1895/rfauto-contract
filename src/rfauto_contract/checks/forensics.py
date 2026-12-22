@@ -41,6 +41,102 @@ def select_dominant_pairs(
     return diags + chosen_off
 
 
+def compute_2x2_sigma_max(s: np.ndarray) -> np.ndarray:
+    """Compute exact largest singular value sigma_max for a batch of 2x2 matrices.
+
+    Uses the vectorized closed-form Frobenius/determinant identity on well-conditioned
+    finite entries, with a cancellation-free scaled sum-of-squares fallback for
+    near-degenerate, unitary, or extreme-scale rows. Non-finite entries propagate
+    NaN (or Inf when no NaN is present) without silent clamping.
+    """
+    arr = np.asarray(s, dtype=np.complex128)
+    if arr.ndim != 3 or arr.shape[1] != 2 or arr.shape[2] != 2:
+        raise ValueError(f"Expected array of shape (n_freqs, 2, 2), got {arr.shape}.")
+    n = int(arr.shape[0])
+    if n == 0:
+        return np.empty(0, dtype=np.float64)
+
+    s11 = arr[:, 0, 0]
+    s12 = arr[:, 0, 1]
+    s21 = arr[:, 1, 0]
+    s22 = arr[:, 1, 1]
+
+    with np.errstate(over="ignore", invalid="ignore"):
+        frob2 = (
+            s11.real * s11.real
+            + s11.imag * s11.imag
+            + s12.real * s12.real
+            + s12.imag * s12.imag
+            + s21.real * s21.real
+            + s21.imag * s21.imag
+            + s22.real * s22.real
+            + s22.imag * s22.imag
+        )
+        det = s11 * s22 - s12 * s21
+        det2 = det.real * det.real + det.imag * det.imag
+        frob4 = frob2 * frob2
+        disc = frob4 - 4.0 * det2
+
+    safe = (
+        np.isfinite(frob4)
+        & np.isfinite(det2)
+        & (frob2 >= 1e-200)
+        & (frob2 <= 1e150)
+    )
+    well = safe & (disc >= 1e-2 * frob4)
+    if np.all(well):
+        return np.asarray(np.sqrt(0.5 * (frob2 + np.sqrt(disc))), dtype=np.float64)
+
+    out = np.empty(n, dtype=np.float64)
+    if np.any(well):
+        out[well] = np.sqrt(0.5 * (frob2[well] + np.sqrt(disc[well])))
+
+    rem = ~well
+    sr = arr[rem]
+    r11 = sr[:, 0, 0]
+    r12 = sr[:, 0, 1]
+    r21 = sr[:, 1, 0]
+    r22 = sr[:, 1, 1]
+    finite_row = np.isfinite(r11) & np.isfinite(r12) & np.isfinite(r21) & np.isfinite(r22)
+    res = np.empty(int(sr.shape[0]), dtype=np.float64)
+
+    if np.any(finite_row):
+        a11 = r11[finite_row]
+        a12 = r12[finite_row]
+        a21 = r21[finite_row]
+        a22 = r22[finite_row]
+        scale = np.maximum(
+            np.maximum(np.abs(a11), np.abs(a12)),
+            np.maximum(np.abs(a21), np.abs(a22)),
+        )
+        nz = scale > 0.0
+        vals = np.zeros(int(a11.shape[0]), dtype=np.float64)
+        if np.any(nz):
+            inv = 1.0 / scale[nz]
+            u11 = a11[nz] * inv
+            u12 = a12[nz] * inv
+            u21 = a21[nz] * inv
+            u22 = a22[nz] * inv
+            d = u11 * u22 - u12 * u21
+            ad = np.abs(d)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                phase = np.where(ad > 0.0, d / np.where(ad > 0.0, ad, 1.0), 1.0 + 0.0j)
+            p22 = phase * u22.conj()
+            p21 = phase * u21.conj()
+            t1 = np.abs(u11 + p22) ** 2 + np.abs(u12 - p21) ** 2
+            t2 = np.abs(u11 - p22) ** 2 + np.abs(u12 + p21) ** 2
+            vals[nz] = 0.5 * scale[nz] * (np.sqrt(t1) + np.sqrt(t2))
+        res[finite_row] = vals
+
+    if np.any(~finite_row):
+        nf = sr[~finite_row]
+        has_nan = np.any(np.isnan(nf), axis=(1, 2))
+        res[~finite_row] = np.where(has_nan, np.nan, np.inf)
+
+    out[rem] = res
+    return out
+
+
 def compute_pqmi_percent(sigma_max: np.ndarray) -> float:
     """Compute IEEE Std 370-2020 style Passivity Quality Metric (PQMi, 0..100%)."""
     excess = np.maximum(sigma_max - 1.0, 0.0)
@@ -169,8 +265,11 @@ def check_passivity(
             message=f"Abstained: power-wave renormalization failed ({exc}).",
         )
 
-    sv = np.linalg.svd(renorm.s, compute_uv=False)
-    sigma_max = np.max(sv, axis=1)
+    if renorm.s.shape[1] == 2 and renorm.s.shape[2] == 2:
+        sigma_max = compute_2x2_sigma_max(renorm.s)
+    else:
+        sv = np.linalg.svd(renorm.s, compute_uv=False)
+        sigma_max = np.max(sv, axis=1)
     worst_idx = int(np.argmax(sigma_max))
     worst_sigma = float(sigma_max[worst_idx])
     worst_freq = float(renorm.freq_hz[worst_idx])

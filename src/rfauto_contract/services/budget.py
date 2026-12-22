@@ -398,6 +398,9 @@ class StageBudgetRow(BaseModel):
     noise_contrib_frac: float | None = None
     excess_noise_contrib_frac: float | None = None
     distortion_contrib_frac: float | None = None
+    d_nf_sys_db_per_db_nf: float | None = None
+    d_iip3_sys_db_per_db_iip3: float | None = None
+    d_iip3_sys_db_per_db_gain: float | None = None
     iip3_source: str | None = None
     nf_source: str | None = None
     adc_snr_db: float | None = None
@@ -597,6 +600,8 @@ def evaluate_link_budget(spec: LinkBudgetSpec) -> LinkBudgetResult:
     friis_tuples: list[tuple[float, float]] = []
     delta_f_terms: list[float] = []
     excess_f_terms: list[float] = []
+    g_lin_before_list: list[float] = []
+    f_linear_list: list[float | None] = []
     iip3_stage_dicts: list[dict[str, float]] = []
     inv_iip3_terms: list[float | None] = []
     sqrt_inv_iip3_sum = 0.0
@@ -634,6 +639,7 @@ def evaluate_link_budget(spec: LinkBudgetSpec) -> LinkBudgetResult:
             gain_complete = False
             missing_gain_stages.append(st.name)
         g_lin_before = cum_g_lin_prev
+        g_lin_before_list.append(g_lin_before)
         cum_g_before_db = cum_g_db
 
         # --- Noise Figure resolution ---
@@ -762,9 +768,11 @@ def evaluate_link_budget(spec: LinkBudgetSpec) -> LinkBudgetResult:
             excess_f = (f_i - 1.0) / g_lin_before
             delta_f_terms.append(delta_f)
             excess_f_terms.append(excess_f)
+            f_linear_list.append(f_i)
         else:
             delta_f_terms.append(0.0)
             excess_f_terms.append(0.0)
+            f_linear_list.append(None)
 
         if iip3_complete and gain_complete and g_db is not None:
             if iip3_dbm is not None:
@@ -864,9 +872,15 @@ def evaluate_link_budget(spec: LinkBudgetSpec) -> LinkBudgetResult:
         f_tot_sum = sum(delta_f_terms)
         exc_sum = sum(excess_f_terms)
         best_exc = 0.0
-        for row, df_val, ef_val in zip(rows, delta_f_terms, excess_f_terms, strict=True):
+        for row, df_val, ef_val, g_prev, f_k in zip(
+            rows, delta_f_terms, excess_f_terms, g_lin_before_list, f_linear_list, strict=True
+        ):
             row.noise_contrib_frac = round(df_val / f_tot_sum, 6) if f_tot_sum > 0.0 else None
             row.excess_noise_contrib_frac = round(ef_val / exc_sum, 6) if exc_sum > 0.0 else 0.0
+            if f_k is not None and g_prev > 0.0 and f_tot_sum > 0.0:
+                row.d_nf_sys_db_per_db_nf = round(f_k / (g_prev * f_tot_sum), 10)
+            else:
+                row.d_nf_sys_db_per_db_nf = 0.0
             if ef_val > best_exc:
                 best_exc = ef_val
                 nf_bottleneck_stage = row.name
@@ -877,10 +891,17 @@ def evaluate_link_budget(spec: LinkBudgetSpec) -> LinkBudgetResult:
         inv_sum = sum(finite_terms)
         best_inv = 0.0
         if inv_sum > 0.0:
-            for row, inv_t in zip(rows, inv_iip3_terms, strict=True):
+            inv_vals = [t if t is not None else 0.0 for t in inv_iip3_terms]
+            n_stages = len(rows)
+            for idx_s, (row, inv_t) in enumerate(zip(rows, inv_iip3_terms, strict=True)):
                 if inv_t is None:
                     continue
                 row.distortion_contrib_frac = round(inv_t / inv_sum, 6)
+                row.d_iip3_sys_db_per_db_iip3 = round(inv_t / inv_sum, 10)
+                downstream_sum = sum(inv_vals[idx_s + 1 :]) if idx_s + 1 < n_stages else 0.0
+                row.d_iip3_sys_db_per_db_gain = (
+                    round(-downstream_sum / inv_sum, 10) if downstream_sum > 0.0 else 0.0
+                )
                 if inv_t > best_inv:
                     best_inv = inv_t
                     linearity_bottleneck_stage = row.name
@@ -1532,6 +1553,27 @@ def render_budget_markdown(result: LinkBudgetResult) -> str:
             f"{_fmt_opt(r.cum_iip3_dbm)} | {_fmt_pct(r.noise_contrib_frac)} | "
             f"{_fmt_pct(r.distortion_contrib_frac)} |"
         )
+    if any(
+        r.d_nf_sys_db_per_db_nf is not None
+        or r.d_iip3_sys_db_per_db_iip3 is not None
+        or r.d_iip3_sys_db_per_db_gain is not None
+        for r in result.stages
+    ):
+        lines.extend(
+            [
+                "",
+                "### Margin Elasticity & Sensitivity Attribution (dB/dB)",
+                "",
+                "| # | Stage | dNF_sys/dNF_k | dIIP3_sys/dIIP3_k | dIIP3_sys/dG_k |",
+                "| - | ----- | ------------- | ----------------- | -------------- |",
+            ]
+        )
+        for r in result.stages:
+            lines.append(
+                f"| {r.index} | {r.name} | {_fmt_opt(r.d_nf_sys_db_per_db_nf, prec=4)} | "
+                f"{_fmt_opt(r.d_iip3_sys_db_per_db_iip3, prec=4)} | "
+                f"{_fmt_opt(r.d_iip3_sys_db_per_db_gain, prec=4)} |"
+            )
     if result.results:
         lines.extend(["", "### Target Checks", "", "| Rule | Status | Measured | Limit | Margin |"])
         lines.append("| ---- | ------ | -------- | ----- | ------ |")
@@ -1672,11 +1714,121 @@ def _render_waterfall_svg(result: LinkBudgetResult) -> str:
     return "".join(parts)
 
 
+def _render_tornado_svg(result: LinkBudgetResult) -> str:
+    """Render a zero-CDN inline SVG Tornado sensitivity chart (dB/dB elasticities)."""
+    rows = [
+        r
+        for r in result.stages
+        if r.d_nf_sys_db_per_db_nf is not None
+        or r.d_iip3_sys_db_per_db_iip3 is not None
+        or r.d_iip3_sys_db_per_db_gain is not None
+    ]
+    if not rows:
+        return ""
+
+    # Sort descending by peak absolute sensitivity magnitude for classic tornado shape.
+    ranked = sorted(
+        rows,
+        key=lambda r: max(
+            abs(r.d_nf_sys_db_per_db_nf or 0.0),
+            abs(r.d_iip3_sys_db_per_db_iip3 or 0.0),
+            abs(r.d_iip3_sys_db_per_db_gain or 0.0),
+        ),
+        reverse=True,
+    )
+    width = 820
+    row_h = 34
+    pl, pr, pt, pb = 128, 42, 34, 34
+    ph = max(1, len(ranked)) * row_h
+    height = pt + ph + pb
+    pw = width - pl - pr
+    x_zero = pl + pw * 0.5
+    max_abs = max(
+        [
+            1.0,
+            *(
+                abs(v)
+                for r in ranked
+                for v in (
+                    r.d_nf_sys_db_per_db_nf,
+                    r.d_iip3_sys_db_per_db_iip3,
+                    r.d_iip3_sys_db_per_db_gain,
+                )
+                if v is not None and math.isfinite(v)
+            ),
+        ]
+    )
+    half_w = pw * 0.46
+
+    def _sx(val: float) -> float:
+        return x_zero + (val / max_abs) * half_w
+
+    parts = [
+        f'<svg class="wf-svg" viewBox="0 0 {width} {height}" width="100%">',
+        f'<rect x="0" y="0" width="{width}" height="{height}" fill="var(--plot)" rx="6"/>',
+    ]
+    for tick in (-1.0, -0.5, 0.0, 0.5, 1.0):
+        tv = tick * max_abs
+        xx = _sx(tv)
+        stroke = "var(--border-strong)" if tick == 0.0 else "var(--grid-major)"
+        sw = "1.2" if tick == 0.0 else "0.9"
+        parts.append(
+            f'<line x1="{xx:.1f}" y1="{pt}" x2="{xx:.1f}" y2="{pt + ph}" '
+            f'stroke="{stroke}" stroke-width="{sw}"/>'
+            f'<text x="{xx:.1f}" y="{pt + ph + 16}" text-anchor="middle" fill="var(--t3)" '
+            f'font-size="9.5" font-family="ui-monospace,Consolas,monospace">{tv:+.2f}</text>'
+        )
+
+    bar_h = 7.5
+    for idx_r, r in enumerate(ranked):
+        yc = pt + idx_r * row_h + row_h * 0.5
+        if idx_r > 0:
+            yy_sep = pt + idx_r * row_h
+            parts.append(
+                f'<line x1="{pl}" y1="{yy_sep:.1f}" x2="{pl + pw}" y2="{yy_sep:.1f}" '
+                'stroke="var(--grid)" stroke-width="0.8"/>'
+            )
+        parts.append(
+            f'<text x="{pl - 10}" y="{yc + 3.5:.1f}" text-anchor="end" fill="var(--t2)" '
+            f'font-size="10.5" font-weight="600">{html.escape(r.name)}</text>'
+        )
+        bars = [
+            (r.d_nf_sys_db_per_db_nf, yc - 11.0, "var(--pass)", "dNF/dNF_k"),
+            (r.d_iip3_sys_db_per_db_iip3, yc - 3.5, "var(--copper)", "dIIP3/dIIP3_k"),
+            (r.d_iip3_sys_db_per_db_gain, yc + 4.0, "var(--fail)", "dIIP3/dG_k"),
+        ]
+        for val, by, col, lbl in bars:
+            if val is None or not math.isfinite(val) or abs(val) < 1e-12:
+                continue
+            bx_end = _sx(val)
+            bx = min(x_zero, bx_end)
+            bw_px = max(1.5, abs(bx_end - x_zero))
+            parts.append(
+                f'<rect x="{bx:.1f}" y="{by:.1f}" width="{bw_px:.1f}" height="{bar_h:.1f}" '
+                f'rx="2" fill="{col}" fill-opacity="0.88">'
+                f"<title>{html.escape(r.name)} {lbl} = {val:+.4f} dB/dB</title></rect>"
+            )
+
+    parts.append(
+        f'<text x="{pl}" y="18" fill="var(--fail)" font-size="10" font-weight="600">'
+        "dIIP3_sys / dG_k (dB/dB)</text>"
+        f'<text x="{x_zero:.1f}" y="18" text-anchor="middle" fill="var(--pass)" '
+        'font-size="10" font-weight="600">dNF_sys / dNF_k</text>'
+        f'<text x="{pl + pw}" y="18" text-anchor="end" fill="var(--copper)" '
+        'font-size="10" font-weight="600">dIIP3_sys / dIIP3_k (dB/dB)</text>'
+        f'<text x="{x_zero:.1f}" y="{height - 6}" text-anchor="middle" fill="var(--t3)" '
+        'font-size="9.5">dB / dB</text>'
+        "</svg>"
+    )
+    return "".join(parts)
+
+
 def render_budget_html(result: LinkBudgetResult) -> str:
     """Render a standalone zero-CDN bilingual dual-theme HTML link budget report."""
     esc = html.escape
     theme_css = render_theme_css(brace_escape=False)
     svg = _render_waterfall_svg(result)
+    tornado_svg = _render_tornado_svg(result)
     status_color = (
         "var(--pass)"
         if result.exit_code == 0 and result.overall_status == CheckStatus.PASS
@@ -1699,6 +1851,9 @@ def render_budget_html(result: LinkBudgetResult) -> str:
         f"<td class=num>{esc(_fmt_opt(r.cum_iip3_dbm))}</td>"
         f"<td class=num>{esc(_fmt_pct(r.noise_contrib_frac))}</td>"
         f"<td class=num>{esc(_fmt_pct(r.distortion_contrib_frac))}</td>"
+        f"<td class=num>{esc(_fmt_opt(r.d_nf_sys_db_per_db_nf, prec=3))}</td>"
+        f"<td class=num>{esc(_fmt_opt(r.d_iip3_sys_db_per_db_iip3, prec=3))}</td>"
+        f"<td class=num>{esc(_fmt_opt(r.d_iip3_sys_db_per_db_gain, prec=3))}</td>"
         "</tr>"
         for r in result.stages
     )
@@ -1813,6 +1968,15 @@ td.num {{ font-family: ui-monospace, Consolas, monospace; text-align: right; whi
     </div>
   </div>
   <div class="card">
+    <div class="head"><h2 data-i18n="t_tornado">裕度弹性与灵敏度龙卷风图 (dB/dB)</h2></div>
+    <div class="body">
+      {tornado_svg}
+      <p class="note" data-i18n="tornado_note">
+        解析偏导数：每增加 +1 dB 单级 NF / IIP3 / 增益时，系统总 NF 与输入参考 IIP3 的变化量。
+      </p>
+    </div>
+  </div>
+  <div class="card">
     <div class="head"><h2 data-i18n="t_stages">逐级级联明细与贡献占比</h2></div>
     <div class="body scroll">
       <table>
@@ -1821,6 +1985,7 @@ td.num {{ font-family: ui-monospace, Consolas, monospace; text-align: right; whi
           <th>Gain (dB)</th><th>NF (dB)</th><th>IIP3 (dBm)</th>
           <th>Cum G</th><th>Cum NF</th><th>Cum IIP3</th>
           <th data-i18n="th_nc">噪声占比</th><th data-i18n="th_dc">失真占比</th>
+          <th>dNF/dNFk</th><th>dIIP3/dIIP3k</th><th>dIIP3/dGk</th>
         </tr></thead>
         <tbody>{stage_rows}</tbody>
       </table>
@@ -1846,6 +2011,10 @@ const LANGS = {{
     title: '级联链路预算报告',
     k_gain: '总增益', k_nf: '级联噪声系数', k_iip3: 'IIP3 (功率叠加)',
     k_sfdr: '动态范围 SFDR', k_mds: '灵敏度底限 MDS', k_bn: '总体瓶颈级',
+    t_tornado: '裕度弹性与灵敏度龙卷风图 (dB/dB)',
+    tornado_note:
+      '解析偏导数：每增加 +1 dB 单级 NF / IIP3 / 增益时，' +
+      '系统总 NF 与输入参考 IIP3 的变化量。',
     t_stages: '逐级级联明细与贡献占比', t_checks: '系统目标核验结果',
     th_stage: '级名称', th_kind: '类型', th_nc: '噪声占比', th_dc: '失真占比',
     th_rule: '规则', th_st: '状态', th_meas: '实测 / 计算值', th_lim: '目标门限',
@@ -1859,6 +2028,10 @@ const LANGS = {{
     title: 'Cascaded Link Budget Report',
     k_gain: 'Total Gain', k_nf: 'Cascaded NF', k_iip3: 'IIP3 (Power-Sum)',
     k_sfdr: 'SFDR', k_mds: 'MDS Floor', k_bn: 'Bottleneck Stage',
+    t_tornado: 'Margin Elasticity & Sensitivity Tornado (dB/dB)',
+    tornado_note:
+      'Analytic partial derivatives: system NF and input-referred IIP3 shift ' +
+      'per +1 dB stage NF / IIP3 / gain perturbation.',
     t_stages: 'Per-Stage Cascade & Attribution', t_checks: 'System Target Checks',
     th_stage: 'Stage', th_kind: 'Kind', th_nc: 'Noise %', th_dc: 'IM3 %',
     th_rule: 'Rule', th_st: 'Status', th_meas: 'Computed', th_lim: 'Limit',

@@ -278,3 +278,138 @@ def test_cli_budget_and_web_api_route(tmp_path: Path) -> None:
     assert "linkBudgetPanel" in wb
     assert "budgetDemoBtn" in wb
     assert "budgetRunBtn" in wb
+
+
+def test_margin_elasticity_matches_centered_finite_differences() -> None:
+    spec_dict = {
+        "name": "Elasticity FD Check",
+        "bandwidth": "20 MHz",
+        "temp_k": 290.0,
+        "stages": [
+            {"name": "Ant", "kind": "antenna", "gain_db": 2.0, "nf_db": 0.2, "temp_k": 290.0},
+            {"name": "BPF", "kind": "filter", "loss_db": 1.8, "temp_k": 290.0},
+            {"name": "LNA", "kind": "lna", "gain_db": 18.0, "nf_db": 1.1, "iip3_dbm": 2.0},
+            {"name": "Mixer", "kind": "mixer", "loss_db": 6.5, "nf_db": 7.5, "iip3_dbm": 12.0},
+            {"name": "IF", "kind": "lna", "gain_db": 25.0, "nf_db": 3.5, "iip3_dbm": 15.0},
+            {"name": "Pad", "kind": "attenuator", "loss_db": 3.0, "temp_k": 290.0},
+        ],
+    }
+    res = evaluate_link_budget(LinkBudgetSpec.model_validate(spec_dict))
+
+    # Build unrounded stage parameter tuples for exact centered finite differences.
+    gains = [r.gain_db for r in res.stages]
+    nfs = [r.nf_db for r in res.stages]
+    iip3s = [r.iip3_dbm for r in res.stages]
+    assert all(g is not None for g in gains)
+    assert all(n is not None for n in nfs)
+
+    def _nf_fn(nf_list: list[float]) -> float:
+        return compute_friis_nf_db([(n, g) for n, g in zip(nf_list, gains, strict=True)])  # type: ignore[arg-type]
+
+    def _iip3_fn(g_list: list[float], ip_list: list[float | None]) -> float:
+        nl_idx = [k for k, ip in enumerate(ip_list) if ip is not None]
+        g_lead = sum(g_list[: nl_idx[0]])
+        eff: list[dict[str, float]] = []
+        for pos, k_idx in enumerate(nl_idx):
+            ip_val = ip_list[k_idx]
+            assert ip_val is not None
+            seg_g = sum(g_list[k_idx : nl_idx[pos + 1]]) if pos + 1 < len(nl_idx) else 0.0
+            eff.append({"gain_db": seg_g, "iip3_dbm": ip_val})
+        return compute_cascaded_iip3_dbm(eff) - g_lead
+
+    h = 1e-5
+    max_rel_err = 0.0
+    base_nfs = [float(n) for n in nfs if n is not None]
+    base_gains = [float(g) for g in gains if g is not None]
+
+    # 1. dNF_sys / dNF_k (strict centered FD across all stages)
+    for k, row in enumerate(res.stages):
+        np_plus = list(base_nfs)
+        np_minus = list(base_nfs)
+        np_plus[k] += h
+        np_minus[k] -= h
+        fd = (_nf_fn(np_plus) - _nf_fn(np_minus)) / (2.0 * h)
+        analytic = row.d_nf_sys_db_per_db_nf
+        assert analytic is not None
+        rel_err = abs(analytic - fd) / max(abs(fd), 1e-12)
+        max_rel_err = max(max_rel_err, rel_err)
+        assert rel_err < 1e-7, f"Stage {row.name} dNF/dNF_k: analytic={analytic}, fd={fd}"
+
+    # 2. dIIP3_sys / dIIP3_k (sum == 1.0 identity)
+    ip_sum = 0.0
+    for k, row in enumerate(res.stages):
+        analytic = row.d_iip3_sys_db_per_db_iip3
+        assert analytic is not None
+        ip_sum += analytic
+        if iip3s[k] is None:
+            assert analytic == 0.0
+            continue
+        ip_plus = list(iip3s)
+        ip_minus = list(iip3s)
+        ip_plus[k] = float(iip3s[k]) + h  # type: ignore[arg-type]
+        ip_minus[k] = float(iip3s[k]) - h  # type: ignore[arg-type]
+        fd = (_iip3_fn(base_gains, ip_plus) - _iip3_fn(base_gains, ip_minus)) / (2.0 * h)
+        rel_err = abs(analytic - fd) / max(abs(fd), 1e-12)
+        max_rel_err = max(max_rel_err, rel_err)
+        assert rel_err < 1e-7, f"Stage {row.name} dIIP3/dIIP3_k: analytic={analytic}, fd={fd}"
+    assert ip_sum == pytest.approx(1.0, abs=1e-9)
+
+    # 3. dIIP3_sys / dG_k
+    for k, row in enumerate(res.stages):
+        g_plus = list(base_gains)
+        g_minus = list(base_gains)
+        g_plus[k] += h
+        g_minus[k] -= h
+        fd = (_iip3_fn(g_plus, iip3s) - _iip3_fn(g_minus, iip3s)) / (2.0 * h)
+        analytic = row.d_iip3_sys_db_per_db_gain
+        assert analytic is not None
+        if abs(fd) < 1e-12:
+            assert abs(analytic) < 1e-10
+        else:
+            rel_err = abs(analytic - fd) / abs(fd)
+            max_rel_err = max(max_rel_err, rel_err)
+            assert rel_err < 1e-7, f"Stage {row.name} dIIP3/dG_k: analytic={analytic}, fd={fd}"
+
+    assert max_rel_err < 1e-7
+
+    # Check Markdown sensitivity table & zero-CDN Tornado SVG in HTML
+    md = render_budget_markdown(res)
+    assert "### Margin Elasticity & Sensitivity Attribution (dB/dB)" in md
+    assert "dNF_sys/dNF_k" in md
+    assert "dIIP3_sys/dG_k" in md
+
+    html_doc = render_budget_html(res)
+    assert "http://" not in html_doc
+    assert "https://" not in html_doc
+    assert "oscilloscope" not in html_doc
+    assert "t_tornado" in html_doc
+    assert "dIIP3_sys / dG_k (dB/dB)" in html_doc
+    assert "<title>" in html_doc
+    assert "data-theme=\"dark\"" in html_doc
+
+    # Check honest None abstention when NF or IIP3 is missing
+    incomplete = evaluate_link_budget(
+        LinkBudgetSpec.model_validate(
+            {
+                "name": "Incomplete",
+                "stages": [{"name": "LNA", "kind": "lna", "gain_db": 15.0}],
+            }
+        )
+    )
+    assert incomplete.stages[0].d_nf_sys_db_per_db_nf is None
+    assert incomplete.stages[0].d_iip3_sys_db_per_db_iip3 is None
+    assert incomplete.stages[0].d_iip3_sys_db_per_db_gain is None
+
+
+def test_margin_elasticity_demo_json_and_ui_tokens() -> None:
+    res = evaluate_link_budget(LinkBudgetSpec.model_validate(DEMO_5P8GHZ_RX_BUDGET))
+    dumped = json.loads(res.model_dump_json())
+    assert "d_nf_sys_db_per_db_nf" in dumped["stages"][0]
+    assert "d_iip3_sys_db_per_db_iip3" in dumped["stages"][0]
+    assert "d_iip3_sys_db_per_db_gain" in dumped["stages"][0]
+    # Antenna & BPF front-end gain push input-referred IIP3 down by -1 dB/dB
+    assert res.stages[0].d_iip3_sys_db_per_db_gain == pytest.approx(-1.0, abs=1e-9)
+    assert res.stages[-1].d_iip3_sys_db_per_db_gain == 0.0
+
+    wb = build_workbench_html()
+    assert "tip_elasticity" in wb
