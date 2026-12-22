@@ -46,7 +46,24 @@ Think of **`rfauto-contract`** as **`pytest` plus a physical health checkup for 
 - Need **offline RF project memory** → install `rfauto-kb`.
 - Need **open-source EM sweep acceleration** → install `rfauto-helm`.
 
-> 🤖 **Using an AI coding agent?** Hand this repository straight to Claude Code, Codex CLI, Cursor, Gemini CLI, or Antigravity and point it to [`AGENTS.md`](AGENTS.md) — a short rapid-start handbook with exact CLI commands, exit codes, Python recipes, and safety rules. Deep progressive skill docs live at [`skills/rfauto-contract/SKILL.md`](skills/rfauto-contract/SKILL.md) (with an optional 4-tool read-only MCP server).
+> 🤖 **Using an AI coding agent?** Hand this repository straight to Claude Code, Codex CLI, Cursor, Gemini CLI, or Antigravity and point it to [`AGENTS.md`](AGENTS.md) (plus [`llms.txt`](llms.txt)) — a short rapid-start handbook with exact CLI commands, exit codes, Python recipes, and safety rules. Deep progressive skill docs live at [`skills/rfauto-contract/SKILL.md`](skills/rfauto-contract/SKILL.md) (with an optional 4-tool read-only MCP server).
+
+---
+
+## How It Works
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/contract-architecture-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/contract-architecture-light.svg" />
+    <img alt="rfauto-contract verification architecture" src="assets/contract-architecture-light.svg" width="100%" />
+  </picture>
+</p>
+
+- **Strict schema & fast `.sNp` I/O**: Pydantic v2 validation (`extra="forbid"`, explicit SI units) paired with a pure-NumPy Touchstone loader (zero eager `skrf` import on hot paths).
+- **Pre-flight 40 RF-Bounds**: SymPy-verified 3-tier physical limits (Bode-Fano, Chu-Harrington, Cohn, Friis, active `K/μ`) that honestly return `OUT_OF_SCOPE` whenever required preconditions are absent.
+- **Forensics, corners & arbitration**: power-wave passivity SVD, `#314 measured_mask` reciprocity, Triverio-FDR causality, de-delayed AAA undersampling, `LCB95`/`Cpk` corner yield, and port-plane delay arbitration.
+- **Deep dive**: read the illustrated [Technical Overview](docs/TECHNICAL_OVERVIEW.md) (or [FIDELITY.md](docs/FIDELITY.md) and [MATHEMATICAL_SPEC.md](docs/MATHEMATICAL_SPEC.md)).
 
 ---
 

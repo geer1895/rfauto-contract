@@ -46,7 +46,24 @@
 - 想管 **本地离线历史工程资产与设计先验** → 安装 `rfauto-kb`。
 - 想用 **开源高速频域电磁扫频引擎** → 安装 `rfauto-helm`。
 
-> 🤖 **用 AI Coding Agent 操作本仓库？** 下载后直接把仓库交给 Claude Code、Codex CLI、Cursor、Gemini CLI 或 Antigravity，让它先读 [`AGENTS.md`](AGENTS.md) —— 里面整理好了高频命令速查表、退出码含义、Python 调用模板和 5 条安全红线。更完整的技能说明见 [`skills/rfauto-contract/SKILL.md`](skills/rfauto-contract/SKILL.md)（另提供可选 4 工具只读 MCP Server）。
+> 🤖 **用 AI Coding Agent 操作本仓库？** 下载后直接把仓库交给 Claude Code、Codex CLI、Cursor、Gemini CLI 或 Antigravity，让它先读 [`AGENTS.md`](AGENTS.md)（另附 [`llms.txt`](llms.txt)）—— 里面整理好了高频命令速查表、退出码含义、Python 调用模板和 5 条安全红线。更完整的技能说明见 [`skills/rfauto-contract/SKILL.md`](skills/rfauto-contract/SKILL.md)（另提供可选 4 工具只读 MCP Server）。
+
+---
+
+## 核心架构与技术实现
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/contract-architecture-zh-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/contract-architecture-zh-light.svg" />
+    <img alt="rfauto-contract 物理契约验收架构" src="assets/contract-architecture-zh-light.svg" width="100%" />
+  </picture>
+</p>
+
+- **严格校验与快速读取**：Pydantic v2 禁未知键校验与显式 SI 单位解析，热路径走纯 NumPy Touchstone 加载（零急切 `skrf` 导入）。
+- **40 条事前物理极限**：经 SymPy 符号校验的三级理论界（Bode-Fano、Chu-Harrington、Cohn、Friis、有源 `K/μ`），前提缺失时诚实返回 `OUT_OF_SCOPE`。
+- **取证、良率与仲裁**：功率波无源 SVD、`#314 measured_mask` 互易纪律、Triverio-FDR 因果检验、去时延 AAA 欠采样、`LCB95`/`Cpk` 良率与端口参考面去嵌建议。
+- **延伸阅读**：查看图文版 [核心架构与技术细节概览](docs/TECHNICAL_OVERVIEW_zh.md)（完整边界见 [FIDELITY.md](docs/FIDELITY.md) 与 [MATHEMATICAL_SPEC.md](docs/MATHEMATICAL_SPEC.md)）。
 
 ---
 
