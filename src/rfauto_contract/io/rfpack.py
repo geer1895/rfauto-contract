@@ -449,3 +449,144 @@ def build_contract_from_prior(
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(yaml.safe_dump(doc, sort_keys=False, allow_unicode=True), encoding="utf-8")
     return doc
+
+
+def build_adaptive_feedback(
+    *,
+    undersampling_result: Any | None = None,
+    arbitration_result: Any | None = None,
+    base_spec_or_mask: ContractSpec | Mapping[str, Any] | None = None,
+    half_window_frac: float = 0.02,
+    min_half_window_hz: float = 5e6,
+    base_tol_rel: float = 1e-3,
+) -> dict[str, dict[str, Any]]:
+    """Build upgraded ``contract_mask`` and ``solver_hints`` from diagnostics.
+
+    Strictly frequency/relative-only (zero absolute filesystem paths, ``allow_nan=False``)
+    so downstream EM solvers (e.g. ``rfauto-helm``) can refine sweeps around missed
+    resonances or cross-solver disagreements.
+    """
+    anchors: list[float] = []
+    refine_windows: list[list[float]] = []
+    refine_bands: list[list[float]] = []
+    reasons: list[str] = []
+    tol_rel = float(base_tol_rel)
+
+    def _add_window(f_hz: float, weight: float, reason: str) -> None:
+        if f_hz <= 0.0:
+            return
+        half_w = max(min_half_window_hz, abs(f_hz) * half_window_frac)
+        f_lo = max(1.0, f_hz - half_w)
+        f_hi = f_hz + half_w
+        anchors.append(round(float(f_hz), 2))
+        refine_bands.append([round(f_lo, 2), round(f_hi, 2)])
+        refine_windows.append([round(f_lo, 2), round(f_hi, 2), round(float(weight), 3)])
+        reasons.append(reason)
+
+    if undersampling_result is not None:
+        det = getattr(undersampling_result, "details", {}) or {}
+        for item in det.get("hidden_resonances") or []:
+            if isinstance(item, Mapping) and item.get("freq_hz") is not None:
+                _add_window(float(item["freq_hz"]), 4.0, "undersampling_hidden_resonance")
+                tol_rel = min(tol_rel, 5e-4)
+        for item in det.get("sparse_notches") or []:
+            if isinstance(item, Mapping) and item.get("freq_hz") is not None:
+                _add_window(float(item["freq_hz"]), 3.0, "undersampling_sparse_notch")
+                tol_rel = min(tol_rel, 5e-4)
+        st_val = getattr(getattr(undersampling_result, "status", None), "value", "")
+        wf = getattr(undersampling_result, "worst_freq_hz", None)
+        if st_val in ("WARN", "FAIL") and wf is not None and not refine_bands:
+            _add_window(float(wf), 2.5, f"undersampling_{st_val.lower()}")
+
+    if arbitration_result is not None:
+        det_a = getattr(arbitration_result, "details", {}) or {}
+        st_a = getattr(getattr(arbitration_result, "status", None), "value", "")
+        wf_a = getattr(arbitration_result, "worst_freq_hz", None)
+        if st_a in ("FAIL", "WARN") and wf_a is not None:
+            _add_window(
+                float(wf_a),
+                3.0,
+                f"arbitration_{det_a.get('diagnostic_code') or st_a.lower()}",
+            )
+            max_db = det_a.get("max_mag_diff_db")
+            if max_db is not None and float(max_db) > 1.0:
+                tol_rel = min(tol_rel, 2e-4)
+
+    # Deduplicate anchors while keeping deterministic sorted order.
+    unique_anchors = sorted(set(anchors))
+
+    if isinstance(base_spec_or_mask, ContractSpec):
+        base_bands: list[dict[str, Any]] = []
+        for rule in base_spec_or_mask.specs:
+            f_min_hz, f_max_hz = rule.band_hz
+            try:
+                limit_db: float | None = float(parse_db(rule.limit))
+            except ValueError:
+                limit_db = None
+            base_bands.append(
+                {
+                    "id": rule.id,
+                    "f_min_hz": float(f_min_hz),
+                    "f_max_hz": float(f_max_hz),
+                    "metric": rule.metric,
+                    "port_out": rule.port_out,
+                    "port_in": rule.port_in,
+                    "op": rule.op.value,
+                    "limit_db": limit_db,
+                    "weight": 1.0,
+                }
+            )
+        fsi_window = None
+    elif isinstance(base_spec_or_mask, Mapping):
+        base_bands = list(base_spec_or_mask.get("bands") or [])
+        fsi_window = base_spec_or_mask.get("fsi_window_hz")
+    else:
+        base_bands = []
+        fsi_window = None
+
+    contract_mask: dict[str, Any] = {
+        "schema_version": "1.0",
+        "source": "rfauto-contract",
+        "bands": base_bands,
+        "refine_windows_hz": refine_windows,
+        "fsi_window_hz": fsi_window,
+    }
+    solver_hints: dict[str, Any] = {
+        "schema_version": "1.0",
+        "source": "rfauto-contract",
+        "priority_anchor_freqs_hz": unique_anchors,
+        "refinement_bands_hz": refine_bands,
+        "suggested_tol_rel": round(tol_rel, 8),
+        "reasons": sorted(set(reasons)),
+    }
+    json.dumps(contract_mask, allow_nan=False)
+    json.dumps(solver_hints, allow_nan=False)
+    return {"contract_mask": contract_mask, "solver_hints": solver_hints}
+
+
+def export_adaptive_solver_hints(
+    out_dir: str | Path,
+    *,
+    undersampling_result: Any | None = None,
+    arbitration_result: Any | None = None,
+    base_spec_or_mask: ContractSpec | Mapping[str, Any] | None = None,
+    half_window_frac: float = 0.02,
+    min_half_window_hz: float = 5e6,
+    base_tol_rel: float = 1e-3,
+) -> dict[str, Path]:
+    """Write adaptive ``contract_mask.json`` and ``solver_hints.json`` to ``out_dir``."""
+    payloads = build_adaptive_feedback(
+        undersampling_result=undersampling_result,
+        arbitration_result=arbitration_result,
+        base_spec_or_mask=base_spec_or_mask,
+        half_window_frac=half_window_frac,
+        min_half_window_hz=min_half_window_hz,
+        base_tol_rel=base_tol_rel,
+    )
+    dest = Path(out_dir)
+    dest.mkdir(parents=True, exist_ok=True)
+    mask_path = dest / "contract_mask.json"
+    hints_path = dest / "solver_hints.json"
+    mask_path.write_text(_dump_strict_json(payloads["contract_mask"]), encoding="utf-8")
+    hints_path.write_text(_dump_strict_json(payloads["solver_hints"]), encoding="utf-8")
+    return {"contract_mask": mask_path.resolve(), "solver_hints": hints_path.resolve()}

@@ -194,6 +194,42 @@ class ContractRunner:
                         check.evaluate(spec, nominal, secondary=secondary, corners=corners)
                     )
         report = _summarize_report(spec, results, contract_sha256=contract_sha256)
+        if spec.uncertainty is not None and not bounds_only:
+            from rfauto_contract.checks.uncertainty import UncertaintyBudget, evaluate_guard_band
+
+            try:
+                u_budget = UncertaintyBudget.model_validate(spec.uncertainty)
+            except Exception as exc:
+                results.append(
+                    CheckResult(
+                        rule_id="checks.uncertainty.budget",
+                        category="uncertainty",
+                        tier=VerdictTier.SPEC_ASSERTION,
+                        status=CheckStatus.ERROR,
+                        message=f"Invalid uncertainty budget: {exc}",
+                    )
+                )
+                report = _summarize_report(spec, results, contract_sha256=contract_sha256)
+            else:
+                spec_res = [r for r in results if r.category == "spec" and r.measured is not None]
+                if spec_res:
+                    worst_r = min(
+                        spec_res, key=lambda r: r.margin if r.margin is not None else float("inf")
+                    )
+                    rule_op = next(
+                        (sr.op.value for sr in spec.specs if sr.id == worst_r.rule_id), "<="
+                    )
+                    results.append(
+                        evaluate_guard_band(
+                            float(worst_r.measured or 0.0),
+                            float(worst_r.limit or 0.0),
+                            op=rule_op,
+                            uncertainty=u_budget,
+                            rule_id=f"checks.uncertainty.guard_band.{worst_r.rule_id}",
+                            units=worst_r.units,
+                        )
+                    )
+                    report = _summarize_report(spec, results, contract_sha256=contract_sha256)
         from rfauto_contract.services.root_cause import summarize_root_causes
 
         report.metadata["root_causes"] = summarize_root_causes(report)

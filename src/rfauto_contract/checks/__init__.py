@@ -7,7 +7,14 @@ from rfauto_contract.checks.arbitration import (
     compute_fsv_metrics,
 )
 from rfauto_contract.checks.causality import CausalityCheck, check_causality
-from rfauto_contract.checks.corners import CornersCheck, evaluate_corners
+from rfauto_contract.checks.corners import (
+    CornersCheck,
+    compute_split_conformal_margin_bound,
+    estimate_yield_importance_sampling,
+    estimate_yield_subset_simulation,
+    evaluate_corners,
+    screen_adjoint_wcc,
+)
 from rfauto_contract.checks.fixture_forensics import (
     check_deembed_quality,
     check_fixture_2x_thru,
@@ -27,6 +34,12 @@ from rfauto_contract.checks.metrics import (
 )
 from rfauto_contract.checks.registry import CheckRegistry, create_default_check_registry
 from rfauto_contract.checks.time_domain import TdrProfile, check_tdr_profile, compute_tdr_profile
+from rfauto_contract.checks.uncertainty import (
+    UncertaintyBudget,
+    UncertaintyComponent,
+    evaluate_guard_band,
+    propagate_gum_uncertainty,
+)
 from rfauto_contract.checks.undersampling import UndersamplingCheck, check_undersampling
 
 __all__ = [
@@ -39,6 +52,8 @@ __all__ = [
     "MetricDefinition",
     "MetricRegistry",
     "TdrProfile",
+    "UncertaintyBudget",
+    "UncertaintyComponent",
     "UndersamplingCheck",
     "arbitrate_consensus",
     "arbitrate_solvers",
@@ -52,9 +67,15 @@ __all__ = [
     "check_undersampling",
     "compute_2x2_sigma_max",
     "compute_fsv_metrics",
+    "compute_split_conformal_margin_bound",
     "compute_tdr_profile",
     "create_default_check_registry",
     "create_default_metric_registry",
+    "estimate_yield_importance_sampling",
+    "estimate_yield_subset_simulation",
     "evaluate_corners",
+    "evaluate_guard_band",
     "evaluate_spec_rule",
+    "propagate_gum_uncertainty",
+    "screen_adjoint_wcc",
 ]

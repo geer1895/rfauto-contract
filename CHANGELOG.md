@@ -2,6 +2,17 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [0.9.5] - 2026-12-22
+
+### Added
+- **GUM (JCGM 100:2008) Uncertainty Propagation & Guard-Banding (`checks/uncertainty.py`, `C-095-1`)**:
+  - Implemented `UncertaintyComponent`, `UncertaintyBudget` (strict Pydantic v2 `extra="forbid"`, optional correlation matrix), `propagate_gum_uncertainty` (Welch–Satterthwaite effective DOF $\nu_{\text{eff}}$, coverage factor $k_{95}$, expanded uncertainty $U_{95\%}$), and ILAC-G8 / ISO 14253-1 `evaluate_guard_band` (`PASS_GUARD_BANDED`, `GUARD_BAND_WARN`, `FAIL_OUT_OF_SPEC`, honest `OUT_OF_SCOPE` when missing).
+  - Wired optional `uncertainty` budget field into `ContractSpec` (`core/models.py`) and `ContractRunner.run_in_memory`.
+- **Adjoint-Guided WCC & Finite-Sample Yield Estimators (`checks/corners.py`)**:
+  - Added `screen_adjoint_wcc` consuming `gradients.json` sensitivities to rank top-$K \le 10$ worst-case corners and emit `CORNER_COVERAGE_GAP` when submitted corners miss the worst direction.
+  - Added deterministic `estimate_yield_importance_sampling` (with Kish ESS collapse guard), `estimate_yield_subset_simulation` (Au & Beck 2001), and `compute_split_conformal_margin_bound`.
+- **Adaptive Feedback Exporter (`io/rfpack.py`)**: Added `build_adaptive_feedback` and `export_adaptive_solver_hints` emitting upgraded `contract_mask.json` (`refine_windows_hz`) and `solver_hints.json` (`schema_version="1.0"`, `priority_anchor_freqs_hz`, `refinement_bands_hz`, `suggested_tol_rel`, `source="rfauto-contract"`) from `undersampling` and `arbitration` diagnostics.
+
 ## [0.9.0] - 2026-12-22
 
 ### Added

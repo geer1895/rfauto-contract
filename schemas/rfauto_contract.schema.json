@@ -676,6 +676,19 @@
         }
       ],
       "default": null
+    },
+    "uncertainty": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Uncertainty"
     }
   },
   "required": [

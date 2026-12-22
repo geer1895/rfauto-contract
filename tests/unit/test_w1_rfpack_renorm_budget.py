@@ -34,8 +34,8 @@ from rfauto_contract.services.budget import (
 runner = CliRunner()
 
 
-def test_version_090() -> None:
-    assert __version__ == "0.9.0"
+def test_version_095() -> None:
+    assert __version__ == "0.9.5"
 
 
 def test_mask_assertions_renormalizes_non_50_ohm_consistently() -> None:

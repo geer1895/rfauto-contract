@@ -198,7 +198,7 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {0.9.0},
+  version = {0.9.5},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 
 ## Release Notes
 
-Release Notes: This release adds IEEE Std 1597.1 FSV (`ADM`/`FDM`/`GDM`, 6-tier grade), magnitude + unwrapped-phase anti-ringing resampling, $O(N^2)$ polarity detection for `N > 4`, and $K \ge 3$ consensus medoid/outlier arbitration (`arbitrate_consensus`); adds read-only IEEE Std 370 2x-Thru fixture and de-embedding forensics (`checks/fixture_forensics.py`); optimizes `undersampling.py` (structured `aaa_warnings` telemetry + `>= 2N` pair coverage for `N >= 8`), multi-port TDR across all ports in `diagnosis.py` with Hermitian DC extrapolation in `time_domain.py`, and dark/paper responsive SVG & table polish in `rfpack-inspect --html`; and updates docs, Agent skills, and version metadata (keeping all 40 bounds, 26 metrics, 5 MCP tools, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v0.9.0`.
+Release Notes: This release adds GUM (JCGM 100:2008) uncertainty propagation with Welch–Satterthwaite effective DOF and ILAC-G8 `GUARD_BAND_WARN` (`checks/uncertainty.py`), adjoint-guided worst-case corner screening with `CORNER_COVERAGE_GAP` plus deterministic Importance Sampling (Kish ESS guard), Subset Simulation, and Split Conformal Prediction yield bounds (`checks/corners.py`), and adaptive `contract_mask.json` / `solver_hints.json` feedback exporters from `undersampling` and `arbitration` diagnostics (`io/rfpack.py`); and syncs docs, Agent skills, and version metadata (keeping all 40 bounds, 26 metrics, 5 MCP tools, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v0.9.5`.

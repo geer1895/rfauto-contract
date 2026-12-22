@@ -307,6 +307,7 @@ class ContractSpec(BaseModel):
     forensics: ForensicsConfig = Field(default_factory=ForensicsConfig)
     corners: CornersConfig | None = None
     arbitration: ArbitrationConfig | None = None
+    uncertainty: dict[str, Any] | None = None
 
     @model_validator(mode="after")
     def _validate_spec_consistency(self) -> ContractSpec:
