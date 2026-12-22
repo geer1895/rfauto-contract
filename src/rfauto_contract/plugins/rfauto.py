@@ -89,7 +89,7 @@ def network_from_rfauto(obj: Any) -> tuple[NetworkData, np.ndarray | None]:
 
 
 def _extract_network_from_mapping(payload: Mapping[str, Any]) -> tuple[NetworkData | None, Any]:
-    for key in ("receipt", "solve_receipt", "s_params", "network", "touchstone_path"):
+    for key in ("receipt", "solve_receipt", "s_params", "network", "touchstone_path", "path"):
         val = payload.get(key)
         if val is not None:
             return network_from_rfauto(val)
@@ -146,8 +146,11 @@ class RfAutoContractHook:
             return {
                 "event": ev,
                 "ok": rep.exit_code == 0,
+                "passed": bool(rep.exit_code == 0),
+                "verdict": rep.overall_status.value,
                 "exit_code": rep.exit_code,
                 "overall_status": rep.overall_status.value,
+                "worst_spec_margin": rep.worst_spec_margin,
                 "report": rep.model_dump(mode="json"),
             }
 
@@ -164,10 +167,20 @@ class RfAutoContractHook:
             return {
                 "event": ev,
                 "ok": rep.exit_code == 0 and rep.forensics_clean,
+                "passed": bool(rep.exit_code == 0 and rep.forensics_clean),
+                "verdict": rep.overall_status.value,
                 "exit_code": rep.exit_code,
                 "overall_status": rep.overall_status.value,
                 "forensics_clean": rep.forensics_clean,
-                "rlvr_reward": rep.rlvr_reward,
+                "worst_spec_margin": rep.worst_spec_margin,
+                "rlvr_reward": (
+                    rep.rlvr_reward.model_dump(mode="json")
+                    if rep.rlvr_reward is not None
+                    else None
+                ),
+                "rlvr_total_reward": (
+                    float(rep.rlvr_reward.total_reward) if rep.rlvr_reward is not None else None
+                ),
                 "root_causes": rep.metadata.get("root_causes", []),
                 "report": rep.model_dump(mode="json"),
             }
@@ -302,7 +315,13 @@ class RfAutoContractOperation:
             "overall_status": rep.overall_status.value,
             "exit_code": rep.exit_code,
             "forensics_clean": rep.forensics_clean,
-            "rlvr_reward": rep.rlvr_reward,
+            "worst_spec_margin": rep.worst_spec_margin,
+            "rlvr_reward": (
+                rep.rlvr_reward.model_dump(mode="json") if rep.rlvr_reward is not None else None
+            ),
+            "rlvr_total_reward": (
+                float(rep.rlvr_reward.total_reward) if rep.rlvr_reward is not None else None
+            ),
             "report": rep.model_dump(mode="json"),
         }
 

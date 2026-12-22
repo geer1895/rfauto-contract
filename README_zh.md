@@ -132,7 +132,7 @@ print(report.overall_status.value, report.exit_code)
 - **零耦合挂载 `rfauto`**：装在同一个 Python 环境即可自动注册 `rfauto.hooks`、`rfauto.exporters` 与 `rfauto.candidate_gates`；`src/rfauto_contract/` 内零行 `import rfauto`。
 
 <details>
-<summary><b>展开查看完整技术与数学规格（`v0.5.0`）</b></summary>
+<summary><b>展开查看完整技术与数学规格（`v0.5.1`）</b></summary>
 
 - **纯 NumPy 快速 Touchstone 1.0/2.0 加载器**（`io/touchstone_fast.py`）：热路径零 `skrf` 导入；遇到罕见 `Y`/`Z`/`H`/`G`、`[Mixed-Mode Order]` 或复数 `R` 时按需回退至 `skrf`。
 - **40 条经 SymPy 符号校验的 `RF-Bounds` 规则**（`30 core_rf` + `10 rf_system`）、**27 条实时 Pareto 权衡曲线**与 **26 项声明式插件指标**。
@@ -163,7 +163,7 @@ print(report.overall_status.value, report.exit_code)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {0.5.0},
+  version = {0.5.1},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }

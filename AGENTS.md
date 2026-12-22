@@ -1,13 +1,13 @@
 # `AGENTS.md` — Rapid-Start Handbook for AI Coding Agents
 
-Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` forensic judge (`rfauto-contract`, CLI alias `rf-contract`, `v0.5.0`). Part of the decoupled **RFAuto** ecosystem; 100% standalone.
+Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` forensic judge (`rfauto-contract`, CLI alias `rf-contract`, `v0.5.1`). Part of the decoupled **RFAuto** ecosystem; 100% standalone.
 
 ## Task → Command Decision Table
 
 | Task | Exact Command |
 | :--- | :--- |
 | Instant health check on any `.sNp` / `.ts` file (no YAML needed) | `rfauto-contract diagnose <file.sNp> --origin vna_measurement --json` |
-| Parallel batch audit across a folder (SHA-256 cached) | `rfauto-contract batch-diagnose <dir> --workers 4 --json` |
+| Parallel batch audit across a folder (SHA-256 cached) | `rfauto-contract batch-diagnose <dir> --workers 4 --out rf_reports/batch.json` |
 | Generate starter `rf-contract.yaml` in 5 seconds | `rfauto-contract inspect <file.sNp> --init -o rf_reports/contract.yaml` |
 | Pre-flight physics bounds check (no `.sNp` required) | `rfauto-contract bounds <file.yaml> --json` |
 | Full contract check (bounds + forensics + masks + corners + diff) | `rfauto-contract check <file.yaml> --format cli,json,markdown --out-dir rf_reports/` |

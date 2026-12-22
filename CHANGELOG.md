@@ -2,6 +2,15 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [0.5.1] - 2026-12-22
+
+### Fixed
+- **`rfauto` plugin bridge (`plugins/rfauto.py`)**:
+  - Extended `_extract_network_from_mapping` to accept `"path"` alongside `"touchstone_path"` so `touchstone_exported` events emitted by `rfauto` are verified instead of skipped.
+  - Added backward-compatible summary keys (`passed`, `verdict`, `worst_spec_margin`) to `pre_solve`/`spec_preflight` and `post_solve`/`touchstone_exported` hook responses, plus `rlvr_total_reward`.
+  - Serialized `rlvr_reward` as a JSON-friendly dictionary via `model_dump(mode="json")` (or `None`) in both `RfAutoContractHook.on_event` and `RfAutoContractOperation.execute`, and included `rlvr_total_reward` and `worst_spec_margin` in `RfAutoContractOperation.execute`.
+- Added regression tests in `tests/integration/test_rfauto_plugin_bridge.py` covering `touchstone_exported` with `"path"`, `pre_solve` impossible 3-port fields, and JSON-serializable `rlvr_reward` / `rlvr_total_reward` / `worst_spec_margin`.
+
 ## [0.5.0] — 2026-12-21
 
 ### Initial Public Release Highlights (including Web Workbench `v2.0.0` & Host Integration Fixes)

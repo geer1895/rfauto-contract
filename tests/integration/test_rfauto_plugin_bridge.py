@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from importlib.metadata import entry_points
 from pathlib import Path
@@ -11,7 +12,9 @@ import numpy as np
 
 from rfauto_contract.checks.forensics import check_reciprocity
 from rfauto_contract.core.enums import CheckStatus
+from rfauto_contract.core.models import NetworkData
 from rfauto_contract.dsl import Contract
+from rfauto_contract.io.touchstone import write_touchstone
 from rfauto_contract.plugins import (
     RfAutoBoundCalculator,
     RfAutoContractCandidateGate,
@@ -220,3 +223,79 @@ def test_network_from_rfauto_legacy_type_error_hint() -> None:
         assert "SParamData" in msg and "freqs_hz" in msg
     else:
         raise AssertionError("Expected TypeError for legacy freq_ghz / ndarray s_params object")
+
+
+def test_touchstone_exported_path_key_and_json_friendly_fields(tmp_path: Path) -> None:
+    """Regression: touchstone_exported accepts 'path' and hook/op return JSON-friendly fields."""
+    freqs = np.linspace(1.0e9, 3.0e9, 21)
+    s_active = np.zeros((21, 2, 2), dtype=np.complex128)
+    s_active[:, 1, 0] = 1.5
+    s_active[:, 0, 1] = 1.5
+    net_active = NetworkData(
+        freq_hz=freqs,
+        s=s_active,
+        z0=np.array([50.0, 50.0], dtype=np.complex128),
+        name="non_passive",
+    )
+    s2p = write_touchstone(net_active, tmp_path / "non_passive.s2p")
+
+    hook = RfAutoContractHook()
+    exported = hook.on_event("touchstone_exported", {"path": str(s2p)})
+    assert exported.get("skipped") is not True
+    assert exported["event"] == "touchstone_exported"
+    assert exported["ok"] is False
+    assert exported["passed"] is False
+    assert exported["forensics_clean"] is False
+    assert exported["verdict"] == exported["overall_status"] == CheckStatus.WARN.value
+    by_id = {r["rule_id"]: r for r in exported["report"]["results"]}
+    assert by_id["checks.forensics.passivity"]["status"] == CheckStatus.FAIL.value
+    assert "worst_spec_margin" in exported
+    assert "rlvr_reward" in exported and "rlvr_total_reward" in exported
+    json.dumps(exported)
+
+    bad_yaml = (
+        'schema_version: "0.1"\n'
+        'name: "Impossible 3P"\n'
+        "device:\n  passive: true\n  reciprocal: true\n  num_ports: 3\n"
+        "bounds:\n  lossless_reciprocal_3port:\n"
+        "    lossless_ideal: true\n    all_ports_matched: true\n"
+    )
+    pre = hook.on_event("pre_solve", {"contract_yaml": bad_yaml})
+    assert pre["ok"] is False
+    assert pre["passed"] is False
+    assert pre["exit_code"] == 2
+    assert pre["verdict"] == pre["overall_status"] == CheckStatus.FAIL.value
+    assert "worst_spec_margin" in pre
+    json.dumps(pre)
+
+    receipt = _make_receipt(reciprocal=True)
+    contract_yaml = (
+        'schema_version: "0.1"\n'
+        'name: "Through Line Spec"\n'
+        "device:\n  passive: true\n  reciprocal: true\n  num_ports: 2\n"
+        "specs:\n"
+        "  - id: s21_il\n"
+        "    metric: s_db\n"
+        "    port_out: 2\n"
+        "    port_in: 1\n"
+        '    band: ["1.2 GHz", "2.8 GHz"]\n'
+        '    op: ">="\n'
+        '    limit: "-2 dB"\n'
+    )
+    post = hook.on_event("post_solve", {"receipt": receipt, "contract_yaml": contract_yaml})
+    assert post["passed"] is True
+    assert post["verdict"] == post["overall_status"] == CheckStatus.PASS.value
+    assert isinstance(post["rlvr_reward"], dict)
+    assert isinstance(post["rlvr_total_reward"], float)
+    assert isinstance(post["worst_spec_margin"], float)
+    assert post["rlvr_total_reward"] == float(post["rlvr_reward"]["total_reward"])
+    json.dumps(post["rlvr_reward"])
+    json.dumps(post)
+
+    op = RfAutoContractOperation()
+    op_out = op.execute(receipt=receipt, contract_yaml=contract_yaml)
+    assert isinstance(op_out["rlvr_reward"], dict)
+    assert isinstance(op_out["rlvr_total_reward"], float)
+    assert isinstance(op_out["worst_spec_margin"], float)
+    assert op_out["rlvr_total_reward"] == float(op_out["rlvr_reward"]["total_reward"])
+    json.dumps(op_out)

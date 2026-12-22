@@ -132,7 +132,7 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 - **Drop-in `rfauto` plugin (zero coupling)**: When installed alongside `rfauto`, registers `rfauto.hooks`, `rfauto.exporters`, and `rfauto.candidate_gates` automatically — with zero `import rfauto` in `src/rfauto_contract/`.
 
 <details>
-<summary><b>Expand deep technical & math specifications (`v0.5.0`)</b></summary>
+<summary><b>Expand deep technical & math specifications (`v0.5.1`)</b></summary>
 
 - **Pure-NumPy fast Touchstone 1.0/2.0 loader** (`io/touchstone_fast.py`): zero-`skrf` hot path with lazy `skrf` fallback for `Y`/`Z`/`H`/`G`, `[Mixed-Mode Order]`, or complex `R` tokens.
 - **40 SymPy-verified `RF-Bounds` rules** (`30 core_rf` + `10 rf_system`), **27 live Pareto curves**, and **26 declarative plugin metrics**.
@@ -163,7 +163,7 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {0.5.0},
+  version = {0.5.1},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }

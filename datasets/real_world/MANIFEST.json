@@ -4351,11 +4351,11 @@
   "malformed_files": [
     {
       "repo_path": "skrf/io/tests/comments.s3p",
-      "error": "Invalid network data in D:\\RFContract\\datasets\\real_world\\tests_comments.s3p: Touchstone file contains zero frequency points."
+      "error": "Invalid network data in datasets/real_world/tests_comments.s3p: Touchstone file contains zero frequency points."
     },
     {
       "repo_path": "skrf/io/tests/ts/ex_1.ts",
-      "error": "Invalid network data in D:\\RFContract\\datasets\\real_world\\ts_ex_1.ts: Touchstone file contains zero frequency points."
+      "error": "Invalid network data in datasets/real_world/ts_ex_1.ts: Touchstone file contains zero frequency points."
     }
   ],
   "source_origin": "real_measured_opensource"
