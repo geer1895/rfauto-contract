@@ -2,6 +2,18 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [1.1.0] - 2026-12-23
+
+### Added
+- **SI/PI Transient Eye-Diagram & Channel Signoff (`checks/si_pi_channel.py`, `C-110CT-1`)**:
+  - Added read-only `evaluate_si_pi_channel` supporting 2-port single-ended and 4-port differential (`SDD21`/`SDD11`/`SCD21`) Touchstone networks plus safe AST/MNA parsing of `rfauto-helm` passive SPICE `.subckt` macromodels (both `LAPLACE` and `Foster RLGC` networks).
+  - Computes causal pulse response, exact Peak Distortion Analysis (PDA) worst-case eye opening, deterministic fixed-seed PRBS eye height (mV) & width (UI), Nyquist IL/RL, and COM-style SNR margin (with optional link-budget noise linkage and honest `OUT_OF_SCOPE` when Nyquist exceeds `f_max`).
+  - Wired optional `si_pi` field into `ContractSpec` / `ContractRunner` and added CLI `rfauto-contract si-pi`.
+
+### Improved
+- **Artifact-Resistant Non-DC TDR (`checks/time_domain.py`)**: Added `method="auto" | "hermitian_irfft" | "causal_deconv_tdr"` using smooth C1 phase-slope-preserving low-frequency extrapolation and 4-term Blackman-Harris (-92 dB sidelobe) apodization, reducing Gibbs/truncation false precursors on non-DC causal lines while retaining full detection of genuine acausal precursors.
+- **Lab Paper Theme WCAG AA Contrast (`web/static/tokens.css`, `components.css`)**: Strengthened `--t3`, `--t2`, and `--border-strong` tokens plus `#homeDrop small` and `#dismissGuideBtn` contrast in daylight `Lab Paper` theme.
+
 ## [1.0.0] - 2026-12-23
 
 ### Added

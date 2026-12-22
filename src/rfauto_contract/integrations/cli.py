@@ -1071,6 +1071,48 @@ def mutate_task_cmd(
     typer.echo(f"Generated {len(items)} feasible L1 task cards in {out_dir}")
 
 
+@app.command("si-pi")
+def si_pi_cmd(
+    channel: Annotated[Path, typer.Argument(help="Touchstone .s2p/.s4p or SPICE .subckt file.")],
+    bit_rate_gbps: Annotated[
+        float, typer.Option("--bit-rate-gbps", help="Bit rate (Gbps).")
+    ] = 10.0,
+    v_swing_v: Annotated[float, typer.Option("--v-swing-v", help="Tx swing (Vpp).")] = 1.0,
+    ctle_boost_db: Annotated[
+        float, typer.Option("--ctle-boost-db", help="Optional CTLE boost at Nyquist (dB).")
+    ] = 0.0,
+    min_eye_height_mv: Annotated[
+        float, typer.Option("--min-eye-height-mv", help="Minimum eye height (mV).")
+    ] = 100.0,
+    min_eye_width_ui: Annotated[
+        float, typer.Option("--min-eye-width-ui", help="Minimum eye width (UI).")
+    ] = 0.35,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
+) -> None:
+    """Run read-only SI/PI transient eye-diagram & channel signoff on .sNp or SPICE .subckt."""
+    from rfauto_contract.checks.si_pi_channel import SiPiChannelSpec, evaluate_si_pi_channel
+    from rfauto_contract.core.enums import CheckStatus
+
+    try:
+        spec = SiPiChannelSpec(
+            bit_rate_gbps=bit_rate_gbps,
+            v_swing_v=v_swing_v,
+            ctle_boost_db=ctle_boost_db,
+            min_eye_height_mv=min_eye_height_mv,
+            min_eye_width_ui=min_eye_width_ui,
+        )
+        res = evaluate_si_pi_channel(channel, spec)
+    except Exception as exc:
+        typer.echo(f"SI/PI error: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
+    if as_json:
+        typer.echo(json.dumps(res.model_dump(mode="json"), indent=2, allow_nan=False))
+    else:
+        typer.echo(f"{res.status.value}: {res.message}")
+    if res.status == CheckStatus.FAIL:
+        raise typer.Exit(code=1)
+
+
 @app.command()
 def init(
     target: Annotated[

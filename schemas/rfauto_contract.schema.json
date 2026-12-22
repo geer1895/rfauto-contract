@@ -689,6 +689,19 @@
       ],
       "default": null,
       "title": "Uncertainty"
+    },
+    "si_pi": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Si Pi"
     }
   },
   "required": [

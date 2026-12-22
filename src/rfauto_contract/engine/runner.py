@@ -230,6 +230,27 @@ class ContractRunner:
                         )
                     )
                     report = _summarize_report(spec, results, contract_sha256=contract_sha256)
+        if spec.si_pi is not None and not bounds_only and nominal is not None:
+            from rfauto_contract.checks.si_pi_channel import (
+                SiPiChannelSpec,
+                evaluate_si_pi_channel,
+            )
+
+            try:
+                si_spec = SiPiChannelSpec.model_validate(spec.si_pi)
+            except Exception as exc:
+                results.append(
+                    CheckResult(
+                        rule_id="checks.si_pi.channel",
+                        category="si_pi",
+                        tier=VerdictTier.SPEC_ASSERTION,
+                        status=CheckStatus.ERROR,
+                        message=f"Invalid si_pi channel spec: {exc}",
+                    )
+                )
+            else:
+                results.append(evaluate_si_pi_channel(nominal, si_spec))
+            report = _summarize_report(spec, results, contract_sha256=contract_sha256)
         from rfauto_contract.services.root_cause import summarize_root_causes
 
         report.metadata["root_causes"] = summarize_root_causes(report)

@@ -29,5 +29,5 @@
 - `rfauto-contract self-test`
 
 ## Installation (GitHub-Only, No PyPI)
-- Wheel/sdist: https://github.com/geer1895/rfauto-contract/releases/tag/v1.0.0
-- Source: `pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.0.0"`
+- Wheel/sdist: https://github.com/geer1895/rfauto-contract/releases/tag/v1.1.0
+- Source: `pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.1.0"`

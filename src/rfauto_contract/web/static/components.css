@@ -510,7 +510,14 @@ select option {
   background: var(--int-soft);
 }
 .rf-dropzone b { font-size: var(--fs-sm); color: var(--t1); }
-.rf-dropzone small { font-size: var(--fs-xs); color: var(--t3); }
+.rf-dropzone small { font-size: var(--fs-xs); color: var(--t2); font-weight: 500; }
+[data-theme="light"] #dismissGuideBtn,
+[data-theme="paper"] #dismissGuideBtn {
+  color: var(--t1);
+  background: var(--raised);
+  border-color: var(--border-strong);
+  font-weight: 600;
+}
 .rf-dropzone--compact {
   display: inline-flex;
   align-items: center;

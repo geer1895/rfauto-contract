@@ -198,7 +198,7 @@ print(report.overall_status.value, report.exit_code)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {1.0.0},
+  version = {1.1.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ print(report.overall_status.value, report.exit_code)
 
 ## 更新日志
 
-更新日志：本次更新了认证可行域多胞体综合（`services/feasibility.py`：保守半空间、`scipy.optimize.linprog` 最大内接 Chebyshev 球、2D 可行域切片、`spec_targets.json` 叠加与 40 条规则零误报复核）、10 工具只读 MCP 服务（`integrations/mcp_server.py`：新增 `rf_check_feasibility`、`rf_inspect_rfpack`、`rf_batch_diagnose`、`rf_check_corners`、`rf_synthesize_l_match` 并补齐 `rf_audit_sparam` 的 `measured_mask`/`z_ref_ohm`），以及 Loop Bench v4.0 工作台（交互式多胞体切片视图与 `.rfpack.zip v2` 全载荷审阅器）；以及对于版本号、Agent 技能卡与双语文档实现了同步更改（保持 40 条规则、26 项指标、零 CDN 与零 PyPI 铁律不变）。目前版本 v1.0.0。
+更新日志：本次更新了只读 SI/PI 瞬态眼图与通道签核契约（`checks/si_pi_channel.py` 与 CLI `si-pi`，支持 `.s2p`/`.s4p` 差分 `SDD21` 及只读 AST/MNA 解析 `rfauto-helm` 无源 SPICE `.subckt` 的 `LAPLACE`/`Foster RLGC` 宏模型）、改进了非 DC 截断抗伪影 TDR（`checks/time_domain.py` `causal_deconv_tdr`：Blackman-Harris -92 dB 旁瓣切趾并保留真非因果先兆 100% 检出），以及优化了 Lab Paper 浅色主题首页拖放区与快速导览关闭按钮的 WCAG AA 对比度；以及对于 JSON Schema、版本号、Agent 技能卡与双语文档实现了同步更改（保持 40 条规则、26 项指标、10 个 MCP 工具、零 CDN 与零 PyPI 铁律不变）。目前版本 v1.1.0。

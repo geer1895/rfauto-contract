@@ -33,6 +33,11 @@ from rfauto_contract.checks.metrics import (
     create_default_metric_registry,
 )
 from rfauto_contract.checks.registry import CheckRegistry, create_default_check_registry
+from rfauto_contract.checks.si_pi_channel import (
+    SiPiChannelSpec,
+    evaluate_si_pi_channel,
+    parse_spice_subckt_to_network,
+)
 from rfauto_contract.checks.time_domain import TdrProfile, check_tdr_profile, compute_tdr_profile
 from rfauto_contract.checks.uncertainty import (
     UncertaintyBudget,
@@ -51,6 +56,7 @@ __all__ = [
     "MaskAssertionsCheck",
     "MetricDefinition",
     "MetricRegistry",
+    "SiPiChannelSpec",
     "TdrProfile",
     "UncertaintyBudget",
     "UncertaintyComponent",
@@ -75,7 +81,9 @@ __all__ = [
     "estimate_yield_subset_simulation",
     "evaluate_corners",
     "evaluate_guard_band",
+    "evaluate_si_pi_channel",
     "evaluate_spec_rule",
+    "parse_spice_subckt_to_network",
     "propagate_gum_uncertainty",
     "screen_adjoint_wcc",
 ]
