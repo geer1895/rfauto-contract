@@ -221,3 +221,24 @@ def test_multiport_tdr_hermitian_dc_and_rfproof_ui_polish(tmp_path: Path) -> Non
     assert "pl_gradients" in html_doc
     assert "pl_corner_manifest" in html_doc
     assert "pl_contract_mask" in html_doc
+
+
+def test_fsv_low_loss_near_zero_db_and_consensus_regression() -> None:
+    """Regression: 0.035 dB delta near 0 dB must stay Excellent, not trip 0 dB ODM singularity."""
+    freqs = np.linspace(5e9, 15e9, 81)
+    c1_db = 20.0 * np.log10(0.9995 + 1e-4 * np.sin(2.0 * math.pi * freqs / 3e9))
+    c2_db = 20.0 * np.log10(0.9995 * 0.996 + 2e-4 * np.cos(2.0 * math.pi * freqs / 2.7e9))
+    fsv_near = compute_fsv_metrics(freqs, c1_db, c2_db)
+    assert fsv_near["gdm"] < 0.1
+    assert fsv_near["grade"] == "Excellent"
+
+    n1 = _make_line(freqs, delay_s=80e-12, atten=0.9995, s11_amp=0.01, s22_amp=0.01)
+    n2 = _make_line(freqs, delay_s=80e-12, atten=0.9995 * 0.996, s11_amp=0.01, s22_amp=0.01)
+    n3 = _make_line(freqs, delay_s=80e-12, atten=0.9995 * 0.998, s11_amp=0.01, s22_amp=0.01)
+    bad = _make_line(freqs, delay_s=80e-12, atten=0.65, s11_amp=0.35, s22_amp=0.35)
+
+    cons = arbitrate_consensus({"n1": n1, "n2": n2, "n3": n3, "bad": bad})
+    assert cons["outliers"] == ["bad"]
+    assert cons["medoid"] in {"n1", "n2", "n3"}
+    assert cons["consensus_grade"] in {"Excellent", "Very Good"}
+

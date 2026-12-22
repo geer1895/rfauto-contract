@@ -88,17 +88,17 @@ def compute_fsv_metrics(
     hi1 = np.fft.irfft(spec1 * hi_mask, n=n)
     hi2 = np.fft.irfft(spec2 * hi_mask, n=n)
 
-    # Amplitude Difference Measure (ADM)
-    lo_env = np.mean(np.abs(lo1) + np.abs(lo2))
-    odm_num = np.abs(dc1 - dc2)
-    odm_den = max(abs(dc1) + abs(dc2), 1e-9)
-    adm_pts = np.abs(lo1 - lo2) / max(float(lo_env), 1e-6)
-    if abs(dc1 - dc2) > 1e-12:
+    # Amplitude Difference Measure (ADM) with 1 dB floor avoiding 0 dB ODM singularity.
+    lo_env = float(np.mean(np.abs(lo1) + np.abs(lo2)))
+    odm_num = abs(dc1 - dc2)
+    odm_den = max(abs(dc1) + abs(dc2), lo_env, 1.0)
+    adm_pts = np.abs(lo1 - lo2) / max(lo_env, 0.5)
+    if odm_num > 1e-12:
         adm_pts = adm_pts + (odm_num / odm_den) * np.exp(-np.abs(lo1 - lo2))
-    # Cap unphysical blow-up only when curves are practically zero and identical.
     adm_tot = float(np.mean(adm_pts))
 
     # Feature Difference Measure (FDM): 1st deriv of Lo + 1st & 2nd deriv of Hi.
+    # Floor denominators at 1e-2 to suppress numerical ripple noise on flat ~0 dB lines.
     d_lo1 = np.gradient(lo1)
     d_lo2 = np.gradient(lo2)
     d_hi1 = np.gradient(hi1)
@@ -106,9 +106,9 @@ def compute_fsv_metrics(
     d2_hi1 = np.gradient(d_hi1)
     d2_hi2 = np.gradient(d_hi2)
 
-    fdm1 = np.abs(d_lo1 - d_lo2) / max(float(np.mean(np.abs(d_lo1) + np.abs(d_lo2))), 1e-6)
-    fdm2 = np.abs(d_hi1 - d_hi2) / max(float(np.mean(np.abs(d_hi1) + np.abs(d_hi2))), 1e-6)
-    fdm3 = np.abs(d2_hi1 - d2_hi2) / max(float(np.mean(np.abs(d2_hi1) + np.abs(d2_hi2))), 1e-6)
+    fdm1 = np.abs(d_lo1 - d_lo2) / max(float(np.mean(np.abs(d_lo1) + np.abs(d_lo2))), 1e-2)
+    fdm2 = np.abs(d_hi1 - d_hi2) / max(float(np.mean(np.abs(d_hi1) + np.abs(d_hi2))), 1e-2)
+    fdm3 = np.abs(d2_hi1 - d2_hi2) / max(float(np.mean(np.abs(d2_hi1) + np.abs(d2_hi2))), 1e-2)
     fdm_pts = 2.0 * (fdm1 + fdm2 + fdm3) / 6.0
     fdm_tot = float(np.mean(fdm_pts))
 
