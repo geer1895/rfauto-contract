@@ -198,7 +198,7 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {1.1.0},
+  version = {1.2.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 
 ## Release Notes
 
-Release Notes: This release adds read-only SI/PI transient eye-diagram and channel signoff (`checks/si_pi_channel.py`, CLI `si-pi`, supporting `.s2p`/`.s4p` differential `SDD21` and safe AST/MNA parsing of `rfauto-helm` passive SPICE `.subckt` `LAPLACE`/`Foster RLGC` macromodels), upgrades `checks/time_domain.py` with artifact-resistant non-DC `causal_deconv_tdr` (Blackman-Harris -92 dB sidelobes, preserving genuine acausal precursor detection), and sharpens Lab Paper theme WCAG AA contrast on the Home dropzone caption and quickstart close button; and syncs docs, Agent skills, JSON Schema, and version metadata (keeping all 40 bounds, 26 metrics, 10 MCP tools, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v1.1.0`.
+Release Notes: This release completes the v1.2.0 convergence milestone with refreshed bilingual dual-theme ecosystem v2 and architecture SVGs (`assets/`), updated Agent handbooks and illustrated technical overviews covering the full verification stack (closed-form 2×2 SVD passivity fast path, mixed-artifact link budget with margin elasticity Tornado chart, IEEE Std 1597.1 FSV & K>=3 consensus arbitration, IEEE Std 370 2x-Thru fixture forensics, GUM/ILAC-G8 guard-banding, adjoint WCC + IS/SuS/Split-Conformal yield bounds, adaptive `solver_hints`, certified feasibility polytope with `linprog` Chebyshev ball, 10-tool read-only MCP server, Loop Bench v4.0 with `.rfpack.zip v2` inspector and Lab Paper WCAG AA-AAA contrast, SI/PI eye signoff with passive SPICE `.subckt` AST/MNA parsing, and artifact-resistant non-DC `causal_deconv_tdr`); and syncs `action.yml`, `mcp_server.py`, and version metadata (keeping all 40 bounds, 26 metrics, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v1.2.0`.

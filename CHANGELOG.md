@@ -2,6 +2,14 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [1.2.0] - 2026-12-23
+
+### Changed
+- **Wave W6 Ecosystem Convergence (`C-120CT-1`, local release candidate milestone)**:
+  - Refreshed all 8 bilingual dual-theme SVG assets in `assets/` (4 byte-identical family ecosystem v2 SVGs + 4 `contract-architecture` SVGs) from the Hub generator.
+  - Updated `docs/TECHNICAL_OVERVIEW{,_zh}.md`, `docs/FIDELITY.md`, `docs/GITHUB_ACTION.md`, `AGENTS.md`, `llms.txt`, `README{,_zh}.md`, and byte-identical dual `SKILL.md` mirrors to cover the complete W1–W5 verification stack (`bounds=40, core_rf=30, metrics=26`, 10-tool read-only MCP, Loop Bench v4.0, certified feasibility polytope, SI/PI eye signoff, artifact-resistant non-DC TDR).
+  - Kept zero-PyPI, zero-CDN, zero-`import rfauto`, read-only `.sNp`/`.subckt`/`.rfpack.zip`, and `exit_code == 2` hard-violation guarantees unchanged.
+
 ## [1.1.0] - 2026-12-23
 
 ### Added

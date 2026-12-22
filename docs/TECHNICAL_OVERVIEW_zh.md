@@ -33,9 +33,12 @@
 - **多工艺角统计**：计算合格率、`Cpk` 与精确单侧 **95% Clopper-Pearson 置信下界（`LCB95`）**。
 - **双求解器仲裁（`diff`）**：自动区分无害的端口参考面延迟偏移（`PORT_REFERENCE_OFFSET_OR_FLIP`，并给出 `suggested_deembed_delay_ps` 去嵌建议）与真正的求解器分叉。
 
-## 4. 中性便携包、离线签证与只读底线
+## 4. 中性便携包、SI/PI 签核、10 工具 MCP 与只读底线（`v1.2.0`）
 
 - **统一退出码**：`0` 通过 / `WARN` / `OUT_OF_SCOPE`，`1` 指标或良率未达标 / Tier-2 违例，`2` Tier-1 硬公理违例或锁校验失败，`3` Schema / IO 错误。
-- **离线交付物**：支持 Rich CLI、JSON、Markdown PR diff、JUnit XML、SARIF、**零外部 CDN 双签 `.rfproof` HTML 报告**（内嵌 Touchstone SHA-256 与可选 `rfauto-helm` `AccuracyCertificate`），以及 **`.rfpack.zip` v1.0** 中性便携包检查。
-- **系统级级联链路预算与 CI Action（`v0.7.0`）**：`rfauto-contract budget` 直接复用 SymPy 核验公式计算级联增益、噪声系数、IIP3/IP1dB、SFDR、MDS、EVM 与 ADC 裕度，在有源级缺参时诚实返回 `OUT_OF_SCOPE`，并支持瓶颈级归因、相干电压叠加 IIP3 警示界、逐级 `rf-contract.yaml` 生成及仓库根目录复合 GitHub Action（`action.yml`，详见 [`GITHUB_ACTION.md`](GITHUB_ACTION.md)）。
-- **严格只读承诺**：绝不修改原始 `.sNp` 文件，也**绝不做静默无源强制**来掩盖错误仿真或校准故障。
+- **离线交付物**：支持 Rich CLI、JSON、Markdown PR diff、JUnit XML、SARIF、**零外部 CDN 双签 `.rfproof` HTML 报告**（内嵌 Touchstone SHA-256 与可选 `rfauto-helm` `AccuracyCertificate`），以及 **`.rfpack.zip` v1/v2** 全载荷检查（含 `thermal_drift`、`gradients`、`corner_manifest`、`contract_mask`、`farfield`、`budget_context`、`calibration_profile`、`causal_receipt`、`mesh_quality`、`geometry_spec`、`solver_hints`）。
+- **系统级级联链路预算、弹性归因与 CI Action**：`rfauto-contract budget` 支持混合 `.sNp`/`.rfpack.zip` 级联增益、噪声系数、IEEE 噪声块、IIP3/IP1dB、SFDR、MDS、EVM 与 ADC 裕度评估，内置裕量弹性导数与内联零 CDN 龙卷风灵敏度图、瓶颈级归因、逐级契约生成及根目录复合 GitHub Action（`action.yml`，详见 [`GITHUB_ACTION.md`](GITHUB_ACTION.md)）。
+- **可行域多胞体、高级仲裁与不确定度**：联合 40 条 SymPy 边界求解 `scipy.optimize.linprog` 最大内接 Chebyshev 球、2D 切片（`fbw_vs_rl`/`fbw_vs_il`/`ka_vs_fbw`）、`spec_targets.json` 叠加与零误报复核（`services/feasibility.py`）；闭式向量化 2×2 `sigma_max` 无源快径（`checks/forensics.py`）；IEEE 1597.1 FSV 与 $K\ge 3$ 共识仲裁（`checks/arbitration.py`）；IEEE 370 2x-Thru 夹具取证（`checks/fixture_forensics.py`）；GUM（JCGM 100:2008）不确定度传播与 ILAC-G8 保护带 `GUARD_BAND_WARN`（`checks/uncertainty.py`）；伴随 WCC（`CORNER_COVERAGE_GAP`）+ 重要抽样/子集模拟/Split Conformal 良率界（`checks/corners.py`）；自适应 `contract_mask.json` / `solver_hints.json` 反馈导出器（`io/rfpack.py`）。
+- **SI/PI 瞬态眼图与非 DC 抗伪影 TDR**：`rfauto-contract si-pi`（`checks/si_pi_channel.py`）支持 2 端口单端、4 端口差分（`SDD21`/`SDD11`/`SCD21`）及安全 AST/MNA 解析 `rfauto-helm` 无源 SPICE `.subckt`（`LAPLACE`/`Foster RLGC`）；`checks/time_domain.py` 新增 `causal_deconv_tdr`（Blackman-Harris `-92 dB` 旁瓣）显著抑制非 DC 假先兆且保持真非因果脉冲 100% 检出。
+- **10 工具只读 MCP 与 Loop Bench v4.0**：懒导入 `FastMCP` 暴露 10 个原子只读工具 + 2 个目录资源（仅 GitHub `@v1.2.0`，永久零 PyPI）；零 CDN 双语 `Bench Dark` / `Lab Paper`（WCAG AA–AAA）工作台集成交互式多胞体切片与 `.rfpack.zip v2` 全载荷审阅器。
+- **严格只读承诺**：绝不修改原始 `.sNp` / `.subckt` / `.rfpack.zip` 文件，也**绝不做静默无源强制**来掩盖错误仿真或校准故障。

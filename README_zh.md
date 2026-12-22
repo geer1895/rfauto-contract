@@ -198,7 +198,7 @@ print(report.overall_status.value, report.exit_code)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {1.1.0},
+  version = {1.2.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ print(report.overall_status.value, report.exit_code)
 
 ## 更新日志
 
-更新日志：本次更新了只读 SI/PI 瞬态眼图与通道签核契约（`checks/si_pi_channel.py` 与 CLI `si-pi`，支持 `.s2p`/`.s4p` 差分 `SDD21` 及只读 AST/MNA 解析 `rfauto-helm` 无源 SPICE `.subckt` 的 `LAPLACE`/`Foster RLGC` 宏模型）、改进了非 DC 截断抗伪影 TDR（`checks/time_domain.py` `causal_deconv_tdr`：Blackman-Harris -92 dB 旁瓣切趾并保留真非因果先兆 100% 检出），以及优化了 Lab Paper 浅色主题首页拖放区与快速导览关闭按钮的 WCAG AA 对比度；以及对于 JSON Schema、版本号、Agent 技能卡与双语文档实现了同步更改（保持 40 条规则、26 项指标、10 个 MCP 工具、零 CDN 与零 PyPI 铁律不变）。目前版本 v1.1.0。
+更新日志：本次更新了 8 张双语双主题生态 v2 与本仓架构 SVG（`assets/`，与家族生态图逐字节一致）及全套 Agent/图文技术概览（汇总闭式 2×2 奇异值无源快径、混合实测链路预算与裕量弹性龙卷风图、IEEE 1597.1 FSV 与多求解器共识仲裁、IEEE 370 2x-Thru 夹具取证、GUM/ILAC-G8 保护带、伴随 WCC 与 IS/SuS/Split-Conformal 良率界、自适应 `solver_hints`、Chebyshev 可行域多胞体、10 工具只读 MCP、Loop Bench v4.0 及 `.rfpack.zip v2` 审阅器、SI/PI 瞬态眼图与无源 `.subckt` AST/MNA 解析、非 DC 抗伪影 TDR）；优化了 Lab Paper 浅色主题对比度与文档导航结构；以及对于 `action.yml`、`mcp_server.py` 与版本号元数据实现了同步更改（保持 40 条规则、26 项指标、零 CDN 与零 PyPI 铁律不变）。目前版本 v1.2.0。
