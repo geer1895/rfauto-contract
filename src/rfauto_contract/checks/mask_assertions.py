@@ -9,6 +9,7 @@ import numpy.typing as npt
 
 from rfauto_contract.core.enums import CheckStatus, ComparisonOp, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec, NetworkData, SpecRuleConfig
+from rfauto_contract.core.renorm import needs_renormalization, renormalize_network
 
 
 def _compute_margin(
@@ -69,10 +70,41 @@ def evaluate_spec_rule(
     rule: SpecRuleConfig,
     *,
     differential_pairs: list[tuple[int, int]] | None = None,
+    z_ref_ohm: float = 50.0,
 ) -> CheckResult:
-    """Evaluate a single declarative spec rule against NetworkData."""
+    """Evaluate a single declarative spec rule against NetworkData.
+
+    Networks with port reference impedances deviating from ``z_ref_ohm`` (default
+    50 Ohm) are renormalized with the same Kurokawa/Frickey power-wave helper used
+    by ``forensics.py`` and ``arbitration.py``.
+    """
+    eff_net = net
+    renorm_details: dict[str, object] = {
+        "renorm_applied": False,
+        "renorm_z_ref_ohm": float(z_ref_ohm),
+    }
+    if net.is_finite and needs_renormalization(net.z0_matrix(), z_ref_ohm):
+        try:
+            eff_net = renormalize_network(net, z_ref=z_ref_ohm)
+        except (ValueError, np.linalg.LinAlgError) as exc:
+            return CheckResult(
+                rule_id=rule.id,
+                category="spec",
+                tier=VerdictTier.SPEC_ASSERTION,
+                status=CheckStatus.OUT_OF_SCOPE,
+                message=(
+                    f"Abstained: power-wave renormalization to {z_ref_ohm:g} Ohm failed ({exc})."
+                ),
+                details=renorm_details,
+            )
+        renorm_details = {
+            "renorm_applied": True,
+            "renorm_z_ref_ohm": float(z_ref_ohm),
+            "renorm_provenance": "kurokawa_frickey_1994_power_wave",
+        }
+
     f_low, f_high = rule.band_hz
-    mask = (net.freq_hz >= f_low) & (net.freq_hz <= f_high)
+    mask = (eff_net.freq_hz >= f_low) & (eff_net.freq_hz <= f_high)
     if not np.any(mask):
         return CheckResult(
             rule_id=rule.id,
@@ -84,11 +116,12 @@ def evaluate_spec_rule(
                 f"[{f_low/1e9:.4g}, {f_high/1e9:.4g}] GHz."
             ),
             remediation_hint="Expand the Touchstone sweep to cover the contract band.",
+            details=renorm_details,
         )
 
     try:
         values, limit, units = _evaluate_metric(
-            net, rule, mask, differential_pairs=differential_pairs
+            eff_net, rule, mask, differential_pairs=differential_pairs
         )
     except ValueError as exc:
         return CheckResult(
@@ -97,9 +130,10 @@ def evaluate_spec_rule(
             tier=VerdictTier.SPEC_ASSERTION,
             status=CheckStatus.ERROR,
             message=str(exc),
+            details=renorm_details,
         )
 
-    sub_f = net.freq_hz[mask]
+    sub_f = eff_net.freq_hz[mask]
     if not np.all(np.isfinite(values)):
         bad_idx = int(np.argmax(~np.isfinite(values)))
         return CheckResult(
@@ -114,6 +148,7 @@ def evaluate_spec_rule(
             worst_freq_hz=float(sub_f[bad_idx]),
             message=f"Non-finite values encountered for metric '{rule.metric}'.",
             remediation_hint="Check S-parameter integrity and avoid singularities in band.",
+            details=renorm_details,
         )
 
     margins = _compute_margin(values, rule.op, limit)
@@ -145,6 +180,7 @@ def evaluate_spec_rule(
                 f"{abs(worst_margin):.4g} {units} at {worst_freq/1e9:.4g} GHz."
             )
         ),
+        details=renorm_details,
     )
 
 

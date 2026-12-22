@@ -198,7 +198,7 @@ print(report.overall_status.value, report.exit_code)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {0.7.0},
+  version = {0.8.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ print(report.overall_status.value, report.exit_code)
 
 ## 更新日志
 
-更新日志：本次更新了系统级级联射频链路预算模块（`services/budget.py`、`rfauto-contract budget`、MCP 工具 `rf_calc_link_budget`、`POST /api/budget`）、仓库根目录复合 GitHub Action（`action.yml`，支持 `check | diagnose | diff | budget` 与纯 GitHub 安装）及 `docs/GITHUB_ACTION.md`；优化了 Loop Bench v3.1 极限面板，新增双语级联链路预算卡片、内联瀑布图与关键术语（`IIP3`、`SFDR`、`MDS`、`ENOB`、`瓶颈级`）的 `?` 提示和术语表条目；以及对于版本号、Agent 技能卡与中英文技术文档实现了同步更改（保持 40 条规则、26 项指标、零 CDN 与零 PyPI 铁律不变）。目前版本 v0.7.0。
+更新日志：本次更新了混合实测 `.sNp`/`.rfpack.zip` 级联链路预算能力（支持级联 VSWR、失配损耗、可用功率增益 $G_a$ 与 IEEE `NoiseData` 噪声参数 `Fmin/Gamma_opt/Rn` 失配计算）、`ContractRunner.run_rfpack()` 一等公民入口以及 `.rfpack.zip v2` 可选载荷键（`farfield`、`budget_context`、`thermal_drift`、`calibration_profile`、`causal_receipt`，保持 `manifest.schema_version="1.0"` 向后兼容）；优化了 `rfpack-inspect --html` 离线 `.rfproof` 报告，完整渲染所有载荷卡片并配备零 CDN 双主题中英文 `?` 提示；以及对于 `checks/mask_assertions.py` 的非 50 Ω 功率波重归一化逻辑与 `forensics.py`/`arbitration.py` 同源对齐、版本号与双语文档实现了同步更改（保持 40 条规则、26 项指标、5 个 MCP 工具、零 CDN 与零 PyPI 铁律不变）。目前版本 v0.8.0。

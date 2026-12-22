@@ -34,6 +34,15 @@ _OPTIONAL_FILE_KEYS: tuple[str, ...] = (
     "kb_provenance",
     "contract_mask",
     "corner_manifest",
+    "solver_hints",
+    "mesh_quality",
+    "geometry_spec",
+    # .rfpack.zip v2 unified optional payloads (backward-compatible schema_version="1.0")
+    "farfield",
+    "budget_context",
+    "thermal_drift",
+    "calibration_profile",
+    "causal_receipt",
 )
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 _WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:")
@@ -91,6 +100,14 @@ def export_rfpack(
     kb_provenance: Mapping[str, Any] | str | Path | None = None,
     contract_mask: Mapping[str, Any] | str | Path | None = None,
     corner_manifest: Mapping[str, Any] | str | Path | None = None,
+    solver_hints: Mapping[str, Any] | str | Path | None = None,
+    mesh_quality: Mapping[str, Any] | str | Path | None = None,
+    geometry_spec: Mapping[str, Any] | str | Path | None = None,
+    farfield: Mapping[str, Any] | str | Path | None = None,
+    budget_context: Mapping[str, Any] | str | Path | None = None,
+    thermal_drift: Mapping[str, Any] | str | Path | None = None,
+    calibration_profile: Mapping[str, Any] | str | Path | None = None,
+    causal_receipt: Mapping[str, Any] | str | Path | None = None,
     created_by: str = "rfauto-contract",
 ) -> Path:
     """Create a neutral ``.rfpack.zip`` (schema 1.0) with Touchstone SHA-256 manifest."""
@@ -109,6 +126,14 @@ def export_rfpack(
         "kb_provenance": kb_provenance,
         "contract_mask": contract_mask,
         "corner_manifest": corner_manifest,
+        "solver_hints": solver_hints,
+        "mesh_quality": mesh_quality,
+        "geometry_spec": geometry_spec,
+        "farfield": farfield,
+        "budget_context": budget_context,
+        "thermal_drift": thermal_drift,
+        "calibration_profile": calibration_profile,
+        "causal_receipt": causal_receipt,
     }
     files_map: dict[str, str] = {}
     encoded_json: dict[str, str] = {}

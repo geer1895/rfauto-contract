@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -300,3 +301,76 @@ class ContractRunner:
         return self.run_loaded(
             loaded, bounds_only=bounds_only, artifact_overrides=artifact_overrides
         )
+
+    def run_rfpack(
+        self,
+        rfpack_path: str | Path,
+        *,
+        contract: ContractSpec | str | Path | None = None,
+        base_dir: Path | None = None,
+        artifact_origin: str = "em_simulation",
+        measured_mask: np.ndarray | None = None,
+    ) -> ContractReport:
+        """Verify a neutral ``.rfpack.zip`` bundle (SHA-256 + forensics + optional contract)."""
+        from rfauto_contract.io.rfpack import load_rfpack
+        from rfauto_contract.services.diagnosis import diagnose_network
+
+        src = Path(rfpack_path).resolve()
+        loaded = load_rfpack(src)
+        payloads: dict[str, Any] = loaded["payloads"]
+        suffix = Path(loaded["touchstone_name"]).suffix or ".s2p"
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tf:
+            tf.write(loaded["touchstone_bytes"])
+            tmp_ts = Path(tf.name)
+        try:
+            nominal = load_touchstone(tmp_ts)
+        finally:
+            tmp_ts.unlink(missing_ok=True)
+
+        if contract is None:
+            report = diagnose_network(
+                nominal,
+                origin=artifact_origin,
+                name=loaded["touchstone_name"],
+                measured_mask=measured_mask,
+            )
+        elif isinstance(contract, ContractSpec):
+            report = self.run_in_memory(
+                contract,
+                base_dir=base_dir or src.parent,
+                nominal=nominal,
+                measured_mask=measured_mask,
+            )
+        else:
+            loaded_contract = load_contract(contract)
+            sha = (
+                compute_contract_sha256(loaded_contract.source_path)
+                if loaded_contract.source_path.is_file()
+                else None
+            )
+            report = self.run_in_memory(
+                loaded_contract.spec,
+                base_dir=base_dir or loaded_contract.base_dir,
+                nominal=nominal,
+                contract_sha256=sha,
+                measured_mask=measured_mask,
+            )
+
+        report.metadata["rfpack_verified"] = True
+        report.metadata["rfpack_path"] = str(src)
+        report.metadata["touchstone_name"] = loaded["touchstone_name"]
+        report.metadata["touchstone_sha256"] = loaded["touchstone_sha256"]
+        report.metadata["rfpack_payload_keys"] = sorted(payloads.keys())
+        if isinstance(payloads.get("accuracy_certificate"), dict):
+            report.metadata["accuracy_certificate"] = payloads["accuracy_certificate"]
+        kb_raw = payloads.get("kb_provenance")
+        if isinstance(kb_raw, dict) and isinstance(kb_raw.get("notes"), list):
+            report.metadata["kb_notes"] = kb_raw["notes"]
+        extra_keys = {
+            k: v
+            for k, v in payloads.items()
+            if k not in ("contract_report", "accuracy_certificate", "kb_provenance")
+        }
+        if extra_keys:
+            report.metadata["rfpack_payloads"] = extra_keys
+        return report

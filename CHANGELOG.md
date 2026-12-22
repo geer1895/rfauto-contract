@@ -2,6 +2,19 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [0.8.0] - 2026-12-22
+
+### Added
+- **Mixed `.sNp` / `.rfpack.zip` Cascaded Link Budget (`services/budget.py`, `C-080-1`)**:
+  - Extended `StageSpec` (still `extra="forbid"`) with optional `sparam_path`, `rfpack_path` (mutually exclusive, SHA-256 verified), `in_port`, `out_port`, `eval_freq` (strict in-band interpolation, no extrapolation), and `z_source_ohm`.
+  - Computes cascaded complex $\Gamma_S / \Gamma_{\text{out}} / \Gamma_{\text{in}}$, `vswr_in`, `mismatch_loss_db`, available power gain `available_gain_db` ($G_a$), and exact IEEE `NoiseData` ($F_{\min}, \Gamma_{\text{opt}}, R_n$) mismatched noise factor; emits `HARD_VIOLATION` (`exit_code == 2`) on non-passive measured passive stages without silent clamping and honest `OUT_OF_SCOPE` when active noise data is absent.
+  - Added per-stage telemetry (`source_kind`, `source_sha256`, `eval_freq_hz`, `gamma_in_mag`, `gamma_out_mag`, `noise_model`) and a measured 2-port summary table in `render_budget_markdown`.
+- **`ContractRunner.run_rfpack()` (`engine/runner.py`)**: First-class bundle verifier validating relative paths and Touchstone SHA-256 before running forensics and optional contract assertions.
+- **`.rfpack.zip v2` optional payloads & full-payload `.rfproof` HTML (`io/rfpack.py`, `reporters/html_singlefile.py`, `cli.py`)**: Registered `solver_hints`, `mesh_quality`, `geometry_spec`, `farfield`, `budget_context`, `thermal_drift`, `calibration_profile`, and `causal_receipt` (backward-compatible `manifest.schema_version="1.0"`). Upgraded `rfpack-inspect --html` to render all present payloads with zero-CDN dual-theme bilingual cards and `?` tooltips.
+
+### Fixed
+- **Unified 50 Ω power-wave renormalization in `checks/mask_assertions.py`**: Non-50 Ω networks now reuse `core.renorm.renormalize_network` identically to `forensics.py` and `arbitration.py`, recording normalization provenance in `CheckResult.details`.
+
 ## [0.7.0] - 2026-12-22
 
 ### Added

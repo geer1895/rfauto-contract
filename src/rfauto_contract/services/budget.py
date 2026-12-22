@@ -6,13 +6,16 @@ Strictly reuses SymPy-verified bound functions with zero duplicated formulas and
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import math
 import re
+import tempfile
 from pathlib import Path
 from typing import Any, Literal
 
+import numpy as np
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
@@ -32,6 +35,7 @@ from rfauto_contract.bounds.p1db_iip3 import (
 from rfauto_contract.bounds.thermal_mds import compute_mds_sensitivity_dbm
 from rfauto_contract.core.enums import CheckStatus, DeviceTopology, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec
+from rfauto_contract.core.renorm import renormalize_network
 from rfauto_contract.core.units import (
     db_to_linear_power,
     linear_power_to_db,
@@ -42,6 +46,8 @@ from rfauto_contract.core.units import (
     parse_length_m,
     parse_time_s,
 )
+from rfauto_contract.io.rfpack import load_rfpack
+from rfauto_contract.io.touchstone import TouchstoneLoadError, load_touchstone
 from rfauto_contract.reporters.design_tokens import render_theme_css
 
 StageKind = Literal["antenna", "filter", "lna", "attenuator", "mixer", "pa", "adc"]
@@ -142,6 +148,26 @@ class StageSpec(BaseModel):
     f_in: str | float | None = None
     band: tuple[str | float, str | float] | None = None
     memoryless_cubic_compressive: bool = False
+    sparam_path: str | None = None
+    rfpack_path: str | None = None
+    in_port: int = Field(default=1, ge=1)
+    out_port: int = Field(default=2, ge=1)
+    eval_freq: str | float | None = None
+    z_source_ohm: float = Field(default=50.0, gt=0.0)
+
+    @field_validator("eval_freq")
+    @classmethod
+    def _val_eval_freq(cls, value: str | float | None) -> str | float | None:
+        if value is not None and parse_frequency_hz(value) <= 0.0:
+            raise ValueError(f"eval_freq must be strictly positive, got {value!r}")
+        return value
+
+    @field_validator("z_source_ohm")
+    @classmethod
+    def _val_z_source(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError(f"z_source_ohm must be finite, got {value!r}")
+        return value
 
     @field_validator("band")
     @classmethod
@@ -217,6 +243,16 @@ class StageSpec(BaseModel):
         if self.jitter_s is not None and self.jitter is not None:
             raise ValueError(
                 f"Stage {self.name!r}: specify either 'jitter_s' or 'jitter', not both."
+            )
+        if self.sparam_path is not None and self.rfpack_path is not None:
+            raise ValueError(
+                f"Stage {self.name!r}: specify either 'sparam_path' or 'rfpack_path', not both."
+            )
+        if (self.sparam_path is not None or self.rfpack_path is not None) and (
+            self.in_port == self.out_port
+        ):
+            raise ValueError(
+                f"Stage {self.name!r}: in_port and out_port must differ for measured 2-port stages."
             )
         return self
 
@@ -407,6 +443,18 @@ class StageBudgetRow(BaseModel):
     adc_enob: float | None = None
     adc_eq_nf_db: float | None = None
     adc_headroom_db: float | None = None
+    source_kind: Literal["scalar", "touchstone", "rfpack"] = "scalar"
+    source_sha256: str | None = None
+    eval_freq_hz: float | None = None
+    vswr_in: float | None = None
+    mismatch_loss_db: float | None = None
+    available_gain_db: float | None = None
+    gamma_in_mag: float | None = None
+    gamma_out_mag: float | None = None
+    noise_model: (
+        Literal["scalar", "passive_thermal", "ieee_noise_data", "adc_equivalent_nf", "out_of_scope"]
+        | None
+    ) = None
     assumptions_checked: list[str] = Field(default_factory=list)
 
 
@@ -584,8 +632,157 @@ def _oos_check(rule_id: str, tier: VerdictTier, reason: str, provenance: str) ->
     )
 
 
-def evaluate_link_budget(spec: LinkBudgetSpec) -> LinkBudgetResult:
+def _interp_complex(
+    freqs: Any, vals: Any, target_hz: float
+) -> complex:
+    re = float(np.interp(target_hz, freqs, np.real(vals)))
+    im = float(np.interp(target_hz, freqs, np.imag(vals)))
+    return complex(re, im)
+
+
+def _load_measured_stage(
+    st: StageSpec,
+    anchor_dir: Path,
+    default_freq_hz: float | None,
+) -> dict[str, Any]:
+    """Read-only load of a measured .sNp or .rfpack.zip stage evaluated at eval_freq."""
+    is_rfpack = st.rfpack_path is not None
+    raw_path = st.rfpack_path if is_rfpack else st.sparam_path
+    assert raw_path is not None
+    p = Path(raw_path)
+    resolved = p.resolve() if p.is_absolute() else (anchor_dir / p).resolve()
+    if not resolved.is_file():
+        raise LinkBudgetLoadError(f"Stage {st.name!r}: artifact not found: {resolved}")
+
+    if is_rfpack:
+        try:
+            bundle = load_rfpack(resolved)
+        except (ValueError, OSError, json.JSONDecodeError) as exc:
+            raise LinkBudgetLoadError(f"Stage {st.name!r}: invalid .rfpack.zip: {exc}") from exc
+        ts_sha = str(bundle["touchstone_sha256"])
+        suffix = Path(str(bundle["touchstone_name"])).suffix or ".s2p"
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tf:
+            tf.write(bundle["touchstone_bytes"])
+            tmp_ts = Path(tf.name)
+        try:
+            net = load_touchstone(tmp_ts)
+        except TouchstoneLoadError as exc:
+            raise LinkBudgetLoadError(
+                f"Stage {st.name!r}: embedded Touchstone invalid: {exc}"
+            ) from exc
+        finally:
+            tmp_ts.unlink(missing_ok=True)
+        source_kind: Literal["touchstone", "rfpack"] = "rfpack"
+    else:
+        ts_bytes = resolved.read_bytes()
+        ts_sha = hashlib.sha256(ts_bytes).hexdigest()
+        try:
+            net = load_touchstone(resolved)
+        except TouchstoneLoadError as exc:
+            raise LinkBudgetLoadError(
+                f"Stage {st.name!r}: unable to load Touchstone {resolved}: {exc}"
+            ) from exc
+        source_kind = "touchstone"
+
+    if not net.is_finite:
+        raise LinkBudgetLoadError(
+            f"Stage {st.name!r}: measured S-parameters contain NaN or Inf."
+        )
+    if st.in_port > net.n_ports or st.out_port > net.n_ports:
+        raise LinkBudgetLoadError(
+            f"Stage {st.name!r}: port indices ({st.in_port}, {st.out_port}) exceed "
+            f"network port count ({net.n_ports})."
+        )
+
+    f_hz = parse_frequency_hz(st.eval_freq) if st.eval_freq is not None else default_freq_hz
+    if f_hz is None:
+        raise LinkBudgetLoadError(
+            f"Stage {st.name!r}: measured stage requires eval_freq or top-level freq/band."
+        )
+    f_lo = float(net.freq_hz[0])
+    f_hi = float(net.freq_hz[-1])
+    if f_hz < f_lo - 1e-6 or f_hz > f_hi + 1e-6:
+        raise LinkBudgetLoadError(
+            f"Stage {st.name!r}: eval_freq {f_hz / 1e9:.4g} GHz is outside sweep "
+            f"[{f_lo / 1e9:.4g}, {f_hi / 1e9:.4g}] GHz (extrapolation forbidden)."
+        )
+
+    raw_noise = net.noise
+    try:
+        renorm = renormalize_network(net, z_ref=50.0)
+    except (ValueError, np.linalg.LinAlgError) as exc:
+        raise LinkBudgetLoadError(
+            f"Stage {st.name!r}: 50 Ohm power-wave renormalization failed: {exc}"
+        ) from exc
+
+    i_p = st.in_port - 1
+    o_p = st.out_port - 1
+    s11 = _interp_complex(renorm.freq_hz, renorm.s[:, i_p, i_p], f_hz)
+    s12 = _interp_complex(renorm.freq_hz, renorm.s[:, i_p, o_p], f_hz)
+    s21 = _interp_complex(renorm.freq_hz, renorm.s[:, o_p, i_p], f_hz)
+    s22 = _interp_complex(renorm.freq_hz, renorm.s[:, o_p, o_p], f_hz)
+
+    noise_pt: dict[str, Any] | None = None
+    if raw_noise is not None:
+        nf_lo = float(raw_noise.freq_hz[0])
+        nf_hi = float(raw_noise.freq_hz[-1])
+        if nf_lo - 1e-6 <= f_hz <= nf_hi + 1e-6:
+            nfmin_db = float(np.interp(f_hz, raw_noise.freq_hz, raw_noise.nfmin_db))
+            g_opt = _interp_complex(raw_noise.freq_hz, raw_noise.gamma_opt, f_hz)
+            rn_ohm = float(np.interp(f_hz, raw_noise.freq_hz, raw_noise.rn_ohm))
+            if (
+                math.isfinite(nfmin_db)
+                and math.isfinite(rn_ohm)
+                and math.isfinite(g_opt.real)
+                and math.isfinite(g_opt.imag)
+                and rn_ohm >= 0.0
+                and abs(g_opt) < 1.0
+            ):
+                noise_pt = {
+                    "nfmin_db": nfmin_db,
+                    "gamma_opt": g_opt,
+                    "rn_ohm": rn_ohm,
+                    "z0_ohm": float(raw_noise.z0_ohm),
+                }
+
+    return {
+        "source_kind": source_kind,
+        "source_sha256": ts_sha,
+        "eval_freq_hz": float(f_hz),
+        "s11": s11,
+        "s12": s12,
+        "s21": s21,
+        "s22": s22,
+        "noise": noise_pt,
+    }
+
+
+def _ieee_noise_factor(
+    noise_pt: dict[str, Any], gamma_s: complex
+) -> float | None:
+    """IEEE noise factor F(Gamma_S) = Fmin + 4*(Rn/Z0)*|Gamma_S - Gamma_opt|^2 / ..."""
+    gs_mag2 = abs(gamma_s) ** 2
+    if gs_mag2 >= 1.0 - 1e-12:
+        return None
+    f_min = db_to_linear_power(float(noise_pt["nfmin_db"]))
+    g_opt = complex(noise_pt["gamma_opt"])
+    denom = (1.0 - gs_mag2) * (abs(1.0 + g_opt) ** 2)
+    if denom <= 1e-15:
+        return None
+    rn_norm = float(noise_pt["rn_ohm"]) / float(noise_pt["z0_ohm"])
+    f_val = f_min + 4.0 * rn_norm * (abs(gamma_s - g_opt) ** 2) / denom
+    if not math.isfinite(f_val) or f_val <= 0.0:
+        return None
+    return float(f_val)
+
+
+def evaluate_link_budget(
+    spec: LinkBudgetSpec,
+    *,
+    base_dir: str | Path | None = None,
+) -> LinkBudgetResult:
     """Evaluate a cascaded RF link budget using existing SymPy-verified bound formulas."""
+    anchor_dir = (Path(base_dir) if base_dir is not None else Path.cwd()).resolve()
     chain_assumptions: list[str] = [
         f"chain_reference_temp_k = {spec.temp_k:.1f} K",
         "matched available-gain cascade (IEEE T0 = 290 K noise factor reference)",
@@ -596,6 +793,50 @@ def evaluate_link_budget(spec: LinkBudgetSpec) -> LinkBudgetResult:
         center_freq_hz = parse_frequency_hz(spec.rf_link.freq)
     band_hz = parse_band_hz(spec.band) if spec.band is not None else None
 
+    # Pre-load any measured .sNp / .rfpack.zip stages and propagate cascaded Gamma_S / Gamma_in.
+    measured_data: list[dict[str, Any] | None] = [
+        _load_measured_stage(st, anchor_dir, center_freq_hz)
+        if (st.sparam_path is not None or st.rfpack_path is not None)
+        else None
+        for st in spec.stages
+    ]
+    gamma_s_list: list[complex] = []
+    gamma_out_list: list[complex | None] = []
+    g_s_cur: complex = 0.0 + 0.0j
+    for idx_m, (st_m, md) in enumerate(zip(spec.stages, measured_data, strict=True)):
+        if md is None:
+            gamma_s_list.append(0.0 + 0.0j)
+            gamma_out_list.append(None)
+            g_s_cur = 0.0 + 0.0j
+            continue
+        prev_was_scalar = idx_m == 0 or measured_data[idx_m - 1] is None
+        if prev_was_scalar and abs(st_m.z_source_ohm - 50.0) > 1e-9:
+            g_s_cur = complex((st_m.z_source_ohm - 50.0) / (st_m.z_source_ohm + 50.0), 0.0)
+        gamma_s_list.append(g_s_cur)
+        denom_s = 1.0 - md["s11"] * g_s_cur
+        if abs(denom_s) > 1e-15:
+            g_out = md["s22"] + (md["s12"] * md["s21"] * g_s_cur) / denom_s
+        else:
+            g_out = None
+        gamma_out_list.append(g_out)
+        g_s_cur = g_out if (g_out is not None and math.isfinite(abs(g_out))) else 0.0 + 0.0j
+
+    gamma_in_list: list[complex | None] = [None] * len(spec.stages)
+    g_l_cur: complex = 0.0 + 0.0j
+    for idx_m in range(len(spec.stages) - 1, -1, -1):
+        md = measured_data[idx_m]
+        if md is None:
+            g_l_cur = 0.0 + 0.0j
+            continue
+        denom_l = 1.0 - md["s22"] * g_l_cur
+        if abs(denom_l) > 1e-15:
+            g_in = md["s11"] + (md["s12"] * md["s21"] * g_l_cur) / denom_l
+        else:
+            g_in = None
+        gamma_in_list[idx_m] = g_in
+        g_l_cur = g_in if (g_in is not None and math.isfinite(abs(g_in))) else 0.0 + 0.0j
+
+    pre_checks: list[CheckResult] = []
     rows: list[StageBudgetRow] = []
     friis_tuples: list[tuple[float, float]] = []
     delta_f_terms: list[float] = []
@@ -634,7 +875,101 @@ def evaluate_link_budget(spec: LinkBudgetSpec) -> LinkBudgetResult:
     for idx, st in enumerate(spec.stages):
         st_temp_k = st.temp_k if st.temp_k is not None else spec.temp_k
         st_assumptions: list[str] = []
-        g_db = _resolve_stage_gain_db(st)
+        md = measured_data[idx]
+        source_kind: Literal["scalar", "touchstone", "rfpack"] = (
+            md["source_kind"] if md is not None else "scalar"
+        )
+        source_sha256: str | None = md["source_sha256"] if md is not None else None
+        eval_freq_hz: float | None = md["eval_freq_hz"] if md is not None else None
+        vswr_in: float | None = None
+        mismatch_loss_db: float | None = None
+        available_gain_db: float | None = None
+        gamma_in_mag: float | None = None
+        gamma_out_mag: float | None = None
+        g_a_lin: float | None = None
+        noise_model: (
+            Literal[
+                "scalar",
+                "passive_thermal",
+                "ieee_noise_data",
+                "adc_equivalent_nf",
+                "out_of_scope",
+            ]
+            | None
+        ) = None
+
+        if md is not None:
+            g_s_k = gamma_s_list[idx]
+            g_out_k = gamma_out_list[idx]
+            g_in_k = gamma_in_list[idx]
+            if g_in_k is not None and math.isfinite(abs(g_in_k)):
+                gamma_in_mag = abs(g_in_k)
+                if gamma_in_mag < 1.0 - 1e-12:
+                    vswr_in = (1.0 + gamma_in_mag) / (1.0 - gamma_in_mag)
+                    mismatch_loss_db = -10.0 * math.log10(max(1.0 - gamma_in_mag**2, 1e-30))
+            if g_out_k is not None and math.isfinite(abs(g_out_k)):
+                gamma_out_mag = abs(g_out_k)
+            denom_s = 1.0 - md["s11"] * g_s_k
+            if (
+                g_out_k is not None
+                and gamma_out_mag is not None
+                and abs(g_s_k) < 1.0 - 1e-12
+                and gamma_out_mag < 1.0 - 1e-12
+                and abs(denom_s) > 1e-15
+            ):
+                num_ga = (abs(md["s21"]) ** 2) * (1.0 - abs(g_s_k) ** 2)
+                den_ga = (abs(denom_s) ** 2) * (1.0 - gamma_out_mag**2)
+                if num_ga > 0.0 and den_ga > 0.0:
+                    g_a_lin = num_ga / den_ga
+                    available_gain_db = linear_power_to_db(g_a_lin)
+            g_db: float | None = available_gain_db
+            st_assumptions.append(
+                f"measured 2-port ({source_kind}, ports {st.in_port}->{st.out_port}) "
+                f"@ {eval_freq_hz / 1e9:.4g} GHz (50 Ohm power-wave renorm)"
+                if eval_freq_hz is not None
+                else f"measured 2-port ({source_kind})"
+            )
+            # Hard passivity gate for passive measured stages (zero silent clamping).
+            if st.kind in PASSIVE_STAGE_KINDS and (
+                (g_a_lin is not None and g_a_lin > 1.0 + 1e-6)
+                or (gamma_in_mag is not None and gamma_in_mag >= 1.0 + 1e-6)
+                or (gamma_out_mag is not None and gamma_out_mag >= 1.0 + 1e-6)
+            ):
+                is_gain_violation = g_a_lin is not None and g_a_lin > 1.0 + 1e-6
+                meas_val = (
+                    available_gain_db
+                    if (is_gain_violation and available_gain_db is not None)
+                    else max(gamma_in_mag or 0.0, gamma_out_mag or 0.0)
+                )
+                ga_s = f"{available_gain_db:.4f} dB" if available_gain_db is not None else "N/A"
+                gi_s = f"{gamma_in_mag:.5f}" if gamma_in_mag is not None else "N/A"
+                go_s = f"{gamma_out_mag:.5f}" if gamma_out_mag is not None else "N/A"
+                pre_checks.append(
+                    CheckResult(
+                        rule_id=f"budget.passivity.{_slugify(st.name)}",
+                        category="link_budget",
+                        tier=VerdictTier.HARD_VIOLATION,
+                        status=CheckStatus.FAIL,
+                        measured=round(meas_val, 6),
+                        limit=0.0 if is_gain_violation else 1.0,
+                        margin=round(
+                            (0.0 - meas_val) if is_gain_violation else (1.0 - meas_val),
+                            6,
+                        ),
+                        units="dB" if is_gain_violation else "|Gamma|",
+                        worst_freq_hz=eval_freq_hz,
+                        provenance="conservation_of_energy (no silent passivity enforcement)",
+                        message=(
+                            f"Passive measured stage '{st.name}' violates passivity "
+                            f"(G_a={ga_s}, |Gamma_in|={gi_s}, |Gamma_out|={go_s})."
+                        ),
+                        remediation_hint=(
+                            "Re-export clean passive Touchstone data; do NOT silently clamp gain."
+                        ),
+                    )
+                )
+        else:
+            g_db = _resolve_stage_gain_db(st)
         if g_db is None:
             gain_complete = False
             missing_gain_stages.append(st.name)
@@ -687,28 +1022,67 @@ def evaluate_link_budget(spec: LinkBudgetSpec) -> LinkBudgetResult:
                     adc_headroom_db = fs_dbm - adc_in_dbm
                     adc_headroom_last = adc_headroom_db
 
-        if st.nf_db is not None:
+        if md is not None and md["noise"] is not None:
+            f_ieee = _ieee_noise_factor(md["noise"], gamma_s_list[idx])
+            if f_ieee is not None:
+                nf_db = linear_power_to_db(f_ieee)
+                nf_source = "ieee_noise_data"
+                noise_model = "ieee_noise_data"
+                st_assumptions.append(
+                    "IEEE NoiseData F(Gamma_S) evaluated from Fmin, Gamma_opt, Rn"
+                )
+            elif st.nf_db is not None:
+                nf_db = parse_db(st.nf_db)
+                nf_source = "explicit"
+                noise_model = "scalar"
+            else:
+                nf_complete = False
+                noise_model = "out_of_scope"
+                missing_nf_stages.append(st.name)
+        elif st.nf_db is not None:
             nf_db = parse_db(st.nf_db)
             nf_source = "explicit"
+            noise_model = "scalar"
         elif st.kind in PASSIVE_STAGE_KINDS:
-            if st.loss_db is not None:
-                loss_val = parse_db(st.loss_db)
-            elif g_db is not None and g_db < 0.0:
-                loss_val = -g_db
+            if md is not None:
+                if g_a_lin is not None and 0.0 < g_a_lin <= 1.0 + 1e-6:
+                    loss_val = max(0.0, -linear_power_to_db(g_a_lin))
+                    f_pass = compute_passive_loss_noise_factor(
+                        loss_val, physical_temp_k=st_temp_k
+                    )
+                    nf_db = linear_power_to_db(f_pass)
+                    nf_source = f"passive_thermal_{st_temp_k:g}K"
+                    noise_model = "passive_thermal"
+                    st_assumptions.append(
+                        f"passive thermal noise factor from measured G_a loss={loss_val:.3f} dB "
+                        f"at T={st_temp_k:.1f} K"
+                    )
+                else:
+                    nf_complete = False
+                    noise_model = "out_of_scope"
+                    missing_nf_stages.append(st.name)
             else:
-                loss_val = 0.0
-            f_pass = compute_passive_loss_noise_factor(loss_val, physical_temp_k=st_temp_k)
-            nf_db = linear_power_to_db(f_pass)
-            nf_source = f"passive_thermal_{st_temp_k:g}K"
-            st_assumptions.append(
-                f"passive thermal noise factor F = 1 + (L - 1)*({st_temp_k:.1f} K / 290 K) "
-                f"for loss={loss_val:.2f} dB"
-            )
+                if st.loss_db is not None:
+                    loss_val = parse_db(st.loss_db)
+                elif g_db is not None and g_db < 0.0:
+                    loss_val = -g_db
+                else:
+                    loss_val = 0.0
+                f_pass = compute_passive_loss_noise_factor(loss_val, physical_temp_k=st_temp_k)
+                nf_db = linear_power_to_db(f_pass)
+                nf_source = f"passive_thermal_{st_temp_k:g}K"
+                noise_model = "passive_thermal"
+                st_assumptions.append(
+                    f"passive thermal noise factor F = 1 + (L - 1)*({st_temp_k:.1f} K / 290 K) "
+                    f"for loss={loss_val:.2f} dB"
+                )
         elif st.kind == "adc" and adc_eq_nf_db is not None:
             nf_db = adc_eq_nf_db
             nf_source = "adc_equivalent_nf"
+            noise_model = "adc_equivalent_nf"
         else:
             nf_complete = False
+            noise_model = "out_of_scope"
             missing_nf_stages.append(st.name)
 
         # --- Linearity (IIP3 / IP1dB) resolution ---
@@ -843,6 +1217,19 @@ def evaluate_link_budget(spec: LinkBudgetSpec) -> LinkBudgetResult:
                 adc_headroom_db=(
                     round(adc_headroom_db, 4) if adc_headroom_db is not None else None
                 ),
+                source_kind=source_kind,
+                source_sha256=source_sha256,
+                eval_freq_hz=round(eval_freq_hz, 2) if eval_freq_hz is not None else None,
+                vswr_in=round(vswr_in, 4) if vswr_in is not None else None,
+                mismatch_loss_db=(
+                    round(mismatch_loss_db, 4) if mismatch_loss_db is not None else None
+                ),
+                available_gain_db=(
+                    round(available_gain_db, 4) if available_gain_db is not None else None
+                ),
+                gamma_in_mag=round(gamma_in_mag, 6) if gamma_in_mag is not None else None,
+                gamma_out_mag=round(gamma_out_mag, 6) if gamma_out_mag is not None else None,
+                noise_model=noise_model,
                 assumptions_checked=st_assumptions,
             )
         )
@@ -962,7 +1349,7 @@ def evaluate_link_budget(spec: LinkBudgetSpec) -> LinkBudgetResult:
         evm_floor_pct = round(compute_evm_floor_pct(snr_db, rms_phase_noise_deg=pn_deg), 4)
 
     # --- Target Checks ---
-    checks: list[CheckResult] = []
+    checks: list[CheckResult] = list(pre_checks)
     t = spec.targets
 
     if t.max_nf_db is not None:
@@ -1573,6 +1960,31 @@ def render_budget_markdown(result: LinkBudgetResult) -> str:
                 f"| {r.index} | {r.name} | {_fmt_opt(r.d_nf_sys_db_per_db_nf, prec=4)} | "
                 f"{_fmt_opt(r.d_iip3_sys_db_per_db_iip3, prec=4)} | "
                 f"{_fmt_opt(r.d_iip3_sys_db_per_db_gain, prec=4)} |"
+            )
+    if any(r.source_kind != "scalar" for r in result.stages):
+        lines.extend(
+            [
+                "",
+                "### Measured 2-Port Stages (50 Ohm Power-Wave Cascade)",
+                "",
+                (
+                    "| # | Stage | Source | f_eval (GHz) | VSWR_in | ML (dB) | G_a (dB) "
+                    "| Noise Model |"
+                ),
+                (
+                    "| - | ----- | ------ | ------------ | ------- | ------- | -------- "
+                    "| ----------- |"
+                ),
+            ]
+        )
+        for r in result.stages:
+            if r.source_kind == "scalar":
+                continue
+            fe_str = f"{r.eval_freq_hz / 1e9:.4g}" if r.eval_freq_hz is not None else "—"
+            lines.append(
+                f"| {r.index} | {r.name} | `{r.source_kind}` | {fe_str} | "
+                f"{_fmt_opt(r.vswr_in)} | {_fmt_opt(r.mismatch_loss_db)} | "
+                f"{_fmt_opt(r.available_gain_db)} | `{r.noise_model or '—'}` |"
             )
     if result.results:
         lines.extend(["", "### Target Checks", "", "| Rule | Status | Measured | Limit | Margin |"])

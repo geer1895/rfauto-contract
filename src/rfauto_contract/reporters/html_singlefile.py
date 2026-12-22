@@ -52,6 +52,7 @@ class SingleFileHtmlReporter:
         touchstone_name: str | None = None,
         accuracy_certificate: dict[str, Any] | None = None,
         kb_notes: list[dict[str, Any]] | None = None,
+        extra_payloads: dict[str, Any] | None = None,
     ) -> str:
         from rfauto_contract import __version__
 
@@ -79,6 +80,10 @@ class SingleFileHtmlReporter:
         eff_kb = kb_notes
         if eff_kb is None and isinstance(report.metadata.get("kb_notes"), list):
             eff_kb = report.metadata["kb_notes"]
+
+        eff_extra = extra_payloads
+        if eff_extra is None and isinstance(report.metadata.get("rfpack_payloads"), dict):
+            eff_extra = report.metadata["rfpack_payloads"]
 
         n_total = len(report.results)
         n_pass = sum(1 for r in report.results if r.status == CheckStatus.PASS)
@@ -245,6 +250,67 @@ class SingleFileHtmlReporter:
                 f'</div><div class="card-body">{kb_items}</div></div>'
             )
 
+        payload_meta: dict[str, tuple[str, str, str]] = {
+            "mesh_quality": ("网格质量", "pl_mesh_quality", "tip_pl_mesh"),
+            "geometry_spec": ("几何规格", "pl_geometry_spec", "tip_pl_geom"),
+            "gradients": ("伴随灵敏度梯度", "pl_gradients", "tip_pl_grad"),
+            "corner_manifest": ("工艺角清单", "pl_corner_manifest", "tip_pl_corner"),
+            "contract_mask": ("频段约束掩模", "pl_contract_mask", "tip_pl_mask"),
+            "solver_hints": ("求解器建议", "pl_solver_hints", "tip_pl_hints"),
+            "farfield": ("远场辐射指标", "pl_farfield", "tip_pl_ff"),
+            "budget_context": ("链路预算上下文", "pl_budget_context", "tip_pl_budget"),
+            "thermal_drift": ("电热频漂", "pl_thermal_drift", "tip_pl_thermal"),
+            "calibration_profile": ("材料校准档案", "pl_calibration_profile", "tip_pl_cal"),
+            "causal_receipt": ("因果修复回执", "pl_causal_receipt", "tip_pl_causal"),
+        }
+        payload_cards_list: list[str] = []
+        if eff_extra:
+            for pkey in sorted(eff_extra.keys()):
+                pval = eff_extra[pkey]
+                if pval is None:
+                    continue
+                zh_title, i18n_k, tip_k = payload_meta.get(
+                    pkey, (pkey, "", "tip_pl_generic")
+                )
+                title_html = (
+                    f'<span data-i18n="{i18n_k}">{esc(zh_title)}</span>'
+                    if i18n_k
+                    else esc(pkey)
+                )
+                if isinstance(pval, dict):
+                    schema_badge = (
+                        f'<span class="pill pass">schema '
+                        f'{esc(str(pval.get("schema_version")))}</span>'
+                        if pval.get("schema_version") is not None
+                        else f'<span class="pill">{esc(pkey)}</span>'
+                    )
+                    p_rows = "".join(
+                        f"<tr><td class='cert-k'><code>{esc(str(k))}</code></td>"
+                        "<td class='cert-v'><code>"
+                        + esc(
+                            json.dumps(v, ensure_ascii=False, allow_nan=False)
+                            if isinstance(v, (dict, list))
+                            else str(v)
+                        )
+                        + "</code></td></tr>"
+                        for k, v in pval.items()
+                    )
+                    body_html = f"<table class='cert-tbl'><tbody>{p_rows}</tbody></table>"
+                else:
+                    schema_badge = f'<span class="pill">{esc(pkey)}</span>'
+                    body_html = (
+                        "<pre class='prov'>"
+                        f"{esc(json.dumps(pval, indent=2, ensure_ascii=False, allow_nan=False))}"
+                        "</pre>"
+                    )
+                payload_cards_list.append(
+                    '<div class="card"><div class="card-head">'
+                    f'<h2>{title_html} <span class="tip" data-i18n-title="{tip_k}">?</span></h2>'
+                    f"{schema_badge}</div><div class='card-body table-scroll'>{body_html}</div>"
+                    "</div>"
+                )
+        payload_cards = "".join(payload_cards_list)
+
         rcs = report.metadata.get("root_causes") or []
         rc_card = ""
         if rcs:
@@ -324,6 +390,7 @@ class SingleFileHtmlReporter:
             proof_card=proof_card,
             cert_card=cert_card,
             kb_card=kb_card,
+            payload_cards=payload_cards,
             rc_card=rc_card,
             interactive_card=interactive_card,
             static_card=static_card,
@@ -514,6 +581,7 @@ _REPORT_TEMPLATE = """<!DOCTYPE html>
   {proof_card}
   {cert_card}
   {kb_card}
+  {payload_cards}
   {rc_card}
   {interactive_card}
   {static_card}
@@ -573,6 +641,24 @@ const LANGS = {{
     tip_rec: '互易性：常规无源对称介质网络满足 S = S^T（隔离器/环形器/放大器除外）。',
     tip_cau: '因果性：系统响应不能早于激励出现；扫频过窄时诚实标为暂不适用。',
     tip_oos: '暂不适用（OUT_OF_SCOPE）：缺少物理前提或频宽不足时主动弃权，不制造假失败。',
+    pl_mesh_quality: '网格质量', pl_geometry_spec: '几何规格',
+    pl_gradients: '伴随灵敏度梯度', pl_corner_manifest: '工艺角清单',
+    pl_contract_mask: '频段约束掩模', pl_solver_hints: '求解器建议',
+    pl_farfield: '远场辐射指标', pl_budget_context: '链路预算上下文',
+    pl_thermal_drift: '电热频漂', pl_calibration_profile: '材料校准档案',
+    pl_causal_receipt: '因果修复回执',
+    tip_pl_mesh: '记录四面体网格单元数、畸变/反转单元数与质量统计（只读透传）。',
+    tip_pl_geom: '记录几何结构参数与端口尺寸规格，便于跨求解器复核。',
+    tip_pl_grad: '求解器导出的目标函数对几何参数的伴随灵敏度梯度。',
+    tip_pl_corner: 'PVT 工艺角清单及各角点相对路径与参数扰动定义。',
+    tip_pl_mask: '面向下游电磁扫频的频段约束掩模与权重。',
+    tip_pl_hints: '历史验证或求解器给出的参考求解提示（只读）。',
+    tip_pl_ff: '远场方向性、辐射效率及 E/H 面方向图切片摘要。',
+    tip_pl_budget: '该器件在系统级联链路预算中的分配指标与灵敏度上下文。',
+    tip_pl_thermal: '功率损耗引起的温升频漂与冷态预畸变数据。',
+    tip_pl_cal: '实测拟合的衬底介电常数、损耗角正切与刻蚀偏置校准参数。',
+    tip_pl_causal: '由失效症状、参数调整及验证前后裕度构成的因果回执。',
+    tip_pl_generic: '封装在 .rfpack.zip 中的附加 JSON 元数据载荷（只读透传）。',
     ro_hint: '悬停查看数值；拖拽频响图放大，双击还原', bode_t: '幅频曲线 (dB)',
     smith_t: 'Smith 圆图 (VSWR=2)', tdr_t: '时域阶跃阻抗 Z(t) · 50 Ω', static_t: '矢量图',
     th_rule: '检验项', th_tier: '层级', th_status: '结论', th_meas: '实测',
@@ -600,6 +686,24 @@ const LANGS = {{
       + '(isolators/circulators/amps exempt).',
     tip_cau: 'Causality: output cannot precede input; narrow sweeps return OUT_OF_SCOPE honestly.',
     tip_oos: 'OUT_OF_SCOPE: honest abstention when required assumptions or bandwidth are missing.',
+    pl_mesh_quality: 'Mesh Quality', pl_geometry_spec: 'Geometry Spec',
+    pl_gradients: 'Adjoint Gradients', pl_corner_manifest: 'Corner Manifest',
+    pl_contract_mask: 'Contract Mask', pl_solver_hints: 'Solver Hints',
+    pl_farfield: 'Far-Field Metrics', pl_budget_context: 'Link Budget Context',
+    pl_thermal_drift: 'Thermal Drift', pl_calibration_profile: 'Calibration Profile',
+    pl_causal_receipt: 'Causal Receipt',
+    tip_pl_mesh: 'Read-only tetrahedron count, inverted-element check, and quality metrics.',
+    tip_pl_geom: 'Geometric and port dimensions archived for cross-solver reproducibility.',
+    tip_pl_grad: 'Adjoint sensitivity gradients exported by the upstream EM solver.',
+    tip_pl_corner: 'PVT corner sweep manifest listing corner IDs, paths, and perturbations.',
+    tip_pl_mask: 'Frequency-band spec mask exported for downstream adaptive EM sweeps.',
+    tip_pl_hints: 'Read-only upstream solver configuration hints.',
+    tip_pl_ff: 'Far-field directivity, radiation efficiency, and E/H plane cuts.',
+    tip_pl_budget: 'Stage allocation and sensitivity context from the parent link budget.',
+    tip_pl_thermal: 'Power-dissipation thermal frequency drift and cold predistortion.',
+    tip_pl_cal: 'Correlated substrate permittivity, loss tangent, and etch-bias profile.',
+    tip_pl_causal: 'Failure symptom, delta parameters, and verified margin receipt.',
+    tip_pl_generic: 'Additional read-only JSON payload embedded inside the .rfpack.zip bundle.',
     ro_hint: 'Hover for live values; drag Bode to zoom, dbl-click reset',
     bode_t: 'Bode S-Parameters (dB)', smith_t: 'Smith Chart (VSWR=2)',
     tdr_t: 'TDR Impedance Z(t) · 50 Ω', static_t: 'Static Vector Plots',

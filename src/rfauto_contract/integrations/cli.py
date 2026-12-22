@@ -838,6 +838,11 @@ def rfpack_inspect(
                 if isinstance(kb_raw, dict) and isinstance(kb_raw.get("notes"), list)
                 else None
             )
+            extra_payloads = {
+                k: v
+                for k, v in payloads.items()
+                if k not in ("contract_report", "accuracy_certificate", "kb_provenance")
+            }
             html_out.parent.mkdir(parents=True, exist_ok=True)
             html_out.write_text(
                 SingleFileHtmlReporter().render(
@@ -850,6 +855,7 @@ def rfpack_inspect(
                     touchstone_name=loaded["touchstone_name"],
                     accuracy_certificate=cert_doc,
                     kb_notes=kb_notes,
+                    extra_payloads=extra_payloads or None,
                 ),
                 encoding="utf-8",
             )
@@ -912,7 +918,11 @@ def budget(
             )
             raise typer.Exit(code=3)
 
-    res = evaluate_link_budget(spec)
+    try:
+        res = evaluate_link_budget(spec, base_dir=link_yaml.resolve().parent)
+    except LinkBudgetLoadError as exc:
+        typer.echo(f"Link budget error: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
 
     if html_out is not None:
         html_out.parent.mkdir(parents=True, exist_ok=True)
