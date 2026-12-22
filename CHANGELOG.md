@@ -2,6 +2,19 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [0.6.0] - 2026-12-22
+
+### Added
+- **Neutral portable interchange `v1.0` (`io/rfpack.py`)**: `export_rfpack`, `load_rfpack` (strict relative-path & Touchstone SHA-256 verification), `export_contract_mask`, `load_corner_manifest`, and `build_contract_from_prior` (`spec_targets.json` → validated `ContractSpec` draft).
+- **Pre-flight physical feasibility map (`services/feasibility.py` & `rfauto-contract feasibility`)**: Deterministic screening across Bode-Fano, Chu-Harrington, Cohn finite-Qu loss, and Friis noise with optional `spec_targets.json` prior overlay and zero-CDN dual-theme SVG radar HTML export.
+- **Signed Offline `.rfproof` HTML reports (`reporters/html_singlefile.py`)**: Embeds Touchstone/contract SHA-256 fingerprints, physical axiom receipt, optional Solver Accuracy Certificate card (`--cert`), optional Historical Failure Notes card (`--kb-home`), and real `__version__` footer (fixing stale version string).
+- **De-embedding guidance in arbitration & diff**: Added `suggested_deembed_delay_ps` and `deembed_guidance` when port reference-plane offsets are isolated, plus explicit `--json` flag on `rfauto-contract diff`.
+- **New CLI & Web routes**: `rfauto-contract rfpack-inspect`, `--corners-manifest` / `--cert` / `--export-mask` / `--rfpack-out` on `check`, `--cert` / `--kb-home` / `--rfpack-out` on `diagnose`, `--from-prior` on `inspect`, and `POST /api/rfpack` (raw `.rfpack.zip` or base64 JSON, 16 MB guard).
+- **GitHub-only Release CI & pre-staged browser demo**: Added `.github/workflows/release.yml` (wheel + sdist + `SHA256SUMS.txt`, zero PyPI upload), `examples/public_arena_60s.py`, `tests/unit/test_family_contract_conformance.py`, and zero-CDN offline `docs/web-demo/index.html` (staged locally; GitHub Pages not enabled).
+
+### Changed
+- Removed all bare PyPI install commands (`pip install "rfauto-contract[mcp]"`) across docs and MCP server hints in favor of `pip install -e ".[mcp]"` and pinned `git+https://github.com/geer1895/rfauto-contract.git@v0.6.0` instructions.
+
 ## [0.5.1] - 2026-12-22
 
 ### Fixed

@@ -1,6 +1,6 @@
 # `AGENTS.md` — Rapid-Start Handbook for AI Coding Agents
 
-Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` forensic judge (`rfauto-contract`, CLI alias `rf-contract`, `v0.5.1`). Part of the decoupled **RFAuto** ecosystem; 100% standalone.
+Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` forensic judge (`rfauto-contract`, CLI alias `rf-contract`, `v0.6.0`). Part of the decoupled **RFAuto** ecosystem; 100% standalone.
 
 ## Task → Command Decision Table
 
@@ -13,6 +13,8 @@ Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Tou
 | Full contract check (bounds + forensics + masks + corners + diff) | `rfauto-contract check <file.yaml> --format cli,json,markdown --out-dir rf_reports/` |
 | Compare two solver exports with port-delay arbitration | `rfauto-contract diff <base.sNp> <cand.sNp> --markdown` |
 | Launch local zero-CDN Web Workbench (`zh`/`en`, dark/light) | `rfauto-contract web --host 127.0.0.1 --port 8765` |
+| Pre-flight feasibility radar map (4 canonical bounds) | `rfauto-contract feasibility --f-ghz 3.5 --bw-frac 0.06 --out rf_reports/feas.json --html rf_reports/feas.html` |
+| Validate & inspect neutral `.rfpack.zip` bundle | `rfauto-contract rfpack-inspect bundle.rfpack.zip --json --html rf_reports/proof.html` |
 | Referee self-test (6 positive/negative physics controls) | `rfauto-contract self-test` |
 
 Other utilities: `rfauto-contract rules --json` (`40` bounds, `26` metrics), `rfauto-contract schema --out schema.json`, `rfauto-contract lock <file.yaml>`, `rfauto-contract validate-suite benchmarks/suite_v1 --strict`, `rfauto-contract version`.
@@ -46,7 +48,7 @@ from rfauto_contract.integrations.mcp_server import (
 
 ## Optional Read-Only MCP Server (4 Tools + 2 Resources)
 
-Install with `pip install "rfauto-contract[mcp]"`, then run via stdio:
+Install with `pip install -e ".[mcp]"` (GitHub-only, no PyPI; or `git+https://github.com/geer1895/rfauto-contract.git@v0.6.0`), then run via stdio:
 
 ```bash
 python -c "from rfauto_contract.integrations.mcp_server import run_stdio_server; run_stdio_server()"

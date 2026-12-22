@@ -312,7 +312,7 @@ def test_b3_pick_dsl_tdr_sarif_and_mask_edge_cases(tmp_path: Path) -> None:
     )
     sarif_txt = SarifReporter().render(rep)
     assert '"fix it"' in sarif_txt
-    assert '"0.5.1"' in sarif_txt
+    assert '"0.6.0"' in sarif_txt
 
     freqs = np.linspace(3.0e9, 4.0e9, 21)
     s2 = np.zeros((21, 2, 2), dtype=np.complex128)

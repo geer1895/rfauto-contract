@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
+import importlib
 import json
 import os
+import tempfile
+import zipfile
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import numpy as np
 import typer
@@ -25,6 +29,13 @@ from rfauto_contract.io.contract_loader import (
     verify_contract_lock,
     write_contract_lock,
 )
+from rfauto_contract.io.rfpack import (
+    build_contract_from_prior,
+    export_contract_mask,
+    export_rfpack,
+    load_corner_manifest,
+    load_rfpack,
+)
 from rfauto_contract.io.touchstone import TouchstoneLoadError, load_touchstone
 from rfauto_contract.reporters import (
     JsonReporter,
@@ -42,6 +53,7 @@ from rfauto_contract.reporters import (
 )
 from rfauto_contract.services.catalog import RuleCatalogService
 from rfauto_contract.services.diagnosis import diagnose_network
+from rfauto_contract.services.feasibility import compute_feasibility_map, render_feasibility_html
 
 app = typer.Typer(
     name="rfauto-contract",
@@ -95,6 +107,38 @@ forensics:
 """
 
 
+def _load_json_dict(path: Path, label: str) -> dict[str, Any]:
+    """Load and validate a JSON object from disk."""
+    try:
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        typer.echo(f"{label} error: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
+    if not isinstance(parsed, dict):
+        typer.echo(f"{label} error: expected JSON object in {path}", err=True)
+        raise typer.Exit(code=3)
+    return parsed
+
+
+def _query_kb_notes_optional(
+    kb_home: Path | None, root_causes: list[Any], *, limit: int = 3
+) -> list[dict[str, Any]]:
+    """Optional read-only lookup in design-kb; silently skips when absent."""
+    if kb_home is None:
+        return []
+    try:
+        mod = importlib.import_module("design_kb.plugins.rfauto")
+        fn = getattr(mod, "query_root_cause_notes", None)
+        if not callable(fn):
+            return []
+        notes = fn(kb_home, root_causes, limit=limit)
+        if isinstance(notes, list):
+            return [dict(n) for n in notes if isinstance(n, dict)]
+    except Exception:  # noqa: BLE001
+        return []
+    return []
+
+
 def _emit_report(
     report: ContractReport,
     fmt_str: str,
@@ -105,6 +149,10 @@ def _emit_report(
     tdr_svg: str | None = None,
     nominal: NetworkData | None = None,
     spec: ContractSpec | None = None,
+    touchstone_sha256: str | None = None,
+    touchstone_name: str | None = None,
+    accuracy_certificate: dict[str, Any] | None = None,
+    kb_notes: list[dict[str, Any]] | None = None,
 ) -> None:
     formats = [f.strip().lower() for f in fmt_str.split(",") if f.strip()]
     if not formats:
@@ -127,6 +175,10 @@ def _emit_report(
                 tdr_svg=tdr_svg,
                 nominal=nominal,
                 spec=spec,
+                touchstone_sha256=touchstone_sha256,
+                touchstone_name=touchstone_name,
+                accuracy_certificate=accuracy_certificate,
+                kb_notes=kb_notes,
             )
         else:
             rendered = reporter.render(report)
@@ -157,6 +209,22 @@ def check(
     out_dir: Annotated[
         Path | None, typer.Option("--out-dir", help="Write formatted reports (e.g. rf_reports/).")
     ] = None,
+    corners_manifest: Annotated[
+        Path | None,
+        typer.Option("--corners-manifest", help="Optional neutral corner_manifest.json."),
+    ] = None,
+    cert: Annotated[
+        Path | None,
+        typer.Option("--cert", help="Optional solver accuracy_certificate.json."),
+    ] = None,
+    export_mask: Annotated[
+        Path | None,
+        typer.Option("--export-mask", help="Optional output path for contract_mask.json."),
+    ] = None,
+    rfpack_out: Annotated[
+        Path | None,
+        typer.Option("--rfpack-out", help="Optional output path for .rfpack.zip bundle."),
+    ] = None,
 ) -> None:
     """Run full physical contract verification (bounds -> forensics -> specs -> corners -> arb)."""
     try:
@@ -165,22 +233,76 @@ def check(
         typer.echo(f"Contract error: {exc}", err=True)
         raise typer.Exit(code=3) from exc
 
+    artifact_overrides: dict[str, str | Path | list[str | Path]] | None = None
+    manifest_doc: dict[str, Any] | None = None
+    if corners_manifest is not None:
+        try:
+            manifest_doc = load_corner_manifest(corners_manifest)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            typer.echo(f"Corner manifest error: {exc}", err=True)
+            raise typer.Exit(code=3) from exc
+        corner_paths: list[str | Path] = [
+            c["resolved_path"] for c in manifest_doc["corners"]
+        ]
+        artifact_overrides = {"corners": corner_paths}
+
+    cert_doc = _load_json_dict(cert, "Certificate") if cert is not None else None
+
     svg_plot: str | None = None
     smith_svg: str | None = None
     tdr_svg: str | None = None
     nom_net: NetworkData | None = None
-    if "html" in fmt.lower():
-        nom_path = loaded.resolve_nominal_path()
-        if nom_path is not None and nom_path.exists():
-            try:
-                nom_net = load_touchstone(nom_path)
-                svg_plot = render_mask_svg(nom_net, loaded.spec, include_xmlns=False)
-                smith_svg = render_smith_svg(nom_net, include_xmlns=False)
-                tdr_svg = render_tdr_svg(nom_net, include_xmlns=False)
-            except TouchstoneLoadError:
-                nom_net = None
+    nom_path = loaded.resolve_nominal_path()
+    ts_sha: str | None = None
+    ts_name: str | None = None
+    if nom_path is not None and nom_path.is_file():
+        ts_sha = hashlib.sha256(nom_path.read_bytes()).hexdigest()
+        ts_name = nom_path.name
+    if "html" in fmt.lower() and nom_path is not None and nom_path.exists():
+        try:
+            nom_net = load_touchstone(nom_path)
+            svg_plot = render_mask_svg(nom_net, loaded.spec, include_xmlns=False)
+            smith_svg = render_smith_svg(nom_net, include_xmlns=False)
+            tdr_svg = render_tdr_svg(nom_net, include_xmlns=False)
+        except TouchstoneLoadError:
+            nom_net = None
 
-    report = ContractRunner().run_loaded(loaded, bounds_only=False)
+    report = ContractRunner().run_loaded(
+        loaded, bounds_only=False, artifact_overrides=artifact_overrides
+    )
+    if ts_sha is not None:
+        report.metadata["touchstone_sha256"] = ts_sha
+    if cert_doc is not None:
+        report.metadata["accuracy_certificate"] = cert_doc
+
+    mask_path: Path | None = None
+    if export_mask is not None:
+        mask_path = export_contract_mask(loaded.spec, export_mask)
+        typer.echo(f"Wrote contract mask to {mask_path}", err=True)
+
+    if rfpack_out is not None:
+        if nom_path is None or not nom_path.is_file():
+            typer.echo("Cannot create .rfpack.zip: nominal Touchstone file missing.", err=True)
+            raise typer.Exit(code=3)
+        mask_payload: Path | dict[str, Any] | None = mask_path
+        if mask_payload is None and loaded.spec.specs:
+            with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tf:
+                tmp_mask = Path(tf.name)
+            try:
+                export_contract_mask(loaded.spec, tmp_mask)
+                mask_payload = json.loads(tmp_mask.read_text(encoding="utf-8"))
+            finally:
+                tmp_mask.unlink(missing_ok=True)
+        out_bundle = export_rfpack(
+            rfpack_out,
+            nom_path,
+            accuracy_certificate=cert_doc,
+            contract_report=report.model_dump(mode="json"),
+            contract_mask=mask_payload,
+            corner_manifest=manifest_doc,
+        )
+        typer.echo(f"Wrote RFPack bundle to {out_bundle}", err=True)
+
     if out_dir is None and fmt.strip().lower() in _MACHINE_FORMATS:
         typer.echo(
             f"[rf-contract] {report.overall_status.value} (exit {report.exit_code})",
@@ -195,6 +317,9 @@ def check(
         tdr_svg=tdr_svg,
         nominal=nom_net,
         spec=loaded.spec,
+        touchstone_sha256=ts_sha,
+        touchstone_name=ts_name,
+        accuracy_certificate=cert_doc,
     )
     if report.exit_code != 0:
         raise typer.Exit(code=report.exit_code)
@@ -237,6 +362,10 @@ def diff(
     markdown: Annotated[
         bool, typer.Option("--markdown", help="Emit PR-friendly Markdown diff.")
     ] = False,
+    as_json: Annotated[
+        bool,
+        typer.Option("--json", help="Emit structured JSON diff (default when not --markdown)."),
+    ] = False,
 ) -> None:
     """Compute a semantic diff between two S-parameter files."""
     try:
@@ -248,20 +377,28 @@ def diff(
         raise typer.Exit(code=3) from exc
 
     summary = diff_networks(net_base, net_cand, spec)
-    if markdown:
+    if markdown and not as_json:
         typer.echo(render_diff_markdown(summary))
     else:
-        typer.echo(json.dumps(summary, indent=2))
+        typer.echo(json.dumps(summary, indent=2, allow_nan=False))
     if summary.get("any_regression"):
         raise typer.Exit(code=1)
 
 
 @app.command()
 def inspect(
-    sparam: Annotated[Path, typer.Argument(help="Touchstone (.sNp) file to inspect.")],
+    sparam: Annotated[
+        Path | None, typer.Argument(help="Touchstone (.sNp) file to inspect.")
+    ] = None,
     init_contract: Annotated[
         bool, typer.Option("--init", help="Generate a starter rf-contract.yaml from file.")
     ] = False,
+    from_prior: Annotated[
+        Path | None,
+        typer.Option(
+            "--from-prior", help="Bootstrap contract draft from neutral spec_targets.json."
+        ),
+    ] = None,
     output: Annotated[
         Path, typer.Option("-o", "--output", help="Destination YAML path when using --init.")
     ] = Path("rf-contract.yaml"),
@@ -269,7 +406,26 @@ def inspect(
         bool, typer.Option("--force", help="Overwrite existing YAML when using --init.")
     ] = False,
 ) -> None:
-    """Inspect a Touchstone file and optionally bootstrap a valid contract YAML in 5 seconds."""
+    """Inspect a Touchstone file or bootstrap a contract draft from spec_targets.json."""
+    if from_prior is not None:
+        if init_contract and output.exists() and not force:
+            typer.echo(f"Refusing to overwrite existing file: {output} (pass --force).", err=True)
+            raise typer.Exit(code=3)
+        try:
+            doc = build_contract_from_prior(from_prior, out_yaml=output if init_contract else None)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            typer.echo(f"Prior input error: {exc}", err=True)
+            raise typer.Exit(code=3) from exc
+        if init_contract:
+            typer.echo(f"Generated prior-assisted contract draft at {output}")
+        else:
+            typer.echo(json.dumps(doc, indent=2, allow_nan=False))
+        return
+
+    if sparam is None:
+        typer.echo("Provide a Touchstone file path or --from-prior <spec_targets.json>.", err=True)
+        raise typer.Exit(code=3)
+
     try:
         net = load_touchstone(sparam)
     except TouchstoneLoadError as exc:
@@ -499,6 +655,18 @@ def diagnose(
         Path | None,
         typer.Option("--html", help="Optional path to write full interactive HTML dashboard."),
     ] = None,
+    cert: Annotated[
+        Path | None,
+        typer.Option("--cert", help="Optional solver accuracy_certificate.json."),
+    ] = None,
+    kb_home: Annotated[
+        Path | None,
+        typer.Option("--kb-home", help="Optional design-kb home for read-only failure notes."),
+    ] = None,
+    rfpack_out: Annotated[
+        Path | None,
+        typer.Option("--rfpack-out", help="Optional output path for .rfpack.zip bundle."),
+    ] = None,
 ) -> None:
     """Zero-YAML instant RF X-Ray triage for any Touchstone (.sNp / .ts) file."""
     try:
@@ -507,7 +675,19 @@ def diagnose(
         typer.echo(f"Input error: {exc}", err=True)
         raise typer.Exit(code=3) from exc
 
+    cert_doc = _load_json_dict(cert, "Certificate") if cert is not None else None
+    ts_sha = hashlib.sha256(sparam.read_bytes()).hexdigest() if sparam.is_file() else None
     report = diagnose_network(net, origin=origin, name=sparam.name)
+    if ts_sha is not None:
+        report.metadata["touchstone_sha256"] = ts_sha
+    if cert_doc is not None:
+        report.metadata["accuracy_certificate"] = cert_doc
+    kb_notes = _query_kb_notes_optional(
+        kb_home, list(report.metadata.get("root_causes") or []), limit=3
+    )
+    if kb_notes:
+        report.metadata["kb_notes"] = kb_notes
+
     active_summary = report.metadata.get("active_summary")
     if html_out is not None:
         html_out.parent.mkdir(parents=True, exist_ok=True)
@@ -518,10 +698,25 @@ def diagnose(
                 smith_svg=render_smith_svg(net, include_xmlns=False),
                 tdr_svg=render_tdr_svg(net, include_xmlns=False),
                 nominal=net,
+                touchstone_sha256=ts_sha,
+                touchstone_name=sparam.name,
+                accuracy_certificate=cert_doc,
+                kb_notes=kb_notes or None,
             ),
             encoding="utf-8",
         )
         typer.echo(f"Wrote X-Ray HTML dashboard to {html_out}", err=True)
+
+    if rfpack_out is not None:
+        kb_prov = {"notes": kb_notes} if kb_notes else None
+        out_bundle = export_rfpack(
+            rfpack_out,
+            sparam,
+            accuracy_certificate=cert_doc,
+            contract_report=report.model_dump(mode="json"),
+            kb_provenance=kb_prov,
+        )
+        typer.echo(f"Wrote RFPack bundle to {out_bundle}", err=True)
 
     if as_json:
         typer.echo(report.model_dump_json(indent=2))
@@ -529,6 +724,139 @@ def diagnose(
         typer.echo(RichCliReporter().render(report))
         if active_summary is not None:
             typer.echo(f"2-Port Summary: {json.dumps(active_summary)}")
+
+
+@app.command()
+def feasibility(
+    f_ghz: Annotated[float, typer.Option("--f-ghz", help="Center frequency in GHz.")],
+    bw_frac: Annotated[float, typer.Option("--bw-frac", help="Fractional bandwidth (0..1.5).")],
+    er: Annotated[float | None, typer.Option("--er", help="Optional substrate εr >= 1.")] = None,
+    loss_budget_db: Annotated[
+        float | None, typer.Option("--loss-budget-db", help="Optional insertion-loss budget in dB.")
+    ] = None,
+    prior_points_file: Annotated[
+        Path | None,
+        typer.Option("--prior-points", help="Optional spec_targets.json for prior overlay."),
+    ] = None,
+    out: Annotated[
+        Path | None, typer.Option("--out", help="Write feasibility map JSON.")
+    ] = None,
+    html_out: Annotated[
+        Path | None, typer.Option("--html", help="Write zero-CDN SVG radar HTML report.")
+    ] = None,
+) -> None:
+    """Compute a deterministic pre-flight RF physical feasibility map across 4 bounds."""
+    prior_points: list[dict[str, Any]] | None = None
+    if prior_points_file is not None:
+        prior_doc = _load_json_dict(prior_points_file, "Prior points")
+        raw_pts = prior_doc.get("prior_points")
+        if isinstance(raw_pts, list):
+            prior_points = [dict(p) for p in raw_pts if isinstance(p, dict)]
+    try:
+        result = compute_feasibility_map(
+            f_ghz=f_ghz,
+            bw_frac=bw_frac,
+            er=er,
+            loss_budget_db=loss_budget_db,
+            prior_points=prior_points,
+        )
+    except ValueError as exc:
+        typer.echo(f"Feasibility input error: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
+
+    rendered = json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False)
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(rendered + "\n", encoding="utf-8")
+        typer.echo(f"Wrote feasibility map JSON to {out}", err=True)
+    if html_out is not None:
+        html_out.parent.mkdir(parents=True, exist_ok=True)
+        html_out.write_text(render_feasibility_html(result), encoding="utf-8")
+        typer.echo(f"Wrote feasibility radar HTML to {html_out}", err=True)
+    if out is None:
+        typer.echo(rendered)
+
+
+@app.command("rfpack-inspect")
+def rfpack_inspect(
+    bundle: Annotated[Path, typer.Argument(help="Path to neutral .rfpack.zip bundle.")],
+    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON summary.")] = False,
+    html_out: Annotated[
+        Path | None, typer.Option("--html", help="Optional .rfproof HTML output path.")
+    ] = None,
+) -> None:
+    """Validate and inspect a neutral RFAuto Portable Bundle (.rfpack.zip)."""
+    try:
+        loaded = load_rfpack(bundle)
+    except (
+        FileNotFoundError,
+        zipfile.BadZipFile,
+        OSError,
+        ValueError,
+        json.JSONDecodeError,
+    ) as exc:
+        typer.echo(f"RFPack error: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
+
+    payloads: dict[str, Any] = loaded["payloads"]
+    summary = {
+        "valid": True,
+        "manifest": loaded["manifest"],
+        "touchstone_name": loaded["touchstone_name"],
+        "touchstone_sha256": loaded["touchstone_sha256"],
+        "sha256_verified": loaded["sha256_verified"],
+        "payload_keys": sorted(payloads.keys()),
+    }
+    if html_out is not None:
+        suffix = Path(loaded["touchstone_name"]).suffix or ".s2p"
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tf:
+            tf.write(loaded["touchstone_bytes"])
+            tmp_ts = Path(tf.name)
+        try:
+            net = load_touchstone(tmp_ts)
+            raw_cr = payloads.get("contract_report")
+            if isinstance(raw_cr, dict):
+                rep = ContractReport.model_validate(raw_cr)
+            else:
+                rep = diagnose_network(net, name=loaded["touchstone_name"])
+            cert_doc = (
+                payloads["accuracy_certificate"]
+                if isinstance(payloads.get("accuracy_certificate"), dict)
+                else None
+            )
+            kb_raw = payloads.get("kb_provenance")
+            kb_notes = (
+                kb_raw.get("notes")
+                if isinstance(kb_raw, dict) and isinstance(kb_raw.get("notes"), list)
+                else None
+            )
+            html_out.parent.mkdir(parents=True, exist_ok=True)
+            html_out.write_text(
+                SingleFileHtmlReporter().render(
+                    rep,
+                    svg_plot=render_mask_svg(net, include_xmlns=False),
+                    smith_svg=render_smith_svg(net, include_xmlns=False),
+                    tdr_svg=render_tdr_svg(net, include_xmlns=False),
+                    nominal=net,
+                    touchstone_sha256=loaded["touchstone_sha256"],
+                    touchstone_name=loaded["touchstone_name"],
+                    accuracy_certificate=cert_doc,
+                    kb_notes=kb_notes,
+                ),
+                encoding="utf-8",
+            )
+            typer.echo(f"Wrote RFPack .rfproof HTML to {html_out}", err=True)
+        finally:
+            tmp_ts.unlink(missing_ok=True)
+
+    if as_json:
+        typer.echo(json.dumps(summary, indent=2, ensure_ascii=False, allow_nan=False))
+    else:
+        typer.echo(
+            f"RFPack OK: {loaded['touchstone_name']} "
+            f"(sha256={loaded['touchstone_sha256'][:16]}..., "
+            f"files={', '.join(summary['payload_keys']) or 'none'})"
+        )
 
 
 @app.command()

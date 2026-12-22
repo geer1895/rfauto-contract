@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import base64
+import tempfile
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -12,10 +15,76 @@ from rfauto_contract.core.enums import ComparisonOp
 from rfauto_contract.core.units import parse_db
 from rfauto_contract.engine.runner import ContractRunner
 from rfauto_contract.io.contract_loader import ContractLoadError, load_contract_from_text
+from rfauto_contract.io.rfpack import load_rfpack
 from rfauto_contract.io.touchstone import TouchstoneLoadError, load_touchstone
 from rfauto_contract.reporters.charts import extract_interactive_chart_data
 from rfauto_contract.services.datasets import DatasetCatalogService
 from rfauto_contract.web.routes.common import json_resp, load_net_from_payload
+
+MAX_RFPACK_UPLOAD_BYTES = 16 * 1024 * 1024
+
+
+def handle_post_rfpack(raw_bytes: bytes, content_type: str = "") -> tuple[int, str, bytes]:
+    """Validate an uploaded ``.rfpack.zip`` (raw bytes or JSON ``rfpack_base64``)."""
+    import json
+
+    if len(raw_bytes) > MAX_RFPACK_UPLOAD_BYTES:
+        return json_resp(413, {"error": f"RFPack exceeds {MAX_RFPACK_UPLOAD_BYTES} byte limit."})
+    if not raw_bytes:
+        return json_resp(400, {"error": "Empty request body; send .rfpack.zip bytes."})
+
+    zip_bytes = raw_bytes
+    ct = content_type.lower()
+    if "application/json" in ct or raw_bytes[:1] == b"{":
+        try:
+            body = json.loads(raw_bytes.decode("utf-8"))
+            if not isinstance(body, dict) or not isinstance(body.get("rfpack_base64"), str):
+                return json_resp(
+                    400, {"error": "JSON body must contain string field 'rfpack_base64'."}
+                )
+            zip_bytes = base64.b64decode(body["rfpack_base64"], validate=True)
+        except Exception as exc:  # noqa: BLE001
+            return json_resp(400, {"error": f"Invalid base64 RFPack payload: {exc}"})
+        if len(zip_bytes) > MAX_RFPACK_UPLOAD_BYTES:
+            return json_resp(
+                413, {"error": f"Decoded RFPack exceeds {MAX_RFPACK_UPLOAD_BYTES} byte limit."}
+            )
+
+    with tempfile.NamedTemporaryFile(suffix=".rfpack.zip", delete=False) as tf:
+        tf.write(zip_bytes)
+        tmp_path = Path(tf.name)
+    try:
+        loaded = load_rfpack(tmp_path)
+    except (zipfile.BadZipFile, OSError, KeyError, json.JSONDecodeError) as exc:
+        return json_resp(400, {"error": f"Invalid RFPack archive: {exc}"})
+    except ValueError as exc:
+        return json_resp(422, {"error": str(exc)})
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+    payloads = loaded["payloads"]
+    summary: dict[str, Any] = {}
+    if isinstance(payloads.get("contract_report"), dict):
+        cr = payloads["contract_report"]
+        summary["overall_status"] = cr.get("overall_status")
+        summary["exit_code"] = cr.get("exit_code")
+        summary["forensics_clean"] = cr.get("forensics_clean")
+    if isinstance(payloads.get("accuracy_certificate"), dict):
+        cert = payloads["accuracy_certificate"]
+        summary["accuracy_certificate_schema"] = cert.get("schema_version")
+
+    return json_resp(
+        200,
+        {
+            "valid": True,
+            "manifest": loaded["manifest"],
+            "touchstone_name": loaded["touchstone_name"],
+            "touchstone_sha256": loaded["touchstone_sha256"],
+            "sha256_verified": loaded["sha256_verified"],
+            "payload_keys": sorted(payloads.keys()),
+            "summary": summary,
+        },
+    )
 
 
 def handle_post_contract_route(

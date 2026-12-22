@@ -1,7 +1,7 @@
 """Optional read-only MCP server exposing 4 atomic tools + 2 catalog resources.
 
 The tool & resource functions require zero MCP SDK dependency and can be imported directly.
-Installing ``pip install "rfauto-contract[mcp]"`` enables ``create_mcp_server()`` and
+Installing ``pip install -e ".[mcp]"`` enables ``create_mcp_server()`` and
 ``run_stdio_server()`` via lazy imports.
 """
 
@@ -149,7 +149,8 @@ def create_mcp_server() -> Any:
     except ImportError as exc:
         raise ImportError(
             "Optional MCP dependency is not installed. "
-            'Install it with: pip install "rfauto-contract[mcp]"'
+            'Install it with: pip install -e ".[mcp]" '
+            '(or from GitHub Release / git+https://github.com/geer1895/rfauto-contract.git@v0.6.0#egg=rfauto-contract[mcp])'
         ) from exc
 
     server = FastMCP("rfauto-contract")

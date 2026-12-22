@@ -256,8 +256,27 @@ def arbitrate_solvers(
     passed = len(failures) == 0
 
     hint = None
+    suggested_deembed_delay_ps: float | None = None
+    deembed_guidance = ""
     if offset_or_flip_detected:
         delays_ps = [round(d * 1e12, 3) for d in port_delays_s]
+        dominant = max(delays_ps, key=abs)
+        if abs(dominant) > 0.05:
+            suggested_deembed_delay_ps = float(dominant)
+            deembed_terms = ", ".join(
+                f"P{idx + 1}: {val:+.3f} ps"
+                for idx, val in enumerate(delays_ps)
+                if abs(val) > 0.05
+            )
+            deembed_guidance = (
+                f"De-embed port reference plane(s) ({deembed_terms}; "
+                f"dominant shift {dominant:+.3f} ps) and re-check phase alignment."
+            )
+        else:
+            deembed_guidance = (
+                f"Polarity flip detected (polarity={port_pol}). "
+                "Verify port integration line orientation."
+            )
         hint = (
             f"Residual drops by {100.0*(1.0 - aligned_rms/max(raw_rms, 1e-9)):.1f}% after "
             f"port calibration (delays_ps={delays_ps}, polarity={port_pol}). "
@@ -295,6 +314,8 @@ def arbitrate_solvers(
             "aligned_complex_rms": aligned_rms,
             "port_delays_ps": [d * 1e12 for d in port_delays_s],
             "port_polarity": port_pol,
+            "suggested_deembed_delay_ps": suggested_deembed_delay_ps,
+            "deembed_guidance": deembed_guidance,
             "center_freq_shift_hz": freq_shift_hz,
             "center_freq_shift_pct": freq_shift_pct,
             "z0_mismatch": z0_mismatch,

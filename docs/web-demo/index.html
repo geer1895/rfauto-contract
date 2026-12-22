@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>rfauto-contract — Offline .s2p Demo</title>
+<style>
+  :root, [data-theme="dark"] {
+    color-scheme: dark;
+    --canvas: #0B0F16; --surface: #121924; --raised: #1A2331; --plot: #070A10;
+    --bezel: #2B384B; --border: #232E3E; --border-strong: #34435A;
+    --grid: #1D2736; --t1: #EEF3F9; --t2: #A9B6C8; --t3: #8C9BB1;
+    --copper: #F0A868; --int: #4D9DFF; --int-soft: rgba(77,157,255,0.12);
+    --pass: #3DD68C; --pass-soft: rgba(61,214,140,0.10);
+    --fail: #FF6B7A; --fail-soft: rgba(255,107,122,0.10);
+    --warn: #F5B942; --s11: #F7E54A; --s21: #5CBCF5;
+  }
+  [data-theme="paper"] {
+    color-scheme: light;
+    --canvas: #F1F3F6; --surface: #FFFFFF; --raised: #F5F7FA; --plot: #FFFFFF;
+    --bezel: #D4DCE6; --border: #DFE5EC; --border-strong: #C2CCD8;
+    --grid: #DCE3EB; --t1: #0F141B; --t2: #48546A; --t3: #5E6B79;
+    --copper: #9A5019; --int: #1565D8; --int-soft: rgba(21,101,216,0.08);
+    --pass: #0B6E46; --pass-soft: rgba(11,110,70,0.08);
+    --fail: #C62839; --fail-soft: rgba(198,40,57,0.08);
+    --warn: #8A5A00; --s11: #8A7600; --s21: #1B82C2;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 20px; background: var(--canvas); color: var(--t1);
+    font-family: "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; display: grid; gap: 14px; }
+  .card { background: var(--surface); border: 1px solid var(--bezel); border-radius: 8px; }
+  .head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 12px 16px; border-bottom: 1px solid var(--border); flex-wrap: wrap;
+  }
+  .head h1 { margin: 0; font-size: 17px; }
+  .sub { font-size: 12px; color: var(--t3); margin-top: 2px; }
+  .body { padding: 14px 16px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .btn {
+    padding: 6px 11px; border-radius: 5px; border: 1px solid var(--border-strong);
+    background: var(--raised); color: var(--t1); cursor: pointer; font-size: 12px;
+  }
+  .btn.primary { background: var(--int); border-color: var(--int); color: #fff; }
+  .drop {
+    border: 1.5px dashed var(--border-strong); border-radius: 8px; padding: 20px;
+    text-align: center; background: var(--raised); color: var(--t2); cursor: pointer;
+    transition: border-color 0.15s;
+  }
+  .drop.over { border-color: var(--int); background: var(--int-soft); color: var(--t1); }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .tile {
+    background: var(--raised); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px;
+  }
+  .tile .lbl { font-size: 11px; color: var(--t3); }
+  .tile .val {
+    font-family: ui-monospace, Consolas, monospace; font-size: 16px; font-weight: 700;
+    margin-top: 3px;
+  }
+  .tile.ok { border-color: var(--pass); background: var(--pass-soft); }
+  .tile.bad { border-color: var(--fail); background: var(--fail-soft); }
+  .plots { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 12px; }
+  .plot-box {
+    background: var(--plot); border: 1px solid var(--border); border-radius: 6px; padding: 8px;
+  }
+  .readout {
+    font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--int);
+    background: var(--int-soft); border: 1px solid var(--border); border-radius: 5px;
+    padding: 6px 10px; margin-bottom: 10px;
+  }
+  .err { color: var(--fail); font-size: 12px; margin-top: 8px; }
+  @media (max-width: 860px) { .plots { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <div class="head">
+      <div>
+        <h1 data-i18n="title">rfauto-contract · 离线 .s2p 体检演示</h1>
+        <div class="sub" data-i18n="subtitle">100% 浏览器内存解析 · 零外网 CDN · 文件永不上传</div>
+      </div>
+      <div class="toolbar">
+        <button class="btn primary" id="demoBtn" data-i18n="load_demo">载入内置演示</button>
+        <button class="btn" id="langBtn">EN</button>
+        <button class="btn" id="themeBtn">Bench Dark</button>
+      </div>
+    </div>
+    <div class="body">
+      <div class="drop" id="dropZone">
+        <div data-i18n="drop_hint">拖放 Touchstone 1.0 .s2p 文件到此处，或点击选择文件（支持 RI / MA / DB 与 Hz / kHz / MHz / GHz）</div>
+        <input type="file" id="fileInput" accept=".s2p,.txt" hidden>
+      </div>
+      <div id="errBox" class="err"></div>
+    </div>
+  </div>
+
+  <div class="card" id="kpiCard">
+    <div class="body">
+      <div class="kpis">
+        <div class="tile"><div class="lbl" data-i18n="k_file">文件</div><div class="val" id="vFile">-</div></div>
+        <div class="tile" id="tPas"><div class="lbl" data-i18n="k_pas">无源性 max σmax</div><div class="val" id="vSig">-</div></div>
+        <div class="tile" id="tRec"><div class="lbl" data-i18n="k_rec">互易性 max|S21-S12|</div><div class="val" id="vRec">-</div></div>
+        <div class="tile"><div class="lbl" data-i18n="k_s11">最差回波 S11 max</div><div class="val" id="vS11">-</div></div>
+        <div class="tile"><div class="lbl" data-i18n="k_s21">通带/全段 S21 min</div><div class="val" id="vS21">-</div></div>
+        <div class="tile"><div class="lbl" data-i18n="k_pts">频点数 / 格式</div><div class="val" id="vPts">-</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="head">
+      <h1 style="font-size:14px" data-i18n="plot_t">交互式 SVG 幅频图与 Smith 圆图</h1>
+      <div class="sub" id="freqSpan">-</div>
+    </div>
+    <div class="body">
+      <div class="readout" id="readout" data-i18n="ro_hint">悬停在幅频图上查看精确频点与复阻抗</div>
+      <div class="plots">
+        <div class="plot-box"><svg id="svgBode" viewBox="0 0 640 280" width="100%"></svg></div>
+        <div class="plot-box"><svg id="svgSmith" viewBox="0 0 280 280" width="100%"></svg></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const SVG_NS = "http://www.w3.org/2000/svg";
+const I18N = {
+  zh: {
+    title: "rfauto-contract · 离线 .s2p 体检演示",
+    subtitle: "100% 浏览器内存解析 · 零外网 CDN · 文件永不上传",
+    load_demo: "载入内置演示",
+    drop_hint: "拖放 Touchstone 1.0 .s2p 文件到此处，或点击选择文件（支持 RI / MA / DB 与 Hz / kHz / MHz / GHz）",
+    k_file: "文件", k_pas: "无源性 max σmax", k_rec: "互易性 max|S21-S12|",
+    k_s11: "最大 S11 (dB)", k_s21: "最小 S21 (dB)", k_pts: "频点数 / 格式",
+    plot_t: "交互式 SVG 幅频图与 Smith 圆图",
+    ro_hint: "悬停在幅频图上查看精确频点与复阻抗",
+    lang_btn: "EN",
+  },
+  en: {
+    title: "rfauto-contract · Offline .s2p Inspector Demo",
+    subtitle: "100% in-browser parsing · Zero external CDN · Files never leave this machine",
+    load_demo: "Load Demo",
+    drop_hint: "Drop a Touchstone 1.0 .s2p file here or click to browse (supports RI / MA / DB and Hz / kHz / MHz / GHz)",
+    k_file: "File", k_pas: "Passivity max σmax", k_rec: "Reciprocity max|S21-S12|",
+    k_s11: "Max S11 (dB)", k_s21: "Min S21 (dB)", k_pts: "Points / Format",
+    plot_t: "Interactive SVG Bode & Smith Chart",
+    ro_hint: "Hover over Bode plot for exact frequency and impedance",
+    lang_btn: "中文",
+  },
+};
+const UNIT_SCALE = { HZ: 1, KHZ: 1e3, MHZ: 1e6, GHZ: 1e9 };
+let curLang = "zh", curData = null;
+
+function el(tag, attrs, parent) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, String(v));
+  if (parent) parent.appendChild(node);
+  return node;
+}
+
+function toComplex(a, b, fmt) {
+  if (fmt === "RI") return [a, b];
+  if (fmt === "MA") {
+    const rad = b * Math.PI / 180;
+    return [a * Math.cos(rad), a * Math.sin(rad)];
+  }
+  const mag = Math.pow(10, a / 20);
+  const rad = b * Math.PI / 180;
+  return [mag * Math.cos(rad), mag * Math.sin(rad)];
+}
+
+function parseS2P(text, filename) {
+  let unit = "GHZ", fmt = "MA", z0 = 50;
+  const nums = [];
+  for (const rawLine of text.split(/\r?\n/)) {
+    const clean = rawLine.split("!")[0].trim();
+    if (!clean) continue;
+    if (clean.startsWith("#")) {
+      const toks = clean.slice(1).trim().toUpperCase().split(/\s+/);
+      for (let i = 0; i < toks.length; i++) {
+        const t = toks[i];
+        if (UNIT_SCALE[t]) unit = t;
+        else if (t === "RI" || t === "MA" || t === "DB") fmt = t;
+        else if (t === "R" && i + 1 < toks.length) z0 = parseFloat(toks[++i]) || 50;
+      }
+      continue;
+    }
+    if (clean.startsWith("[")) continue;
+    for (const tok of clean.split(/\s+/)) {
+      const v = Number(tok);
+      if (!Number.isFinite(v)) throw new Error("Non-numeric token: " + tok);
+      nums.push(v);
+    }
+  }
+  const nRows = Math.floor(nums.length / 9);
+  if (nRows < 2) throw new Error("Need at least 2 frequency rows (9 values each) for .s2p.");
+  const scale = UNIT_SCALE[unit] || 1e9;
+  const freqsGHz = [], s11 = [], s21 = [], s12 = [], s22 = [];
+  let maxSigma = 0, maxRecip = 0, maxS11Db = -999, minS21Db = 999;
+
+  for (let i = 0; i < nRows; i++) {
+    const o = i * 9;
+    const fHz = nums[o] * scale;
+    const c11 = toComplex(nums[o + 1], nums[o + 2], fmt);
+    const c21 = toComplex(nums[o + 3], nums[o + 4], fmt);
+    const c12 = toComplex(nums[o + 5], nums[o + 6], fmt);
+    const c22 = toComplex(nums[o + 7], nums[o + 8], fmt);
+    freqsGHz.push(fHz / 1e9);
+    s11.push(c11); s21.push(c21); s12.push(c12); s22.push(c22);
+
+    // Exact 2x2 largest singular value via trace & determinant of S^H * S
+    const tr = c11[0]*c11[0]+c11[1]*c11[1] + c21[0]*c21[0]+c21[1]*c21[1]
+             + c12[0]*c12[0]+c12[1]*c12[1] + c22[0]*c22[0]+c22[1]*c22[1];
+    const detRe = (c11[0]*c22[0]-c11[1]*c22[1]) - (c12[0]*c21[0]-c12[1]*c21[1]);
+    const detIm = (c11[0]*c22[1]+c11[1]*c22[0]) - (c12[0]*c21[1]+c12[1]*c21[0]);
+    const detSq = detRe*detRe + detIm*detIm;
+    const disc = Math.sqrt(Math.max(0, tr*tr - 4*detSq));
+    const sig = Math.sqrt(Math.max(0, 0.5 * (tr + disc)));
+    if (sig > maxSigma) maxSigma = sig;
+
+    const rd = Math.hypot(c21[0]-c12[0], c21[1]-c12[1]);
+    if (rd > maxRecip) maxRecip = rd;
+
+    const m11 = 20 * Math.log10(Math.max(Math.hypot(c11[0], c11[1]), 1e-12));
+    const m21 = 20 * Math.log10(Math.max(Math.hypot(c21[0], c21[1]), 1e-12));
+    if (m11 > maxS11Db) maxS11Db = m11;
+    if (m21 < minS21Db) minS21Db = m21;
+  }
+  return { filename, unit, fmt, z0, freqsGHz, s11, s21, s12, s22, maxSigma, maxRecip, maxS11Db, minS21Db };
+}
+
+function buildDemoS2P() {
+  const lines = ["! Built-in 3.5 GHz passive bandpass filter demo", "# GHz S RI R 50"];
+  for (let i = 0; i <= 100; i++) {
+    const f = 1.5 + 4.0 * (i / 100);
+    const u = (f - 3.5) / 0.28;
+    const den = 1 + Math.pow(u*u*u - 0.75*u, 2);
+    const s21Re = 0.89 / den;
+    const s21Im = -0.89 * (u*u*u - 0.75*u) / den;
+    const s21Mag2 = s21Re*s21Re + s21Im*s21Im;
+    const s11Mag = Math.sqrt(Math.max(1 - s21Mag2 - 0.04, 1e-4));
+    const ph = -(0.4 + 2.2 * Math.atan(u));
+    const s11Re = s11Mag * Math.cos(ph), s11Im = s11Mag * Math.sin(ph);
+    lines.push([f.toFixed(4), s11Re.toFixed(5), s11Im.toFixed(5), s21Re.toFixed(5), s21Im.toFixed(5),
+                s21Re.toFixed(5), s21Im.toFixed(5), s11Re.toFixed(5), s11Im.toFixed(5)].join(" "));
+  }
+  return lines.join("\n");
+}
+
+function render(data, hiIdx) {
+  curData = data;
+  document.getElementById("vFile").textContent = data.filename;
+  document.getElementById("vSig").textContent = data.maxSigma.toFixed(4);
+  document.getElementById("vRec").textContent = data.maxRecip.toExponential(2);
+  document.getElementById("vS11").textContent = data.maxS11Db.toFixed(2) + " dB";
+  document.getElementById("vS21").textContent = data.minS21Db.toFixed(2) + " dB";
+  document.getElementById("vPts").textContent = data.freqsGHz.length + " / " + data.fmt;
+  document.getElementById("freqSpan").textContent =
+    data.freqsGHz[0].toFixed(3) + " – " + data.freqsGHz[data.freqsGHz.length - 1].toFixed(3) + " GHz · R=" + data.z0 + " Ω";
+
+  const tPas = document.getElementById("tPas");
+  tPas.className = "tile " + (data.maxSigma <= 1.001 ? "ok" : "bad");
+  const tRec = document.getElementById("tRec");
+  tRec.className = "tile " + (data.maxRecip <= 1e-2 ? "ok" : "bad");
+
+  // Bode SVG
+  const svgB = document.getElementById("svgBode");
+  svgB.innerHTML = "";
+  const w = 640, h = 280, pl = 46, pr = 16, pt = 18, pb = 28, pw = w - pl - pr, ph = h - pt - pb;
+  const f0 = data.freqsGHz[0], f1 = data.freqsGHz[data.freqsGHz.length - 1], fs = Math.max(f1 - f0, 1e-6);
+  const tx = f => pl + (f - f0) / fs * pw;
+  const ty = db => pt + (5 - Math.max(-60, Math.min(5, db))) / 65 * ph;
+
+  [-60, -40, -20, -10, 0].forEach(g => {
+    el("line", { x1: pl, y1: ty(g), x2: pl + pw, y2: ty(g), stroke: "var(--grid)", "stroke-width": 1 }, svgB);
+    const t = el("text", { x: pl - 6, y: ty(g) + 4, "text-anchor": "end", fill: "var(--t3)", "font-size": 10 }, svgB);
+    t.textContent = g + " dB";
+  });
+  const s11Pts = data.freqsGHz.map((f, i) => {
+    const db = 20 * Math.log10(Math.max(Math.hypot(data.s11[i][0], data.s11[i][1]), 1e-12));
+    return tx(f).toFixed(1) + "," + ty(db).toFixed(1);
+  }).join(" ");
+  const s21Pts = data.freqsGHz.map((f, i) => {
+    const db = 20 * Math.log10(Math.max(Math.hypot(data.s21[i][0], data.s21[i][1]), 1e-12));
+    return tx(f).toFixed(1) + "," + ty(db).toFixed(1);
+  }).join(" ");
+  el("polyline", { points: s11Pts, fill: "none", stroke: "var(--s11)", "stroke-width": 2 }, svgB);
+  el("polyline", { points: s21Pts, fill: "none", stroke: "var(--s21)", "stroke-width": 2 }, svgB);
+  const tf0 = el("text", { x: pl, y: h - 8, fill: "var(--t3)", "font-size": 10 }, svgB); tf0.textContent = f0.toFixed(2) + " GHz";
+  const tf1 = el("text", { x: pl + pw, y: h - 8, "text-anchor": "end", fill: "var(--t3)", "font-size": 10 }, svgB); tf1.textContent = f1.toFixed(2) + " GHz";
+  if (hiIdx != null && hiIdx >= 0 && hiIdx < data.freqsGHz.length) {
+    const xx = tx(data.freqsGHz[hiIdx]);
+    el("line", { x1: xx, y1: pt, x2: xx, y2: pt + ph, stroke: "var(--copper)", "stroke-dasharray": "4,3" }, svgB);
+  }
+
+  // Smith SVG
+  const svgS = document.getElementById("svgSmith");
+  svgS.innerHTML = "";
+  const cx = 140, cy = 140, r = 116;
+  [0.2, 0.5, 1, 2, 5].forEach(rv => {
+    el("circle", { cx: cx + rv/(1+rv)*r, cy, r: r/(1+rv), fill: "none", stroke: "var(--grid)" }, svgS);
+  });
+  el("line", { x1: cx - r, y1: cy, x2: cx + r, y2: cy, stroke: "var(--grid)" }, svgS);
+  el("circle", { cx, cy, r, fill: "none", stroke: "var(--border-strong)", "stroke-width": 1.3 }, svgS);
+  el("circle", { cx, cy, r: r/3, fill: "none", stroke: "var(--copper)", "stroke-dasharray": "4,3" }, svgS);
+  const sp = data.s11.map(c => (cx + c[0]*r).toFixed(1) + "," + (cy - c[1]*r).toFixed(1)).join(" ");
+  el("polyline", { points: sp, fill: "none", stroke: "var(--s11)", "stroke-width": 2 }, svgS);
+  if (hiIdx != null && hiIdx >= 0 && hiIdx < data.s11.length) {
+    const c = data.s11[hiIdx];
+    el("circle", { cx: cx + c[0]*r, cy: cy - c[1]*r, r: 4.5, fill: "var(--fail)" }, svgS);
+  }
+}
+
+function loadText(text, name) {
+  const errBox = document.getElementById("errBox");
+  errBox.textContent = "";
+  try {
+    render(parseS2P(text, name));
+  } catch (err) {
+    errBox.textContent = String(err.message || err);
+  }
+}
+
+function applyLang(l) {
+  curLang = l === "en" ? "en" : "zh";
+  const d = I18N[curLang];
+  document.querySelectorAll("[data-i18n]").forEach(n => {
+    if (d[n.dataset.i18n]) n.textContent = d[n.dataset.i18n];
+  });
+  document.getElementById("langBtn").textContent = d.lang_btn;
+}
+
+document.getElementById("langBtn").addEventListener("click", () => applyLang(curLang === "zh" ? "en" : "zh"));
+document.getElementById("themeBtn").addEventListener("click", () => {
+  const cur = document.documentElement.getAttribute("data-theme") || "dark";
+  const next = cur === "dark" ? "paper" : "dark";
+  document.documentElement.setAttribute("data-theme", next);
+  document.getElementById("themeBtn").textContent = next === "dark" ? "Bench Dark" : "Lab Paper";
+});
+document.getElementById("demoBtn").addEventListener("click", () => loadText(buildDemoS2P(), "demo_bpf_3p5ghz.s2p"));
+
+const dz = document.getElementById("dropZone"), fi = document.getElementById("fileInput");
+dz.addEventListener("click", () => fi.click());
+fi.addEventListener("change", e => {
+  const f = e.target.files[0]; if (!f) return;
+  f.text().then(t => loadText(t, f.name));
+});
+dz.addEventListener("dragover", e => { e.preventDefault(); dz.classList.add("over"); });
+dz.addEventListener("dragleave", () => dz.classList.remove("over"));
+dz.addEventListener("drop", e => {
+  e.preventDefault(); dz.classList.remove("over");
+  const f = e.dataTransfer.files[0]; if (!f) return;
+  f.text().then(t => loadText(t, f.name));
+});
+document.getElementById("svgBode").addEventListener("mousemove", e => {
+  if (!curData) return;
+  const rect = e.currentTarget.getBoundingClientRect();
+  const px = (e.clientX - rect.left) * (640 / Math.max(rect.width, 1));
+  const frac = Math.max(0, Math.min(1, (px - 46) / 578));
+  const idx = Math.round(frac * (curData.freqsGHz.length - 1));
+  const c11 = curData.s11[idx], c21 = curData.s21[idx];
+  const s11Db = 20 * Math.log10(Math.max(Math.hypot(c11[0], c11[1]), 1e-12));
+  const s21Db = 20 * Math.log10(Math.max(Math.hypot(c21[0], c21[1]), 1e-12));
+  const den = Math.pow(1 - c11[0], 2) + c11[1]*c11[1];
+  const zRe = den > 1e-6 ? curData.z0 * (1 - c11[0]*c11[0] - c11[1]*c11[1]) / den : 9999;
+  const zIm = den > 1e-6 ? curData.z0 * (2 * c11[1]) / den : 0;
+  document.getElementById("readout").textContent =
+    "f=" + curData.freqsGHz[idx].toFixed(3) + " GHz | S11=" + s11Db.toFixed(2) +
+    " dB | S21=" + s21Db.toFixed(2) + " dB | Z=" + zRe.toFixed(1) +
+    (zIm >= 0 ? "+" : "") + zIm.toFixed(1) + "j Ω";
+  render(curData, idx);
+});
+
+applyLang("zh");
+loadText(buildDemoS2P(), "demo_bpf_3p5ghz.s2p");
+</script>
+</body>
+</html>

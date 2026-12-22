@@ -127,7 +127,12 @@ def create_workbench_server(
             raw = self.rfile.read(length) if length > 0 else b""
             try:
                 code, ctype, body = handle_api_request(
-                    "POST", parsed.path, parsed.query, raw, datasets_dir=ds_root
+                    "POST",
+                    parsed.path,
+                    parsed.query,
+                    raw,
+                    datasets_dir=ds_root,
+                    content_type=self.headers.get("Content-Type", ""),
                 )
             except Exception as exc:  # noqa: BLE001
                 code = 500

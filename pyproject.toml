@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rfauto-contract"
-version = "0.5.1"
+version = "0.6.0"
 description = "Standalone RF/microwave physical contract verifier, bounds oracle, and zero-coupling rfauto family plugin."
 readme = "README.md"
 license = "Apache-2.0"
@@ -93,6 +93,7 @@ include = [
   "/schemas",
   "/examples",
   "/benchmarks",
+  "/docs/web-demo",
   "/skills",
   "/assets/rfauto-ecosystem-light.svg",
   "/assets/rfauto-ecosystem-dark.svg",

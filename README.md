@@ -50,6 +50,24 @@ Think of **`rfauto-contract`** as **`pytest` plus a physical health checkup for 
 
 ---
 
+## Standalone vs Family Install (GitHub-Only, No PyPI)
+
+`rfauto-contract` is **distributed exclusively via GitHub** (source checkout and GitHub Release `.whl` / `.tar.gz` + `SHA256SUMS.txt`) — **never uploaded to PyPI**.
+
+```bash
+# Standalone editable install (core verifier + optional MCP / dev extras)
+git clone https://github.com/geer1895/rfauto-contract.git
+cd rfauto-contract
+pip install -e ".[mcp]"   # or: pip install -e .  /  pip install -e ".[dev]"
+
+# Direct pinned install from GitHub tag (e.g. CI or family integration)
+pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v0.6.0"
+```
+
+When installed alongside `rfauto`, `rfauto-kb`, or `rfauto-helm`, zero cross-repo Python imports are required — packages interoperate via neutral `v1.0` files (`.rfpack.zip`, `contract_mask.json`, `corner_manifest.json`, `spec_targets.json`) and optional `entry_points`.
+
+---
+
 ## 60-Second Quickstart
 
 Requires Python 3.11+. No EM simulator, commercial license, or API key is needed. Works out of the box even from a wheel install with no `datasets/` folder (the Web Workbench includes 3 built-in analytical demo networks when no local corpus is present).
@@ -132,14 +150,14 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 - **Drop-in `rfauto` plugin (zero coupling)**: When installed alongside `rfauto`, registers `rfauto.hooks`, `rfauto.exporters`, and `rfauto.candidate_gates` automatically — with zero `import rfauto` in `src/rfauto_contract/`.
 
 <details>
-<summary><b>Expand deep technical & math specifications (`v0.5.1`)</b></summary>
+<summary><b>Expand deep technical & math specifications (`v0.6.0`)</b></summary>
 
 - **Pure-NumPy fast Touchstone 1.0/2.0 loader** (`io/touchstone_fast.py`): zero-`skrf` hot path with lazy `skrf` fallback for `Y`/`Z`/`H`/`G`, `[Mixed-Mode Order]`, or complex `R` tokens.
 - **40 SymPy-verified `RF-Bounds` rules** (`30 core_rf` + `10 rf_system`), **27 live Pareto curves**, and **26 declarative plugin metrics**.
 - **Two-stage causality & forensics**: power-wave renormalized passivity/reciprocity, thread-safe `_VF_LOCK` **Triverio filtered dispersion (FDR) + causal VF residual** causality, delay-detrended **AAA inter-grid gap** undersampling, TDR, and `root_causes` synthesis.
 - **2,581-file tiered Touchstone corpus** (`datasets/`): **241** real open-source files (`scikit-rf`, `kit370`, `SQualCheck`; BSD-3-Clause / MIT; `241/241` parsed, **`0` causality false-positive `FAIL`s**) + **2,340** deterministic synthetic controls (`datasets/build_physics_corpus.py`, Apache-2.0). Full attribution in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
 - **Corner statistics**: PVT yield rate, exact one-sided **95% Clopper-Pearson lower confidence bound (`LCB95`)**, and `Cpk`.
-- **Optional MCP Server**: `pip install "rfauto-contract[mcp]"` exposes 4 read-only tools (`rf_check_bounds`, `rf_check_contract`, `rf_audit_sparam`, `rf_diff_sparams`) + 2 catalog resources.
+- **Optional MCP Server**: `pip install -e ".[mcp]"` (from a clone) exposes 4 read-only tools (`rf_check_bounds`, `rf_check_contract`, `rf_audit_sparam`, `rf_diff_sparams`) + 2 catalog resources.
 
 </details>
 
@@ -163,7 +181,7 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {0.5.1},
+  version = {0.6.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }

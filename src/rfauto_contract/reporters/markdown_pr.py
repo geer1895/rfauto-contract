@@ -129,6 +129,12 @@ def render_diff_markdown(diff: dict[str, Any]) -> str:
         f"- **Z0 mismatch**: `{diff.get('z0_mismatch', False)}`",
         f"- **Any regression**: `{diff.get('any_regression', False)}`",
     ]
+    if diff.get("suggested_deembed_delay_ps") is not None:
+        lines.append(
+            f"- **Suggested de-embed delay**: `{diff['suggested_deembed_delay_ps']:+.3f} ps`"
+        )
+    if diff.get("deembed_guidance"):
+        lines.append(f"- **De-embed guidance**: {diff['deembed_guidance']}")
     deltas = sorted(
         list(diff.get("spec_deltas") or []),
         key=lambda d: d["margin_delta"] if d.get("margin_delta") is not None else 1e9,

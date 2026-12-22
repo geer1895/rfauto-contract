@@ -50,6 +50,24 @@
 
 ---
 
+## 独立安装与家族联调（仅限 GitHub，不上 PyPI）
+
+`rfauto-contract` **永久不发布 PyPI**，统一通过 GitHub 源码检出与 GitHub Release 预编译资产（`.whl` / `.tar.gz` + `SHA256SUMS.txt`）分发。
+
+```bash
+# 独立源码安装（按需加装 [mcp] 或 [dev]）
+git clone https://github.com/geer1895/rfauto-contract.git
+cd rfauto-contract
+pip install -e ".[mcp]"   # 或：pip install -e .  /  pip install -e ".[dev]"
+
+# 从 GitHub Tag 固定版本直装（适合 CI 或家族环境联调）
+pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v0.6.0"
+```
+
+与 `rfauto`、`rfauto-kb`、`rfauto-helm` 共装时无需任何硬性跨仓导入，既支持中性 `v1.0` 便携文件（`.rfpack.zip`、`contract_mask.json`、`corner_manifest.json`、`spec_targets.json`），也自动注册 `entry_points`。
+
+---
+
 ## 60 秒快速上手
 
 需要 Python 3.11+。无需仿真器、无需商业许可证、无需 API Key。即使只安装 `.whl` 安装包、当前目录下没有任何 `datasets/` 文件，Web 工作台也能自动载入 3 个内置解析演示网络直接体验。
@@ -132,14 +150,14 @@ print(report.overall_status.value, report.exit_code)
 - **零耦合挂载 `rfauto`**：装在同一个 Python 环境即可自动注册 `rfauto.hooks`、`rfauto.exporters` 与 `rfauto.candidate_gates`；`src/rfauto_contract/` 内零行 `import rfauto`。
 
 <details>
-<summary><b>展开查看完整技术与数学规格（`v0.5.1`）</b></summary>
+<summary><b>展开查看完整技术与数学规格（`v0.6.0`）</b></summary>
 
 - **纯 NumPy 快速 Touchstone 1.0/2.0 加载器**（`io/touchstone_fast.py`）：热路径零 `skrf` 导入；遇到罕见 `Y`/`Z`/`H`/`G`、`[Mixed-Mode Order]` 或复数 `R` 时按需回退至 `skrf`。
 - **40 条经 SymPy 符号校验的 `RF-Bounds` 规则**（`30 core_rf` + `10 rf_system`）、**27 条实时 Pareto 权衡曲线**与 **26 项声明式插件指标**。
 - **两级因果性与物理取证**：功率波重归一化无源/互易检查、线程安全 `_VF_LOCK` 保护的 **Triverio 滤波色散（FDR）+ 因果有理拟合残差**因果检验、去时延 **AAA 网格间偏离度**欠采样检测、TDR 与根因诊断列表 `root_causes`。
 - **2,581 文件分级 Touchstone 语料库**（`datasets/`）：**241 个**真实开源文件（`scikit-rf`、`kit370`、`SQualCheck`，BSD-3-Clause / MIT；`241/241` 解析通过，**`0` 例因果性假阳性 `FAIL`**）+ **2,340 个**由 `datasets/build_physics_corpus.py` 确定性生成的合成对照文件（Apache-2.0）。完整署名见 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)。
 - **工艺角统计**：良率统计、精确单侧 **95% Clopper-Pearson 置信下界（`LCB95`）** 与 `Cpk`。
-- **可选只读 MCP Server**：安装 `pip install "rfauto-contract[mcp]"` 提供 4 个只读工具（`rf_check_bounds`、`rf_check_contract`、`rf_audit_sparam`、`rf_diff_sparams`）与 2 个目录资源。
+- **可选只读 MCP Server**：源码目录执行 `pip install -e ".[mcp]"` 提供 4 个只读工具（`rf_check_bounds`、`rf_check_contract`、`rf_audit_sparam`、`rf_diff_sparams`）与 2 个目录资源。
 
 </details>
 
@@ -163,7 +181,7 @@ print(report.overall_status.value, report.exit_code)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {0.5.1},
+  version = {0.6.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }

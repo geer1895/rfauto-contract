@@ -145,7 +145,9 @@ pytest --rf-contract path/to/rf-contract.yaml
 
 ### Optional Read-Only MCP Server (4 Atomic Tools)
 ```bash
-pip install "rfauto-contract[mcp]"
+pip install -e ".[mcp]"
+# Or from GitHub tag (never PyPI):
+# pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v0.6.0"
 ```
 Exposes `rf_check_bounds`, `rf_check_contract`, `rf_audit_sparam`, and `rf_diff_sparams` (all strictly read-only) plus 2 catalog resources (`rfauto-contract://catalog/bounds`, `rfauto-contract://catalog/metrics`).
 

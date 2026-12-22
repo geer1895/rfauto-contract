@@ -160,7 +160,7 @@ rf-contract score-runs ./runs_dir/ --k 1,5 --out leaderboard.json
 - `3`：契约 YAML 语法/Schema 错误或输入文件缺失。
 
 ### 3.2 MCP Tool 接口（面向 AI Coding Agents）
-在安装可选依赖 `pip install "rf-contract[mcp]"` 后提供 4 个原子只读工具：
+在源码目录安装可选依赖 `pip install -e ".[mcp]"`（仅 GitHub 分发，不上 PyPI）后提供 4 个原子只读工具：
 1. `rf_check_bounds(contract_yaml: str)` → 返回事前物理可行性 JSON（含生效前提与 `OUT_OF_SCOPE` 说明）。
 2. `rf_check_contract(contract_path: str, artifact_overrides: dict | None = None)` → 返回完整 `ContractReport` JSON（含精确 `margin`、`worst_freq_hz` 与 `remediation_hint`）。
 3. `rf_audit_sparam(touchstone_path: str, passive: bool = True, reciprocal: bool = True)` → 快速单文件物理取证（无源、互易、带限因果代理、欠采样告警）。

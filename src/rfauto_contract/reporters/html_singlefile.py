@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
+from typing import Any
 
 from rfauto_contract.core.enums import CheckStatus
 from rfauto_contract.core.models import ContractReport, ContractSpec, NetworkData
@@ -46,11 +48,37 @@ class SingleFileHtmlReporter:
         tdr_svg: str | None = None,
         nominal: NetworkData | None = None,
         spec: ContractSpec | None = None,
+        touchstone_sha256: str | None = None,
+        touchstone_name: str | None = None,
+        accuracy_certificate: dict[str, Any] | None = None,
+        kb_notes: list[dict[str, Any]] | None = None,
     ) -> str:
+        from rfauto_contract import __version__
+
         esc = html.escape
         badge_cls = _STATUS_CLASS.get(report.overall_status, "muted")
         theme_css = render_theme_css(brace_escape=False)
         pal_json = chart_palettes_json()
+
+        eff_sha = touchstone_sha256 or (
+            str(report.metadata["touchstone_sha256"])
+            if report.metadata.get("touchstone_sha256")
+            else None
+        )
+        eff_ts_name = touchstone_name
+        if nominal is not None and nominal.source_path is not None:
+            if eff_ts_name is None:
+                eff_ts_name = nominal.source_path.name
+            if eff_sha is None and nominal.source_path.is_file():
+                eff_sha = hashlib.sha256(nominal.source_path.read_bytes()).hexdigest()
+
+        eff_cert = accuracy_certificate
+        if eff_cert is None and isinstance(report.metadata.get("accuracy_certificate"), dict):
+            eff_cert = report.metadata["accuracy_certificate"]
+
+        eff_kb = kb_notes
+        if eff_kb is None and isinstance(report.metadata.get("kb_notes"), list):
+            eff_kb = report.metadata["kb_notes"]
 
         n_total = len(report.results)
         n_pass = sum(1 for r in report.results if r.status == CheckStatus.PASS)
@@ -133,6 +161,80 @@ class SingleFileHtmlReporter:
                 "</tr>"
             )
 
+        # Signed offline .rfproof verification receipt card (always embedded).
+        by_rule = {r.rule_id: r.status.value for r in report.results}
+        axiom_items = []
+        for label, rid in (
+            ("Integrity", "checks.forensics.integrity"),
+            ("Passivity", "checks.forensics.passivity"),
+            ("Reciprocity", "checks.forensics.reciprocity"),
+            ("Causality", "checks.causality"),
+        ):
+            st_val = by_rule.get(rid, "N/A")
+            axiom_items.append(f"<span><strong>{label}:</strong> <code>{esc(st_val)}</code></span>")
+        sha_line = (
+            f"<code>{esc(eff_sha)}</code>"
+            if eff_sha
+            else '<code class="substat">N/A (in-memory or bounds-only)</code>'
+        )
+        csha_line = (
+            f"<code>{esc(report.contract_sha256)}</code>"
+            if report.contract_sha256
+            else '<code class="substat">N/A</code>'
+        )
+        ts_lbl = f" ({esc(eff_ts_name)})" if eff_ts_name else ""
+        proof_card = (
+            '<div class="card"><div class="card-head">'
+            '<h2><span data-i18n="proof_t">离线验证凭据 (.rfproof)</span></h2>'
+            f'<span class="pill {"pass" if report.forensics_clean else "fail"}">'
+            f"{esc('AXIOMS_CLEAN' if report.forensics_clean else 'AXIOMS_FLAGGED')}</span>"
+            '</div><div class="card-body">'
+            f'<div class="prov"><strong>Touchstone SHA-256{ts_lbl}:</strong> {sha_line}</div>'
+            f'<div class="prov"><strong>Contract SHA-256:</strong> {csha_line}</div>'
+            f'<div style="display:flex;flex-wrap:wrap;gap:14px;margin-top:8px;font-size:12px">'
+            f'{"".join(axiom_items)}</div></div></div>'
+        )
+
+        cert_card = ""
+        if eff_cert:
+            cert_rows_list: list[str] = []
+            for k, v in eff_cert.items():
+                val_str = (
+                    json.dumps(v, ensure_ascii=False, allow_nan=False)
+                    if isinstance(v, (dict, list))
+                    else str(v)
+                )
+                cert_rows_list.append(
+                    f"<tr><td><code>{esc(str(k))}</code></td>"
+                    f"<td><code>{esc(val_str)}</code></td></tr>"
+                )
+            cert_rows = "".join(cert_rows_list)
+            cert_card = (
+                '<div class="card"><div class="card-head">'
+                '<h2><span data-i18n="cert_t">求解器精度证书</span></h2>'
+                f'<span class="pill pass">schema {esc(str(eff_cert.get("schema_version", "N/A")))}'
+                '</span></div><div class="card-body table-scroll">'
+                f"<table><tbody>{cert_rows}</tbody></table></div></div>"
+            )
+
+        kb_card = ""
+        if eff_kb:
+            kb_items_list: list[str] = []
+            for n in eff_kb:
+                kb_title = str(n.get("title") or n.get("rule_id") or "Historical note")
+                kb_body = str(n.get("summary") or n.get("note") or "")
+                kb_items_list.append(
+                    '<div class="rc info">'
+                    f"<strong>{esc(kb_title)}</strong>"
+                    f'<div class="prov">{esc(kb_body)}</div></div>'
+                )
+            kb_items = "".join(kb_items_list)
+            kb_card = (
+                '<div class="card"><div class="card-head">'
+                f'<h2><span data-i18n="kb_t">历史失效备忘</span> ({len(eff_kb)})</h2>'
+                f'</div><div class="card-body">{kb_items}</div></div>'
+            )
+
         rcs = report.metadata.get("root_causes") or []
         rc_card = ""
         if rcs:
@@ -153,7 +255,7 @@ class SingleFileHtmlReporter:
         interactive_card = ""
         if nominal is not None:
             chart_data = extract_interactive_chart_data(nominal, spec)
-            chart_json_str = json.dumps(chart_data).replace("</", "<\\/")
+            chart_json_str = json.dumps(chart_data, allow_nan=False).replace("</", "<\\/")
             pair_opts = "".join(
                 f'<option value="{esc(p)}">{esc(p)}</option>'
                 for p in chart_data.get("pair_names", ["S11"])
@@ -209,11 +311,15 @@ class SingleFileHtmlReporter:
             cpk_str=cpk_str,
             reward_str=reward_str,
             forensics="CLEAN" if report.forensics_clean else "FLAGGED",
+            proof_card=proof_card,
+            cert_card=cert_card,
+            kb_card=kb_card,
             rc_card=rc_card,
             interactive_card=interactive_card,
             static_card=static_card,
             rows="".join(rows_html),
             exit_code=report.exit_code,
+            engine_version=esc(__version__),
             chart_json=chart_json_str,
             pal_json=pal_json,
         )
@@ -372,6 +478,9 @@ _REPORT_TEMPLATE = """<!DOCTYPE html>
       </div>
     </div>
   </div>
+  {proof_card}
+  {cert_card}
+  {kb_card}
   {rc_card}
   {interactive_card}
   {static_card}
@@ -402,7 +511,7 @@ _REPORT_TEMPLATE = """<!DOCTYPE html>
   <footer class="title-block">
     <div class="cell"><span class="lbl" data-i18n="foot_fam">所属家族</span>rfauto · Contract</div>
     <div class="cell"><span class="lbl" data-i18n="foot_eng">核心引擎</span>
-      rfauto-contract v0.8.0</div>
+      rfauto-contract v{engine_version}</div>
     <div class="cell"><span class="lbl" data-i18n="foot_exit">退出码</span>{exit_code}</div>
     <div class="cell"><span class="lbl" data-i18n="foot_guar">设计原则</span>
       Zero-Solver · Zero-CDN</div>
@@ -415,6 +524,7 @@ const LANGS = {{
   zh: {{ kicker: 'rfauto · Contract · 离线检验报告 · 零外网依赖', kpi_pass: '通过率',
     kpi_fw: '失败 / 提醒', kpi_m: '最差裕度', kpi_c: '工艺角良率', kpi_r: '综合评分',
     kpi_f: '物理底线', tbl_t: '逐项检验明细', rca: '问题定位与排查建议', plots: '交互曲线',
+    proof_t: '离线验证凭据 (.rfproof)', cert_t: '求解器精度证书', kb_t: '历史失效备忘',
     ro_hint: '悬停查看数值；拖拽频响图放大，双击还原', bode_t: '幅频曲线 (dB)',
     smith_t: 'Smith 圆图 (VSWR=2)', tdr_t: '时域阶跃阻抗 Z(t) · 50 Ω', static_t: '矢量图',
     th_rule: '检验项', th_tier: '层级', th_status: '结论', th_meas: '实测',
@@ -425,6 +535,9 @@ const LANGS = {{
     kpi_pass: 'Pass Rate', kpi_fw: 'Fail / Warn', kpi_m: 'Worst Margin',
     kpi_c: 'Corner Yield', kpi_r: 'Score', kpi_f: 'Physics Floor', tbl_t: 'Check Results',
     rca: 'Diagnostics & Next Steps', plots: 'Interactive RF Plots',
+    proof_t: 'Offline Verification Receipt (.rfproof)',
+    cert_t: 'Solver Accuracy Certificate',
+    kb_t: 'Historical Failure Notes',
     ro_hint: 'Hover for live values; drag Bode to zoom, dbl-click reset',
     bode_t: 'Bode S-Parameters (dB)', smith_t: 'Smith Chart (VSWR=2)',
     tdr_t: 'TDR Impedance Z(t) · 50 Ω', static_t: 'Static Vector Plots',

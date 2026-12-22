@@ -12,7 +12,10 @@ from rfauto_contract.web.routes.catalog_routes import (
     handle_post_self_test,
 )
 from rfauto_contract.web.routes.common import json_resp
-from rfauto_contract.web.routes.contract_routes import handle_post_contract_route
+from rfauto_contract.web.routes.contract_routes import (
+    handle_post_contract_route,
+    handle_post_rfpack,
+)
 from rfauto_contract.web.routes.inspect_routes import handle_post_inspect_route
 
 
@@ -22,6 +25,7 @@ def handle_api_request(
     query: str,
     body_bytes: bytes,
     datasets_dir: str | Path = Path("datasets/real_world"),
+    content_type: str = "",
 ) -> tuple[int, str, bytes]:
     """Dispatch a single API request and return (http_status, content_type, body_bytes)."""
     verb = method.upper()
@@ -35,6 +39,9 @@ def handle_api_request(
 
     if verb != "POST":
         return json_resp(404, {"error": f"Unknown route: {verb} {path}"})
+
+    if path == "/api/rfpack":
+        return handle_post_rfpack(body_bytes, content_type=content_type)
 
     try:
         payload = json.loads(body_bytes.decode("utf-8")) if body_bytes else {}
