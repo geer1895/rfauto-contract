@@ -241,7 +241,7 @@
                   <hr class="rf-divider">
                   <div>
                     <div class="nx-row" style="justify-content:space-between;margin-bottom:6px;gap:6px">
-                      <span class="rf-card__sub" style="font-weight:600;color:var(--t2)" data-i18n="plot_smith_t">Smith 圆图</span>
+                      <span class="rf-card__sub" style="font-weight:600;color:var(--t2)"><span data-i18n="plot_smith_t">Smith 圆图</span><span class="rf-tip" data-i18n-title="tip_smith">?</span></span>
                       <button type="button" class="rf-btn rf-btn--sm" id="smithZoomBtn" data-i18n="btn_smith_zoom">自动放大</button>
                     </div>
                     <div class="nx-row" style="margin-bottom:6px;gap:4px">
@@ -337,7 +337,7 @@
 
           <section class="rf-card" id="btab-tdr" hidden>
             <header class="rf-card__head">
-              <h2 class="rf-card__title" data-i18n="btab_tdr">TDR 阶跃阻抗</h2>
+              <h2 class="rf-card__title"><span data-i18n="btab_tdr">TDR 阶跃阻抗</span><span class="rf-tip" data-i18n-title="tip_tdr">?</span></h2>
               <button type="button" class="rf-btn rf-btn--sm" id="expTdrSvgBtn" data-i18n="btn_export_svg">下载 SVG</button>
             </header>
             <div class="rf-plot-host" id="tdrHost"></div>
@@ -366,7 +366,7 @@
             <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="bounds_kpi_total">规则总数</span><span class="rf-metric__val" id="bKpiTotal">40</span></div>
             <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="bounds_kpi_core">核心射频</span><span class="rf-metric__val rf-metric__val--copper" id="bKpiCore">30</span></div>
             <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="bounds_kpi_sys">系统链路</span><span class="rf-metric__val" id="bKpiSys">10</span></div>
-            <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="bounds_pareto_count">含权衡曲线</span><span class="rf-metric__val rf-metric__val--ok" id="bKpiPareto">27</span></div>
+            <div class="rf-metric"><span class="rf-metric__lbl"><span data-i18n="bounds_pareto_count">含权衡曲线</span><span class="rf-tip" data-i18n-title="tip_pareto">?</span></span><span class="rf-metric__val rf-metric__val--ok" id="bKpiPareto">27</span></div>
           </div>
           <details class="rf-card__help" style="margin:10px 0 0">
             <summary data-i18n="card_help_label">这是什么</summary>
@@ -609,7 +609,7 @@
         <!-- Multi-Corner Batch Yield Workbench -->
         <section class="rf-card" id="cntBatchPanel" hidden>
           <header class="rf-card__head">
-            <h2 class="rf-card__title" data-i18n="cnt_tab_batch">多工艺角批验与良率</h2>
+            <h2 class="rf-card__title"><span data-i18n="cnt_tab_batch">多工艺角批验与良率</span><span class="rf-tip" data-i18n-title="tip_pvt_yield">?</span></h2>
             <div class="nx-row">
               <button type="button" class="rf-btn rf-btn--sm rf-btn--primary" id="batchDemoBtn" data-i18n="batch_demo_btn">载入 6 工艺角微带模型族</button>
               <button type="button" class="rf-btn rf-btn--sm rf-btn--copper" id="batchPvt20Btn" data-i18n="batch_pvt20_btn">载入 20 工艺角 5G 滤波器族</button>
@@ -741,9 +741,9 @@
         <span class="nx-insp-sec__title" data-i18n="ri_leds">物理状态灯</span>
         <div class="nx-led-grid" id="riLeds">
           <div class="nx-led-item"><span class="nx-led"></span><span data-i18n="led_integrity">完整性</span></div>
-          <div class="nx-led-item"><span class="nx-led"></span><span data-i18n="led_passivity">无源性</span></div>
-          <div class="nx-led-item"><span class="nx-led"></span><span data-i18n="led_reciprocity">互易性</span></div>
-          <div class="nx-led-item"><span class="nx-led"></span><span data-i18n="led_causality">因果性</span></div>
+          <div class="nx-led-item"><span class="nx-led"></span><span data-i18n="led_passivity">无源性</span><span class="rf-tip" data-i18n-title="tip_passivity">?</span></div>
+          <div class="nx-led-item"><span class="nx-led"></span><span data-i18n="led_reciprocity">互易性</span><span class="rf-tip" data-i18n-title="tip_reciprocity">?</span></div>
+          <div class="nx-led-item"><span class="nx-led"></span><span data-i18n="led_causality">因果性</span><span class="rf-tip" data-i18n-title="tip_causality">?</span></div>
         </div>
       </div>
       <div class="nx-insp-sec">

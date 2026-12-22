@@ -493,6 +493,59 @@ I18N: dict[str, dict[str, str]] = {
     "toast_need_pair": {"zh": "请同时指定基准和对比文件", "en": "Select both files first"},
     "toast_bad_json": {"zh": "JSON 格式有误", "en": "Invalid JSON syntax"},
     "toast_loading": {"zh": "正在计算…", "en": "Computing…"},
+    # Inline plain-language hover tooltips (?)
+    "tip_passivity": {
+        "zh": (
+            "无源性：不供电的器件不能凭空产生能量（最大奇异值 σmax ≤ 1）。"
+            "若超限，常见于网格未收敛或误把有源器件标成无源。"
+        ),
+        "en": (
+            "Passivity: passive networks cannot create power (sigma_max ≤ 1). "
+            "Values above 1 suggest unconverged mesh or an active device."
+        ),
+    },
+    "tip_reciprocity": {
+        "zh": "互易性：常规无源对称介质网络满足 S = S^T；铁氧体隔离器、环形器与放大器除外。",
+        "en": (
+            "Reciprocity: standard passive media obey S = S^T "
+            "(isolators, circulators, and amplifiers exempt)."
+        ),
+    },
+    "tip_causality": {
+        "zh": "因果性：响应不能早于激励出现；当扫频带宽过窄不足以判定时，会诚实标为暂不适用。",
+        "en": "Causality: output cannot precede input; narrow sweeps return OUT_OF_SCOPE honestly.",
+    },
+    "tip_smith": {
+        "zh": "Smith 圆图：将复数反射系数画在单位圆内，越靠近圆心表示阻抗越接近 50 Ω 匹配。",
+        "en": (
+            "Smith Chart: plots complex reflection inside the unit circle; "
+            "closer to center means closer to 50 Ohm."
+        ),
+    },
+    "tip_tdr": {
+        "zh": "TDR 阶跃阻抗：将频域 S11 变换到时域，直观定位传输线上阻抗突变与连接器反射点。",
+        "en": (
+            "TDR Step Impedance: transforms S11 to time domain "
+            "to locate impedance discontinuities."
+        ),
+    },
+    "tip_pareto": {
+        "zh": (
+            "Pareto 权衡曲线：展示物理极限下两个核心指标"
+            "（如带宽与回波损耗）不可同时突破的理论边界。"
+        ),
+        "en": (
+            "Pareto Curve: theoretical boundary showing the best simultaneous "
+            "trade-off between two RF specs."
+        ),
+    },
+    "tip_pvt_yield": {
+        "zh": "PVT 良率：统计全部工艺角文件同时满足规格掩模的比例，并给出 95% 置信下界与 Cpk。",
+        "en": (
+            "PVT Yield: fraction of corner files passing all spec masks, "
+            "with 95% Clopper-Pearson LCB and Cpk."
+        ),
+    },
 }
 
 CHECK_LABELS: dict[str, dict[str, str]] = {

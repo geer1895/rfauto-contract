@@ -31,8 +31,11 @@
     margin: 0; padding: 20px; background: var(--canvas); color: var(--t1);
     font-family: "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
   }
-  .wrap { max-width: 1180px; margin: 0 auto; display: grid; gap: 14px; }
-  .card { background: var(--surface); border: 1px solid var(--bezel); border-radius: 8px; }
+  .wrap { max-width: 1180px; margin: 0 auto; display: grid; gap: 14px; min-width: 0; }
+  .card {
+    background: var(--surface); border: 1px solid var(--bezel); border-radius: 8px;
+    min-width: 0; overflow: hidden;
+  }
   .head {
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
     padding: 12px 16px; border-bottom: 1px solid var(--border); flex-wrap: wrap;
@@ -44,33 +47,62 @@
   .btn {
     padding: 6px 11px; border-radius: 5px; border: 1px solid var(--border-strong);
     background: var(--raised); color: var(--t1); cursor: pointer; font-size: 12px;
+    white-space: nowrap;
   }
-  .btn.primary { background: var(--int); border-color: var(--int); color: #fff; }
+  .btn.pass-btn { background: var(--pass-soft); border-color: var(--pass); color: var(--pass); font-weight: 600; }
+  .btn.fail-btn { background: var(--fail-soft); border-color: var(--fail); color: var(--fail); font-weight: 600; }
   .drop {
-    border: 1.5px dashed var(--border-strong); border-radius: 8px; padding: 20px;
+    border: 1.5px dashed var(--border-strong); border-radius: 8px; padding: 18px;
     text-align: center; background: var(--raised); color: var(--t2); cursor: pointer;
     transition: border-color 0.15s;
   }
   .drop.over { border-color: var(--int); background: var(--int-soft); color: var(--t1); }
   .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
   .tile {
-    background: var(--raised); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px;
+    background: var(--raised); border: 1px solid var(--border); border-radius: 6px;
+    padding: 10px 12px; min-width: 0; overflow: hidden;
   }
-  .tile .lbl { font-size: 11px; color: var(--t3); }
+  .tile .lbl {
+    font-size: 11px; color: var(--t3); display: flex; align-items: center; gap: 5px;
+    min-width: 0;
+  }
   .tile .val {
-    font-family: ui-monospace, Consolas, monospace; font-size: 16px; font-weight: 700;
-    margin-top: 3px;
+    font-family: ui-monospace, Consolas, monospace; font-size: 15px; font-weight: 700;
+    margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .tile.ok { border-color: var(--pass); background: var(--pass-soft); }
   .tile.bad { border-color: var(--fail); background: var(--fail-soft); }
+  .tip {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 14px; height: 14px; flex: 0 0 14px; border-radius: 999px;
+    border: 1px solid var(--border-strong); color: var(--t3);
+    font-size: 9.5px; font-weight: 700; cursor: help; user-select: none;
+  }
+  .tip:hover { border-color: var(--int); color: var(--int); }
+  .banner {
+    margin-top: 10px; padding: 9px 12px; border-radius: 6px; font-size: 12.5px;
+    border: 1px solid var(--fail); background: var(--fail-soft); color: var(--t1);
+  }
+  .banner.ok { border-color: var(--pass); background: var(--pass-soft); }
+  details.quickstart {
+    margin-top: 12px; background: var(--raised); border: 1px solid var(--border);
+    border-radius: 6px; padding: 8px 12px; font-size: 12.5px; color: var(--t2);
+  }
+  details.quickstart summary { cursor: pointer; font-weight: 600; color: var(--t1); }
+  details.quickstart ol { margin: 8px 0 2px; padding-left: 18px; line-height: 1.6; }
   .plots { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 12px; }
   .plot-box {
     background: var(--plot); border: 1px solid var(--border); border-radius: 6px; padding: 8px;
+    min-width: 0;
+  }
+  .plot-lbl {
+    font-size: 11px; color: var(--t3); margin-bottom: 4px; display: flex;
+    align-items: center; gap: 5px;
   }
   .readout {
     font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--int);
     background: var(--int-soft); border: 1px solid var(--border); border-radius: 5px;
-    padding: 6px 10px; margin-bottom: 10px;
+    padding: 6px 10px; margin-bottom: 10px; overflow-wrap: anywhere;
   }
   .err { color: var(--fail); font-size: 12px; margin-top: 8px; }
   @media (max-width: 860px) { .plots { grid-template-columns: minmax(0, 1fr); } }
@@ -85,7 +117,8 @@
         <div class="sub" data-i18n="subtitle">100% 浏览器内存解析 · 零外网 CDN · 文件永不上传</div>
       </div>
       <div class="toolbar">
-        <button class="btn primary" id="demoBtn" data-i18n="load_demo">载入内置演示</button>
+        <button class="btn pass-btn" id="demoPassBtn" data-i18n="load_pass">载入合格无源演示 (Pass)</button>
+        <button class="btn fail-btn" id="demoFailBtn" data-i18n="load_fail">载入违例阴性演示 (Fail)</button>
         <button class="btn" id="langBtn">EN</button>
         <button class="btn" id="themeBtn">Bench Dark</button>
       </div>
@@ -96,19 +129,40 @@
         <input type="file" id="fileInput" accept=".s2p,.txt" hidden>
       </div>
       <div id="errBox" class="err"></div>
+      <details class="quickstart">
+        <summary data-i18n="qs_title">3 步快速开始（点击展开）</summary>
+        <ol>
+          <li data-i18n="qs_1">点击右上角绿色「合格无源演示」或红色「违例阴性演示」，立即对比物理合法与违例样本。</li>
+          <li data-i18n="qs_2">也可把自己的 Touchstone 1.0 .s2p 文件拖入虚线框，所有计算均在本地浏览器内存完成。</li>
+          <li data-i18n="qs_3">查看无源性（max σmax ≤ 1）与互易性卡片颜色，在下方幅频图上移动鼠标读取精确频率与复阻抗。</li>
+        </ol>
+      </details>
     </div>
   </div>
 
   <div class="card" id="kpiCard">
     <div class="body">
       <div class="kpis">
-        <div class="tile"><div class="lbl" data-i18n="k_file">文件</div><div class="val" id="vFile">-</div></div>
-        <div class="tile" id="tPas"><div class="lbl" data-i18n="k_pas">无源性 max σmax</div><div class="val" id="vSig">-</div></div>
-        <div class="tile" id="tRec"><div class="lbl" data-i18n="k_rec">互易性 max|S21-S12|</div><div class="val" id="vRec">-</div></div>
-        <div class="tile"><div class="lbl" data-i18n="k_s11">最差回波 S11 max</div><div class="val" id="vS11">-</div></div>
-        <div class="tile"><div class="lbl" data-i18n="k_s21">通带/全段 S21 min</div><div class="val" id="vS21">-</div></div>
-        <div class="tile"><div class="lbl" data-i18n="k_pts">频点数 / 格式</div><div class="val" id="vPts">-</div></div>
+        <div class="tile"><div class="lbl"><span data-i18n="k_file">文件</span></div><div class="val" id="vFile" title="-">-</div></div>
+        <div class="tile" id="tPas">
+          <div class="lbl"><span data-i18n="k_pas">无源性 max σmax</span><span class="tip" data-i18n-title="tip_pas">?</span></div>
+          <div class="val" id="vSig">-</div>
+        </div>
+        <div class="tile" id="tRec">
+          <div class="lbl"><span data-i18n="k_rec">互易性 max|S21-S12|</span><span class="tip" data-i18n-title="tip_rec">?</span></div>
+          <div class="val" id="vRec">-</div>
+        </div>
+        <div class="tile">
+          <div class="lbl"><span data-i18n="k_s11">最大 S11 (dB)</span><span class="tip" data-i18n-title="tip_s11">?</span></div>
+          <div class="val" id="vS11">-</div>
+        </div>
+        <div class="tile">
+          <div class="lbl"><span data-i18n="k_s21">最小 S21 (dB)</span><span class="tip" data-i18n-title="tip_s21">?</span></div>
+          <div class="val" id="vS21">-</div>
+        </div>
+        <div class="tile"><div class="lbl"><span data-i18n="k_pts">频点数 / 格式</span></div><div class="val" id="vPts">-</div></div>
       </div>
+      <div id="verdictBanner" class="banner ok"></div>
     </div>
   </div>
 
@@ -120,8 +174,14 @@
     <div class="body">
       <div class="readout" id="readout" data-i18n="ro_hint">悬停在幅频图上查看精确频点与复阻抗</div>
       <div class="plots">
-        <div class="plot-box"><svg id="svgBode" viewBox="0 0 640 280" width="100%"></svg></div>
-        <div class="plot-box"><svg id="svgSmith" viewBox="0 0 280 280" width="100%"></svg></div>
+        <div class="plot-box">
+          <div class="plot-lbl"><span data-i18n="bode_lbl">幅频响应 S11 / S21 (dB)</span></div>
+          <svg id="svgBode" viewBox="0 0 640 280" width="100%"></svg>
+        </div>
+        <div class="plot-box">
+          <div class="plot-lbl"><span data-i18n="smith_lbl">Smith 圆图 (VSWR = 2)</span><span class="tip" data-i18n-title="tip_smith">?</span></div>
+          <svg id="svgSmith" viewBox="0 0 280 280" width="100%"></svg>
+        </div>
       </div>
     </div>
   </div>
@@ -133,23 +193,53 @@ const I18N = {
   zh: {
     title: "rfauto-contract · 离线 .s2p 体检演示",
     subtitle: "100% 浏览器内存解析 · 零外网 CDN · 文件永不上传",
-    load_demo: "载入内置演示",
+    load_pass: "载入合格无源演示 (Pass)",
+    load_fail: "载入违例阴性演示 (Fail)",
     drop_hint: "拖放 Touchstone 1.0 .s2p 文件到此处，或点击选择文件（支持 RI / MA / DB 与 Hz / kHz / MHz / GHz）",
+    qs_title: "3 步快速开始（点击展开）",
+    qs_1: "点击右上角绿色「合格无源演示」或红色「违例阴性演示」，立即对比物理合法与违例样本。",
+    qs_2: "也可把自己的 Touchstone 1.0 .s2p 文件拖入虚线框，所有计算均在本地浏览器内存完成。",
+    qs_3: "查看无源性（max σmax ≤ 1）与互易性卡片颜色，在下方幅频图上移动鼠标读取精确频率与复阻抗。",
     k_file: "文件", k_pas: "无源性 max σmax", k_rec: "互易性 max|S21-S12|",
     k_s11: "最大 S11 (dB)", k_s21: "最小 S21 (dB)", k_pts: "频点数 / 格式",
+    tip_pas: "无源性：不供电的器件不能凭空产生能量，要求 S 矩阵最大奇异值 σmax ≤ 1。大于 1 常见于网格未收敛或误把放大器标成无源。",
+    tip_rec: "互易性：常规无源对称介质网络应满足 S21 = S12（差值接近 0）。放大器、铁氧体隔离器和环形器允许非互易。",
+    tip_s11: "回波损耗 S11：反映信号从端口 1 反射回来的比例；数值越负（如 -15 dB）表示阻抗匹配越好。",
+    tip_s21: "插入损耗 S21：反映信号从端口 1 传到端口 2 的大小；无源器件应 ≤ 0 dB，放大器可大于 0 dB。",
+    tip_smith: "Smith 圆图：把复反射系数画在单位圆内，越靠近圆心表示越接近 50 Ω 理想匹配；虚线圆为 VSWR = 2。",
     plot_t: "交互式 SVG 幅频图与 Smith 圆图",
+    bode_lbl: "幅频响应 S11（黄）/ S21（蓝）(dB)",
+    smith_lbl: "Smith 圆图 (VSWR = 2)",
     ro_hint: "悬停在幅频图上查看精确频点与复阻抗",
+    verdict_ok: "物理基础检查通过：全频段 max σmax ≤ 1 且满足互易性（S21 = S12）。",
+    verdict_pas_fail: "检测到无源性违例（阴性对照示例）：max σmax > 1，意味着信号能量被凭空放大。若不是有源放大器，请检查仿真网格收敛、边界条件或校准误差；切勿静默强修无源性。",
+    verdict_rec_warn: "提示：检测到 |S21 - S12| > 0.01（非互易）。若器件为铁氧体隔离器、环形器或放大器，这是正常现象。",
     lang_btn: "EN",
   },
   en: {
     title: "rfauto-contract · Offline .s2p Inspector Demo",
     subtitle: "100% in-browser parsing · Zero external CDN · Files never leave this machine",
-    load_demo: "Load Demo",
+    load_pass: "Load Passive Demo (Pass)",
+    load_fail: "Load Non-Passive Demo (Fail)",
     drop_hint: "Drop a Touchstone 1.0 .s2p file here or click to browse (supports RI / MA / DB and Hz / kHz / MHz / GHz)",
+    qs_title: "3-Step Quickstart (Click to Expand)",
+    qs_1: "Click the green Passive Demo (Pass) or red Non-Passive Demo (Fail) button to compare healthy vs. violating data.",
+    qs_2: "Or drop your own Touchstone 1.0 .s2p file into the box above — everything runs locally in browser memory.",
+    qs_3: "Check the Passivity (max σmax ≤ 1) and Reciprocity cards, then hover on the Bode plot for frequency and impedance.",
     k_file: "File", k_pas: "Passivity max σmax", k_rec: "Reciprocity max|S21-S12|",
     k_s11: "Max S11 (dB)", k_s21: "Min S21 (dB)", k_pts: "Points / Format",
+    tip_pas: "Passivity: A passive device cannot create energy, so max singular value σmax must be ≤ 1. Values > 1 suggest unconverged EM mesh or an active device.",
+    tip_rec: "Reciprocity: Standard passive media satisfy S21 = S12. Isolators, circulators, and amplifiers are allowed to be non-reciprocal.",
+    tip_s11: "Return Loss S11: Fraction of signal reflected at port 1. More negative dB (e.g. -15 dB) means better matching.",
+    tip_s21: "Insertion Loss S21: Forward transmission from port 1 to 2. Passive networks are ≤ 0 dB; amplifiers can exceed 0 dB.",
+    tip_smith: "Smith Chart: Plots complex reflection inside the unit circle. Closer to the center means closer to 50 Ω; dashed circle is VSWR = 2.",
     plot_t: "Interactive SVG Bode & Smith Chart",
+    bode_lbl: "Bode Response S11 (yellow) / S21 (blue) (dB)",
+    smith_lbl: "Smith Chart (VSWR = 2)",
     ro_hint: "Hover over Bode plot for exact frequency and impedance",
+    verdict_ok: "Physics baseline passed: max σmax ≤ 1 and reciprocal (S21 = S12) across all points.",
+    verdict_pas_fail: "Passivity violation detected (negative control): max σmax > 1 means power is created artificially. Unless this is an active amplifier, inspect mesh convergence, boundaries, or calibration — do not silently force passivity.",
+    verdict_rec_warn: "Notice: |S21 - S12| > 0.01 (non-reciprocal). This is expected for isolators, circulators, or amplifiers.",
     lang_btn: "中文",
   },
 };
@@ -213,7 +303,6 @@ function parseS2P(text, filename) {
     freqsGHz.push(fHz / 1e9);
     s11.push(c11); s21.push(c21); s12.push(c12); s22.push(c22);
 
-    // Exact 2x2 largest singular value via trace & determinant of S^H * S
     const tr = c11[0]*c11[0]+c11[1]*c11[1] + c21[0]*c21[0]+c21[1]*c21[1]
              + c12[0]*c12[0]+c12[1]*c12[1] + c22[0]*c22[0]+c22[1]*c22[1];
     const detRe = (c11[0]*c22[0]-c11[1]*c22[1]) - (c12[0]*c21[0]-c12[1]*c21[1]);
@@ -234,16 +323,20 @@ function parseS2P(text, filename) {
   return { filename, unit, fmt, z0, freqsGHz, s11, s21, s12, s22, maxSigma, maxRecip, maxS11Db, minS21Db };
 }
 
-function buildDemoS2P() {
-  const lines = ["! Built-in 3.5 GHz passive bandpass filter demo", "# GHz S RI R 50"];
+function buildDemoS2P(activeFail) {
+  const header = activeFail
+    ? "! Negative control: synthetic non-passive gain anomaly"
+    : "! Built-in 3.5 GHz passive bandpass filter demo";
+  const lines = [header, "# GHz S RI R 50"];
   for (let i = 0; i <= 100; i++) {
     const f = 1.5 + 4.0 * (i / 100);
     const u = (f - 3.5) / 0.28;
     const den = 1 + Math.pow(u*u*u - 0.75*u, 2);
-    const s21Re = 0.89 / den;
-    const s21Im = -0.89 * (u*u*u - 0.75*u) / den;
-    const s21Mag2 = s21Re*s21Re + s21Im*s21Im;
-    const s11Mag = Math.sqrt(Math.max(1 - s21Mag2 - 0.04, 1e-4));
+    const gainScale = activeFail ? 1.35 : 0.89;
+    const s21Re = gainScale / den;
+    const s21Im = -gainScale * (u*u*u - 0.75*u) / den;
+    const s21Mag2 = Math.min(s21Re*s21Re + s21Im*s21Im, 0.96);
+    const s11Mag = activeFail ? 0.18 : Math.sqrt(Math.max(1 - s21Mag2 - 0.04, 1e-4));
     const ph = -(0.4 + 2.2 * Math.atan(u));
     const s11Re = s11Mag * Math.cos(ph), s11Im = s11Mag * Math.sin(ph);
     lines.push([f.toFixed(4), s11Re.toFixed(5), s11Im.toFixed(5), s21Re.toFixed(5), s21Im.toFixed(5),
@@ -252,9 +345,26 @@ function buildDemoS2P() {
   return lines.join("\n");
 }
 
+function updateBanner(data) {
+  const d = I18N[curLang];
+  const bn = document.getElementById("verdictBanner");
+  if (data.maxSigma > 1.001) {
+    bn.className = "banner";
+    bn.textContent = d.verdict_pas_fail;
+  } else if (data.maxRecip > 1e-2) {
+    bn.className = "banner";
+    bn.textContent = d.verdict_rec_warn;
+  } else {
+    bn.className = "banner ok";
+    bn.textContent = d.verdict_ok;
+  }
+}
+
 function render(data, hiIdx) {
   curData = data;
-  document.getElementById("vFile").textContent = data.filename;
+  const vFile = document.getElementById("vFile");
+  vFile.textContent = data.filename;
+  vFile.title = data.filename;
   document.getElementById("vSig").textContent = data.maxSigma.toFixed(4);
   document.getElementById("vRec").textContent = data.maxRecip.toExponential(2);
   document.getElementById("vS11").textContent = data.maxS11Db.toFixed(2) + " dB";
@@ -267,8 +377,8 @@ function render(data, hiIdx) {
   tPas.className = "tile " + (data.maxSigma <= 1.001 ? "ok" : "bad");
   const tRec = document.getElementById("tRec");
   tRec.className = "tile " + (data.maxRecip <= 1e-2 ? "ok" : "bad");
+  updateBanner(data);
 
-  // Bode SVG
   const svgB = document.getElementById("svgBode");
   svgB.innerHTML = "";
   const w = 640, h = 280, pl = 46, pr = 16, pt = 18, pb = 28, pw = w - pl - pr, ph = h - pt - pb;
@@ -298,7 +408,6 @@ function render(data, hiIdx) {
     el("line", { x1: xx, y1: pt, x2: xx, y2: pt + ph, stroke: "var(--copper)", "stroke-dasharray": "4,3" }, svgB);
   }
 
-  // Smith SVG
   const svgS = document.getElementById("svgSmith");
   svgS.innerHTML = "";
   const cx = 140, cy = 140, r = 116;
@@ -328,11 +437,16 @@ function loadText(text, name) {
 
 function applyLang(l) {
   curLang = l === "en" ? "en" : "zh";
+  document.documentElement.lang = curLang === "zh" ? "zh-CN" : "en";
   const d = I18N[curLang];
   document.querySelectorAll("[data-i18n]").forEach(n => {
     if (d[n.dataset.i18n]) n.textContent = d[n.dataset.i18n];
   });
+  document.querySelectorAll("[data-i18n-title]").forEach(n => {
+    if (d[n.dataset.i18nTitle]) n.setAttribute("title", d[n.dataset.i18nTitle]);
+  });
   document.getElementById("langBtn").textContent = d.lang_btn;
+  if (curData) updateBanner(curData);
 }
 
 document.getElementById("langBtn").addEventListener("click", () => applyLang(curLang === "zh" ? "en" : "zh"));
@@ -342,7 +456,8 @@ document.getElementById("themeBtn").addEventListener("click", () => {
   document.documentElement.setAttribute("data-theme", next);
   document.getElementById("themeBtn").textContent = next === "dark" ? "Bench Dark" : "Lab Paper";
 });
-document.getElementById("demoBtn").addEventListener("click", () => loadText(buildDemoS2P(), "demo_bpf_3p5ghz.s2p"));
+document.getElementById("demoPassBtn").addEventListener("click", () => loadText(buildDemoS2P(false), "demo_bpf_3p5ghz.s2p"));
+document.getElementById("demoFailBtn").addEventListener("click", () => loadText(buildDemoS2P(true), "demo_non_passive_fail.s2p"));
 
 const dz = document.getElementById("dropZone"), fi = document.getElementById("fileInput");
 dz.addEventListener("click", () => fi.click());
@@ -377,7 +492,7 @@ document.getElementById("svgBode").addEventListener("mousemove", e => {
 });
 
 applyLang("zh");
-loadText(buildDemoS2P(), "demo_bpf_3p5ghz.s2p");
+loadText(buildDemoS2P(false), "demo_bpf_3p5ghz.s2p");
 </script>
 </body>
 </html>

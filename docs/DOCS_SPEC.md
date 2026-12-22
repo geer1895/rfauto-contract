@@ -12,7 +12,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **`rfauto`** | **执行与编排层**<br>*(Orchestration & Agent Plane)* | Agent 驱动的射频设计自动化框架，统筹优化闭环、多智能体协同与商业/开源仿真器调度（HFSS / ADS / 开源引擎） | 面向端到端自动设计工作流；支持接入本地与云端大模型 | 核心入口，可选对接其余三层 |
 | **`rfauto-kb`**<br>*(`design-kb` / `dkb`)* | **记忆与先验层**<br>*(Memory & Prior Plane)* | Local-First 结构化射频电路资产检索与设计空间先验引擎，从历史工程中沉淀可复用结构与热启动先验 | 默认纯本地离线运行；保留可选云端 NDA 脱敏网关；经由 MCP/JSON 对外服务 | **100% 独立可用**（只读扫描，进程解耦） |
-| **`rfauto-contract`**<br>*(CLI 别名 `rf-contract`)* | **法典与验收层**<br>*(Verification & Law Plane)* | 中立的 Python 射频物理契约检验框架、物理极限预言机（`RF-Bounds`）与 S 参数法医级取证裁判 | **求解器无关、零 LLM 依赖**；消费 Touchstone `.sNp` 与声明式 YAML 契约 | **100% 独立可用**（中立裁判，零 `rfauto` 导入） |
+| **`rfauto-contract`**<br>*(CLI 别名 `rf-contract`)* | **法典与验收层**<br>*(Verification & Law Plane)* | 中立的 Python 射频物理契约检验框架、物理极限检验（`RF-Bounds`）与 S 参数只读取证检验 | **求解器无关、零 LLM 依赖**；消费 Touchstone `.sNp` 与声明式 YAML 契约 | **100% 独立可用**（中立裁判，零 `rfauto` 导入） |
 | **`rfauto-helm`** | **物理算力层**<br>*(Compute & Physics Plane)* | Apache-2.0 净室开源频域麦克斯韦/亥姆霍兹电磁加速引擎，面向宽带高 Q 扫频与百轮参数优化并发 | **纯数学引擎、零 LLM 依赖、零 GPL/AGPL 传染**；Python 编排 + Rust (`PyO3`/`rayon`) CPU + 可选 GPU | **100% 独立可用**（可独立加速或被 `rfauto` 调用） |
 
 > **生态配套（放在 README 底部轻量列出，不与四大核心代码仓混淆）**：

@@ -164,18 +164,22 @@ class SingleFileHtmlReporter:
         # Signed offline .rfproof verification receipt card (always embedded).
         by_rule = {r.rule_id: r.status.value for r in report.results}
         axiom_items = []
-        for label, rid in (
-            ("Integrity", "checks.forensics.integrity"),
-            ("Passivity", "checks.forensics.passivity"),
-            ("Reciprocity", "checks.forensics.reciprocity"),
-            ("Causality", "checks.causality"),
+        for label, i18n_key, tip_key, rid in (
+            ("Integrity", "ax_int", "tip_int", "checks.forensics.integrity"),
+            ("Passivity", "ax_pas", "tip_pas", "checks.forensics.passivity"),
+            ("Reciprocity", "ax_rec", "tip_rec", "checks.forensics.reciprocity"),
+            ("Causality", "ax_cau", "tip_cau", "checks.causality"),
         ):
             st_val = by_rule.get(rid, "N/A")
-            axiom_items.append(f"<span><strong>{label}:</strong> <code>{esc(st_val)}</code></span>")
+            axiom_items.append(
+                f'<span class="ax-item"><strong data-i18n="{i18n_key}">{label}</strong>'
+                f'<span class="tip" data-i18n-title="{tip_key}">?</span>: '
+                f"<code>{esc(st_val)}</code></span>"
+            )
         sha_line = (
             f"<code>{esc(eff_sha)}</code>"
             if eff_sha
-            else '<code class="substat">N/A (in-memory or bounds-only)</code>'
+            else '<code class="substat" data-i18n="sha_na">N/A (in-memory or bounds-only)</code>'
         )
         csha_line = (
             f"<code>{esc(report.contract_sha256)}</code>"
@@ -183,15 +187,20 @@ class SingleFileHtmlReporter:
             else '<code class="substat">N/A</code>'
         )
         ts_lbl = f" ({esc(eff_ts_name)})" if eff_ts_name else ""
+        axiom_badge_key = "ax_clean" if report.forensics_clean else "ax_flagged"
         proof_card = (
             '<div class="card"><div class="card-head">'
-            '<h2><span data-i18n="proof_t">离线验证凭据 (.rfproof)</span></h2>'
-            f'<span class="pill {"pass" if report.forensics_clean else "fail"}">'
+            '<h2><span data-i18n="proof_t">离线验证凭据 (.rfproof)</span>'
+            ' <span class="tip" data-i18n-title="tip_proof">?</span></h2>'
+            f'<span class="pill {"pass" if report.forensics_clean else "fail"}" '
+            f'data-i18n="{axiom_badge_key}">'
             f"{esc('AXIOMS_CLEAN' if report.forensics_clean else 'AXIOMS_FLAGGED')}</span>"
             '</div><div class="card-body">'
-            f'<div class="prov"><strong>Touchstone SHA-256{ts_lbl}:</strong> {sha_line}</div>'
-            f'<div class="prov"><strong>Contract SHA-256:</strong> {csha_line}</div>'
-            f'<div style="display:flex;flex-wrap:wrap;gap:14px;margin-top:8px;font-size:12px">'
+            '<div class="prov"><strong data-i18n="ts_sha_lbl">Touchstone SHA-256</strong>'
+            f'<span class="tip" data-i18n-title="tip_sha">?</span>{ts_lbl}: {sha_line}</div>'
+            '<div class="prov"><strong data-i18n="ct_sha_lbl">Contract SHA-256</strong>'
+            f": {csha_line}</div>"
+            '<div class="ax-row">'
             f'{"".join(axiom_items)}</div></div></div>'
         )
 
@@ -205,16 +214,17 @@ class SingleFileHtmlReporter:
                     else str(v)
                 )
                 cert_rows_list.append(
-                    f"<tr><td><code>{esc(str(k))}</code></td>"
-                    f"<td><code>{esc(val_str)}</code></td></tr>"
+                    f"<tr><td class='cert-k'><code>{esc(str(k))}</code></td>"
+                    f"<td class='cert-v'><code>{esc(val_str)}</code></td></tr>"
                 )
             cert_rows = "".join(cert_rows_list)
             cert_card = (
                 '<div class="card"><div class="card-head">'
-                '<h2><span data-i18n="cert_t">求解器精度证书</span></h2>'
+                '<h2><span data-i18n="cert_t">求解器精度证书</span>'
+                ' <span class="tip" data-i18n-title="tip_cert">?</span></h2>'
                 f'<span class="pill pass">schema {esc(str(eff_cert.get("schema_version", "N/A")))}'
                 '</span></div><div class="card-body table-scroll">'
-                f"<table><tbody>{cert_rows}</tbody></table></div></div>"
+                f"<table class='cert-tbl'><tbody>{cert_rows}</tbody></table></div></div>"
             )
 
         kb_card = ""
@@ -339,7 +349,7 @@ _REPORT_TEMPLATE = """<!DOCTYPE html>
     margin: 0; padding: 20px; color: var(--t1); background-color: var(--canvas);
     font-family: "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
   }}
-  .wrap {{ max-width: 1260px; margin: 0 auto; display: grid; gap: 14px; }}
+  .wrap {{ max-width: 1260px; margin: 0 auto; display: grid; gap: 14px; min-width: 0; }}
   .kicker {{
     font-size: 11.5px; color: var(--copper); font-weight: 600;
     display: inline-flex; gap: 8px; align-items: center;
@@ -347,30 +357,35 @@ _REPORT_TEMPLATE = """<!DOCTYPE html>
   .kicker::before {{ content: ""; width: 14px; height: 2px; background: var(--copper-dim); }}
   .card {{
     background: var(--surface); border: 1px solid var(--bezel); border-radius: 8px;
+    min-width: 0; overflow: hidden;
   }}
   .card-head {{
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
     padding: 10px 16px; border-bottom: 1px solid var(--border); flex-wrap: wrap;
     background: var(--surface);
-    border-radius: 8px 8px 0 0;
+    border-radius: 8px 8px 0 0; min-width: 0;
   }}
-  .card-head h1 {{ margin: 0; font-size: 18px; display: flex; gap: 10px; align-items: center; }}
+  .card-head h1 {{
+    margin: 0; font-size: 18px; display: flex; gap: 10px; align-items: center;
+    flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere;
+  }}
   .card-head h2 {{
     margin: 0; font-size: 14px; display: inline-flex; align-items: center; gap: 8px;
+    flex-wrap: wrap;
   }}
   .card-head h2::before {{
     content: ""; width: 3px; height: 13px; border-radius: 99px; background: var(--copper-dim);
   }}
-  .card-body {{ padding: 14px 16px; }}
-  .kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }}
+  .card-body {{ padding: 14px 16px; min-width: 0; }}
+  .kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }}
   .tile {{
     background: var(--raised); border: 1px solid var(--border); border-radius: 6px;
-    padding: 9px 12px;
+    padding: 9px 12px; min-width: 0; overflow: hidden;
   }}
   .tile .lbl {{ font-size: 11px; color: var(--t3); }}
   .tile .val {{
     font-family: ui-monospace, Consolas, monospace; font-size: 16px; font-weight: 700;
-    font-feature-settings: "tnum" 1, "zero" 1; margin-top: 2px;
+    font-feature-settings: "tnum" 1, "zero" 1; margin-top: 2px; overflow-wrap: anywhere;
   }}
   .substat {{ font-size: 10.5px; color: var(--t3); font-weight: 500; }}
   .pill {{
@@ -416,17 +431,35 @@ _REPORT_TEMPLATE = """<!DOCTYPE html>
     border-radius: 5px; padding: 6px 10px; margin-bottom: 10px;
     font-feature-settings: "tnum" 1, "zero" 1;
   }}
-  .table-scroll {{ overflow-x: auto; }}
-  table {{ width: 100%; border-collapse: collapse; font-size: 12.2px; }}
+  .table-scroll {{ overflow-x: auto; max-width: 100%; }}
+  table {{ width: 100%; border-collapse: collapse; font-size: 12.2px; table-layout: auto; }}
   th, td {{
     border-bottom: 1px solid var(--border); padding: 8px 9px; text-align: left;
-    vertical-align: top;
+    vertical-align: top; overflow-wrap: anywhere; word-break: break-word;
   }}
   th {{ font-size: 11px; color: var(--t3); background: var(--raised); white-space: nowrap; }}
   td.num {{
     font-family: ui-monospace, Consolas, monospace; white-space: nowrap;
-    font-feature-settings: "tnum" 1, "zero" 1;
+    font-feature-settings: "tnum" 1, "zero" 1; word-break: normal; overflow-wrap: normal;
   }}
+  table.cert-tbl {{ table-layout: fixed; }}
+  td.cert-k {{ width: 220px; max-width: 35%; font-weight: 600; }}
+  td.cert-v {{ overflow-wrap: anywhere; word-break: break-word; }}
+  td.cert-v code {{ overflow-wrap: anywhere; word-break: break-all; white-space: normal; }}
+  .prov code {{ overflow-wrap: anywhere; word-break: break-all; }}
+  .ax-row {{
+    display: flex; flex-wrap: wrap; gap: 14px; margin-top: 8px; font-size: 12px;
+    align-items: center;
+  }}
+  .ax-item {{ display: inline-flex; align-items: center; gap: 4px; }}
+  .tip {{
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 14px; height: 14px; border-radius: 999px;
+    border: 1px solid var(--border-strong); color: var(--t3);
+    font-size: 9.5px; font-weight: 700; cursor: help; user-select: none;
+    vertical-align: middle;
+  }}
+  .tip:hover {{ border-color: var(--int); color: var(--int); }}
   .hint {{ color: var(--copper); font-size: 11.5px; margin-top: 3px; }}
   .interp {{ color: var(--int); font-size: 11.5px; margin-top: 2px; }}
   .prov {{ color: var(--t3); font-size: 11px; margin-top: 2px; }}
@@ -491,7 +524,9 @@ _REPORT_TEMPLATE = """<!DOCTYPE html>
         <button class="fbtn active" onclick="filterRows('ALL', this)">All ({n_total})</button>
         <button class="fbtn" onclick="filterRows('FAIL', this)">FAIL ({n_fail})</button>
         <button class="fbtn" onclick="filterRows('WARN', this)">WARN ({n_warn})</button>
-        <button class="fbtn" onclick="filterRows('OUT_OF_SCOPE', this)">OOS</button>
+        <button class="fbtn" onclick="filterRows('OUT_OF_SCOPE', this)">
+          OOS <span class="tip" data-i18n-title="tip_oos">?</span>
+        </button>
         <button class="fbtn" onclick="filterRows('PASS', this)">PASS ({n_pass})</button>
         <input class="search" id="ruleSearch" placeholder="Search..." oninput="applyFilters()">
       </div>
@@ -525,6 +560,19 @@ const LANGS = {{
     kpi_fw: '失败 / 提醒', kpi_m: '最差裕度', kpi_c: '工艺角良率', kpi_r: '综合评分',
     kpi_f: '物理底线', tbl_t: '逐项检验明细', rca: '问题定位与排查建议', plots: '交互曲线',
     proof_t: '离线验证凭据 (.rfproof)', cert_t: '求解器精度证书', kb_t: '历史失效备忘',
+    ax_clean: '公理校验通过', ax_flagged: '公理校验告警',
+    ax_int: '完整性', ax_pas: '无源性', ax_rec: '互易性', ax_cau: '因果性',
+    ts_sha_lbl: 'Touchstone SHA-256 指纹', ct_sha_lbl: '契约 SHA-256 指纹',
+    sha_na: 'N/A（内存对象或仅预审模式）',
+    tip_proof: '.rfproof 凭据将文件指纹、契约指纹与物理公理结果'
+      + '封存进离线报告，便于复核。',
+    tip_sha: 'SHA-256 是文件内容数字指纹，变动即变，用于核对原始数据。',
+    tip_cert: '求解器精度证书记录来源求解器、残差或误差估计元数据，本报告原样只读透传。',
+    tip_int: '完整性：检查频率是否严格递增、是否存在 NaN/Inf 或损坏条目。',
+    tip_pas: '无源性：不供电的器件不能凭空产生能量（最大奇异值 σmax ≤ 1）。',
+    tip_rec: '互易性：常规无源对称介质网络满足 S = S^T（隔离器/环形器/放大器除外）。',
+    tip_cau: '因果性：系统响应不能早于激励出现；扫频过窄时诚实标为暂不适用。',
+    tip_oos: '暂不适用（OUT_OF_SCOPE）：缺少物理前提或频宽不足时主动弃权，不制造假失败。',
     ro_hint: '悬停查看数值；拖拽频响图放大，双击还原', bode_t: '幅频曲线 (dB)',
     smith_t: 'Smith 圆图 (VSWR=2)', tdr_t: '时域阶跃阻抗 Z(t) · 50 Ω', static_t: '矢量图',
     th_rule: '检验项', th_tier: '层级', th_status: '结论', th_meas: '实测',
@@ -538,6 +586,20 @@ const LANGS = {{
     proof_t: 'Offline Verification Receipt (.rfproof)',
     cert_t: 'Solver Accuracy Certificate',
     kb_t: 'Historical Failure Notes',
+    ax_clean: 'AXIOMS CLEAN', ax_flagged: 'AXIOMS FLAGGED',
+    ax_int: 'Integrity', ax_pas: 'Passivity', ax_rec: 'Reciprocity', ax_cau: 'Causality',
+    ts_sha_lbl: 'Touchstone SHA-256', ct_sha_lbl: 'Contract SHA-256',
+    sha_na: 'N/A (in-memory or bounds-only)',
+    tip_proof: 'Embeds Touchstone/contract SHA-256 digests and axiom status '
+      + 'inside this offline HTML report.',
+    tip_sha: 'SHA-256 digest confirming this report matches the exact unmodified source file.',
+    tip_cert: 'Read-only upstream solver metadata describing residuals and accuracy estimates.',
+    tip_int: 'Integrity: verifies strictly ascending frequencies with zero NaN/Inf entries.',
+    tip_pas: 'Passivity: passive networks cannot create energy (max singular value σmax ≤ 1).',
+    tip_rec: 'Reciprocity: standard passive media obey S = S^T '
+      + '(isolators/circulators/amps exempt).',
+    tip_cau: 'Causality: output cannot precede input; narrow sweeps return OUT_OF_SCOPE honestly.',
+    tip_oos: 'OUT_OF_SCOPE: honest abstention when required assumptions or bandwidth are missing.',
     ro_hint: 'Hover for live values; drag Bode to zoom, dbl-click reset',
     bode_t: 'Bode S-Parameters (dB)', smith_t: 'Smith Chart (VSWR=2)',
     tdr_t: 'TDR Impedance Z(t) · 50 Ω', static_t: 'Static Vector Plots',
@@ -558,6 +620,9 @@ function applyLang(l) {{
   const d = LANGS[curLang];
   document.querySelectorAll('[data-i18n]').forEach(el => {{
     if (d[el.dataset.i18n]) el.textContent = d[el.dataset.i18n];
+  }});
+  document.querySelectorAll('[data-i18n-title]').forEach(el => {{
+    if (d[el.dataset.i18nTitle]) el.setAttribute('title', d[el.dataset.i18nTitle]);
   }});
   const lb = document.getElementById('langBtn'); if (lb) lb.textContent = d.btn_lang;
 }}
