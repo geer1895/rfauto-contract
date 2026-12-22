@@ -331,14 +331,24 @@ function buildDemoS2P(activeFail) {
   for (let i = 0; i <= 100; i++) {
     const f = 1.5 + 4.0 * (i / 100);
     const u = (f - 3.5) / 0.28;
-    const den = 1 + Math.pow(u*u*u - 0.75*u, 2);
-    const gainScale = activeFail ? 1.35 : 0.89;
-    const s21Re = gainScale / den;
-    const s21Im = -gainScale * (u*u*u - 0.75*u) / den;
-    const s21Mag2 = Math.min(s21Re*s21Re + s21Im*s21Im, 0.96);
-    const s11Mag = activeFail ? 0.18 : Math.sqrt(Math.max(1 - s21Mag2 - 0.04, 1e-4));
-    const ph = -(0.4 + 2.2 * Math.atan(u));
-    const s11Re = s11Mag * Math.cos(ph), s11Im = s11Mag * Math.sin(ph);
+    // Exact 3rd-order Butterworth polynomial: D(ju) = (1 - 2u^2) + j(2u - u^3), |D|^2 = 1 + u^6.
+    // Scaling symmetric (r, t) by 0.94 guarantees sigma_max == 0.94 < 1.0 at every frequency.
+    const dRe = 1 - 2 * u * u;
+    const dIm = 2 * u - u * u * u;
+    const d2 = dRe * dRe + dIm * dIm;
+    const scale = activeFail ? 1.35 : 0.94;
+    const s21Re = scale * dRe / d2;
+    const s21Im = -scale * dIm / d2;
+    let s11Re, s11Im;
+    if (activeFail) {
+      const ph = -(0.4 + 2.2 * Math.atan(u));
+      s11Re = 0.18 * Math.cos(ph);
+      s11Im = 0.18 * Math.sin(ph);
+    } else {
+      const u3 = scale * u * u * u;
+      s11Re = (u3 * dIm) / d2;
+      s11Im = (u3 * dRe) / d2;
+    }
     lines.push([f.toFixed(4), s11Re.toFixed(5), s11Im.toFixed(5), s21Re.toFixed(5), s21Im.toFixed(5),
                 s21Re.toFixed(5), s21Im.toFixed(5), s11Re.toFixed(5), s11Im.toFixed(5)].join(" "));
   }
