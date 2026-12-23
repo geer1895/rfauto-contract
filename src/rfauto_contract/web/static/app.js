@@ -49,7 +49,7 @@ import {
   setDatasetHandlers,
 } from "./view_contract.js";
 import { renderShowcase, updateHomeKpis } from "./view_home.js";
-import { bindV5Events } from "./view_v5.js";
+import { bindV5Events, renderV5Multiphysics, renderV5RfpackV3, renderV5Sipi } from "./view_v5.js";
 import {
   renderInspectChecks,
   renderInspectPlots,
@@ -237,6 +237,9 @@ function applyI18n() {
   if (state.budgetResp) renderLinkBudgetResult();
   if (state.feasResp) renderFeasibilityPolytope();
   if (state.rfpackResp) renderRfpackResult();
+  if (state.v5SipiResp) renderV5Sipi();
+  if (state.v5MpResp) renderV5Multiphysics();
+  if (state.v5RpV3Resp) renderV5RfpackV3();
   renderDatasetRows(_dsHandlers);
   if (guide && guide.isOpen()) guide.refresh();
 }

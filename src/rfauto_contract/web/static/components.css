@@ -799,6 +799,62 @@ select option {
 }
 .nx-imp-strip b { color: var(--t1); font-weight: 600; }
 
+/* ── W17 Loop Bench v5.x Signoff Views (overflow-safe <= 1280px) ────── */
+.v5-svg-host {
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  background: var(--plot);
+  border: 1px solid var(--bezel);
+  border-radius: var(--rd-sm);
+}
+.v5-key-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+.v5-key-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 11px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: var(--rd-sm);
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  min-width: 0;
+}
+.v5-key-card:hover { border-color: var(--int); }
+.v5-key-card[aria-pressed="true"] { border-color: var(--copper); }
+.v5-key-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.v5-key-card__name {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--t1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v5-key-card__sha {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--t3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .nx-assump-list {
   display: flex;
   flex-wrap: wrap;

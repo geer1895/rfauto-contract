@@ -2,6 +2,14 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [2.5.0] - 2026-12-23
+
+### Added
+- **Loop Bench v5.x Visual Signoff Suite (`web/routes/v5_routes.py`, `web/static/view_v5.js`, `viz.js`, `C-250CT-1`)**:
+  - Added `POST /api/multiphysics-slice` (coupled 2D temperature / von Mises stress / Ruze surface RMS / multipactor margin slice viewer with inline SVG colorbar, threshold alerts, non-finite guard & honest `exit_code == 2` on breakdown).
+  - Upgraded `POST /api/sipi` with optional `optimize_eq` and `pulse_response_waterfall` (no-EQ vs equalized pulse curve + pre/main/post cursor ISI waterfall SVG chart).
+  - Added `POST /api/rfpack-v3-inspect` (supports built-in demo, violation negative control, raw `.rfpack.zip` upload, and base64 JSON) returning SHA-256 checksums, presence, and verdicts for all 10 §15.1 v3 payload keys.
+
 ## [2.4.0] - 2026-12-23
 
 ### Added

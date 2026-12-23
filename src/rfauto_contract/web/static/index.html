@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="data:,">
   <title>rfauto · Contract — 射频物理契约检验台</title>
-  <link rel="stylesheet" href="/static/tokens.css?v=2.4.0">
-  <link rel="stylesheet" href="/static/components.css?v=2.4.0">
-  <link rel="stylesheet" href="/static/layout.css?v=2.4.0">
+  <link rel="stylesheet" href="/static/tokens.css?v=2.5.0">
+  <link rel="stylesheet" href="/static/components.css?v=2.5.0">
+  <link rel="stylesheet" href="/static/layout.css?v=2.5.0">
 </head>
 <body class="rf-root" data-ws="home">
   <!-- ══ Two-Row rfauto /next/ Sticky Header ══ -->
@@ -840,16 +840,18 @@
         </section>
       </section>
 
-      <!-- ── Workspace 5: Loop Bench v5.0 Suite ── -->
+      <!-- ── Workspace 5: Loop Bench v5.x Suite ── -->
       <section class="nx-stack" id="view-v5" hidden>
         <div class="rf-card">
           <div class="rf-card__head">
-            <h2 class="rf-card__title" data-i18n="v5_title">Loop Bench v5.0 专项签核</h2>
-            <span class="rf-card__sub" data-i18n="v5_sub">只读 · SI/PI · PDN · X-Param · Fleet · 形式化证明</span>
+            <h2 class="rf-card__title"><span data-i18n="v5_title">Loop Bench v5.x 专项签核</span><span class="rf-tip" data-i18n-title="tip_v5_signoff">?</span></h2>
+            <span class="rf-card__sub" data-i18n="v5_sub">只读 · SI/PI 瀑布 · 多物理场切片 · RFPack v3 · PDN · X-Param · Fleet · 形式化证明</span>
           </div>
           <div class="rf-card__body">
             <div class="nx-tabs" id="v5Tabs" role="tablist">
               <button type="button" class="nx-tab" role="tab" data-v5tab="sipi" aria-selected="true" data-i18n="v5_tab_sipi">SI/PI PAM4</button>
+              <button type="button" class="nx-tab" role="tab" data-v5tab="multiphysics" aria-selected="false" data-i18n="v5_tab_mp">多物理场切片</button>
+              <button type="button" class="nx-tab" role="tab" data-v5tab="rfpackv3" aria-selected="false" data-i18n="v5_tab_rpv3">RFPack v3（10 键）</button>
               <button type="button" class="nx-tab" role="tab" data-v5tab="pdn" aria-selected="false" data-i18n="v5_tab_pdn">PDN</button>
               <button type="button" class="nx-tab" role="tab" data-v5tab="xparam" aria-selected="false" data-i18n="v5_tab_xparam">Load-Pull / X-Param</button>
               <button type="button" class="nx-tab" role="tab" data-v5tab="fleet" aria-selected="false" data-i18n="v5_tab_fleet">Fleet 联合良率</button>
@@ -858,9 +860,48 @@
             <div id="v5Panel-sipi" class="nx-stack" style="margin-top:12px">
               <div class="nx-row" style="gap:8px">
                 <button type="button" class="rf-btn rf-btn--primary" id="v5SipiRunBtn" data-i18n="v5_btn_sipi">运行 112G PAM4 演示</button>
-                <span class="rf-badge rf-badge--muted" data-i18n="v5_tip_sipi">COM / ERL / 三眼图高度</span>
+                <button type="button" class="rf-btn rf-btn--copper" id="v5SipiOptBtn" data-i18n="v5_btn_sipi_opt">高损通道联合均衡 + 瀑布图</button>
+                <span class="rf-badge rf-badge--muted" data-i18n="v5_tip_sipi">COM / ERL / 脉冲响应瀑布</span>
+                <span class="rf-tip" data-i18n-title="tip_com_waterfall">?</span>
               </div>
+              <div id="v5SipiKpis" class="rf-kpi-strip" hidden></div>
+              <div id="v5SipiWaterfallHost" class="v5-svg-host" hidden></div>
               <div id="v5SipiOut"></div>
+            </div>
+            <div id="v5Panel-multiphysics" class="nx-stack" style="margin-top:12px" hidden>
+              <div class="nx-row" style="gap:8px;justify-content:space-between">
+                <div class="nx-row" style="gap:8px">
+                  <button type="button" class="rf-btn rf-btn--primary" id="v5MpOkBtn" data-i18n="v5_btn_mp_ok">合规切片示例</button>
+                  <button type="button" class="rf-btn" id="v5MpBadBtn" data-i18n="v5_btn_mp_bad">击穿违约样例 (exit 2)</button>
+                  <span class="rf-tip" data-i18n-title="tip_mp_slice">?</span>
+                </div>
+                <div class="rf-seg" id="v5MpFieldSeg">
+                  <button type="button" class="rf-seg__btn" data-mpfield="temperature_c" aria-pressed="true" data-i18n="v5_mp_temp">温度</button>
+                  <button type="button" class="rf-seg__btn" data-mpfield="von_mises_mpa" aria-pressed="false" data-i18n="v5_mp_vm">应力</button>
+                  <button type="button" class="rf-seg__btn" data-mpfield="surface_rms_um" aria-pressed="false" data-i18n="v5_mp_ruze">Ruze 形变</button>
+                  <button type="button" class="rf-seg__btn" data-mpfield="multipactor_margin_db" aria-pressed="false" data-i18n="v5_mp_mp">微放电裕量</button>
+                </div>
+              </div>
+              <div id="v5MpKpis" class="rf-kpi-strip" hidden></div>
+              <div id="v5MpSliceHost" class="v5-svg-host" hidden></div>
+              <div id="v5MpOut"></div>
+            </div>
+            <div id="v5Panel-rfpackv3" class="nx-stack" style="margin-top:12px" hidden>
+              <div class="nx-row" style="gap:8px;justify-content:space-between">
+                <div class="nx-row" style="gap:8px">
+                  <button type="button" class="rf-btn rf-btn--primary" id="v5RpV3DemoBtn" data-i18n="v5_btn_rpv3_ok">载入 10 键演示包</button>
+                  <button type="button" class="rf-btn" id="v5RpV3BadBtn" data-i18n="v5_btn_rpv3_bad">篡改与击穿负例 (exit 2)</button>
+                  <span class="rf-tip" data-i18n-title="tip_rfpack_v3">?</span>
+                </div>
+                <div class="rf-dropzone rf-dropzone--compact" id="v5RpV3Drop">
+                  <span data-i18n="rfpack_drop_t">拖入或选择 .rfpack.zip 文件</span>
+                  <input id="v5RpV3FileIn" type="file" hidden accept=".zip,.rfpack.zip">
+                </div>
+              </div>
+              <div id="v5RpV3Kpis" class="rf-kpi-strip" hidden></div>
+              <div id="v5RpV3Keys" class="v5-key-grid" hidden></div>
+              <div id="v5RpV3Detail" hidden></div>
+              <div id="v5RpV3Out"></div>
             </div>
             <div id="v5Panel-pdn" class="nx-stack" style="margin-top:12px" hidden>
               <div class="nx-row" style="gap:8px">
@@ -942,7 +983,7 @@
   <footer class="nx-foot">
     <span class="nx-foot__brand" data-i18n="foot_brand">rfauto · Contract</span>
     <span>·</span>
-    <span id="footVer" data-i18n="foot_ver">v2.4.0 · Bench Dark / Lab Paper</span>
+    <span id="footVer" data-i18n="foot_ver">v2.5.0 · Bench Dark / Lab Paper</span>
     <span class="nx-foot__note" data-i18n="foot_note">零求解器耦合 · 零外网依赖 · 只读安全 · Ctrl+K 搜索</span>
   </footer>
 
@@ -1002,6 +1043,6 @@
   </div>
 
   <div class="nx-toast" id="toast" role="status" aria-live="polite"></div>
-  <script type="module" src="/static/app.js?v=2.4.0"></script>
+  <script type="module" src="/static/app.js?v=2.5.0"></script>
 </body>
 </html>

@@ -127,6 +127,12 @@ export const state = {
   batchPair: "S21",
   rfpackResp: null,
   selfTestResp: null,
+  // Loop Bench v5.x Signoff
+  v5SipiResp: null,
+  v5MpResp: null,
+  v5MpField: "temperature_c",
+  v5RpV3Resp: null,
+  v5RpV3ActiveKey: null,
   // Palette search
   paletteOpen: false,
   searchMatches: [],

@@ -122,7 +122,7 @@ def test_w15_mcp_12_readonly_tools_and_enriched_catalog(tmp_path: Path) -> None:
     assert pdn_missing["exit_code"] == 3 and pdn_missing["is_error"] is True
 
     # Version & SKILL.md byte-identity
-    assert __version__ == "2.4.0"
+    assert __version__ == "2.5.0"
     s1 = (_REPO_ROOT / "skills" / "rfauto-contract" / "SKILL.md").read_bytes()
     s2 = (_REPO_ROOT / ".agents" / "skills" / "rfauto-contract" / "SKILL.md").read_bytes()
     assert s1 == s2 and hashlib.sha256(s1).hexdigest()

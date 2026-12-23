@@ -368,8 +368,8 @@ I18N: dict[str, dict[str, str]] = {
     "glossary_ph": {"zh": "筛选术语…", "en": "Filter terms…"},
     "foot_brand": {"zh": "rfauto · Contract", "en": "rfauto · Contract"},
     "foot_ver": {
-        "zh": "v2.4.0 · Bench Dark / Lab Paper",
-        "en": "v2.4.0 · Bench Dark / Lab Paper",
+        "zh": "v2.5.0 · Bench Dark / Lab Paper",
+        "en": "v2.5.0 · Bench Dark / Lab Paper",
     },
     "foot_note": {
         "zh": "零求解器耦合 · 零外网依赖 · 只读安全 · Ctrl+K 搜索",
@@ -683,20 +683,33 @@ I18N: dict[str, dict[str, str]] = {
             "contract report, accuracy certificate, and optional v2 payloads."
         ),
     },
-    # Loop Bench v5.0 Suite keys
+    # Loop Bench v5.x Suite keys
     "nav_v5": {"zh": "签核", "en": "Signoff"},
-    "v5_title": {"zh": "Loop Bench v5.0 专项签核", "en": "Loop Bench v5.0 Signoff Suite"},
+    "v5_title": {"zh": "Loop Bench v5.x 专项签核", "en": "Loop Bench v5.x Signoff Suite"},
     "v5_sub": {
-        "zh": "只读 · SI/PI · PDN · X-Param · Fleet · 形式化证明",
-        "en": "Read-only · SI/PI · PDN · X-Param · Fleet · Formal Proof",
+        "zh": "只读 · SI/PI 瀑布 · 多物理场切片 · RFPack v3 · PDN · X-Param · Fleet · 形式化证明",
+        "en": "Read-only · Waterfall · Multiphysics · RFPack v3 · PDN · X-Param · Fleet · Proof",
     },
     "v5_tab_sipi": {"zh": "SI/PI PAM4", "en": "SI/PI PAM4"},
+    "v5_tab_mp": {"zh": "多物理场切片", "en": "Multiphysics Slice"},
+    "v5_tab_rpv3": {"zh": "RFPack v3（10 键）", "en": "RFPack v3 (10 Keys)"},
     "v5_tab_pdn": {"zh": "PDN", "en": "PDN"},
     "v5_tab_xparam": {"zh": "Load-Pull / X-Param", "en": "Load-Pull / X-Param"},
     "v5_tab_fleet": {"zh": "Fleet 联合良率", "en": "Fleet Yield"},
     "v5_tab_formal": {"zh": "formal_proof", "en": "formal_proof"},
     "v5_btn_sipi": {"zh": "运行 112G PAM4 演示", "en": "Run 112G PAM4 Demo"},
-    "v5_tip_sipi": {"zh": "COM / ERL / 三眼图高度", "en": "COM / ERL / 3-Eye Height"},
+    "v5_btn_sipi_opt": {"zh": "高损通道联合均衡 + 瀑布图", "en": "Optimize EQ + Waterfall"},
+    "v5_tip_sipi": {"zh": "COM / ERL / 脉冲响应瀑布", "en": "COM / ERL / Pulse Waterfall"},
+    "v5_btn_mp_ok": {"zh": "合规切片示例", "en": "Valid Slice Demo"},
+    "v5_btn_mp_bad": {"zh": "击穿违约样例 (exit 2)", "en": "Breakdown Violation (exit 2)"},
+    "v5_mp_temp": {"zh": "温度", "en": "Temp"},
+    "v5_mp_vm": {"zh": "应力", "en": "Stress"},
+    "v5_mp_ruze": {"zh": "Ruze 形变", "en": "Ruze RMS"},
+    "v5_mp_mp": {"zh": "微放电裕量", "en": "Multipactor"},
+    "v5_btn_rpv3_ok": {"zh": "载入 10 键演示包", "en": "Load 10-Key Demo Bundle"},
+    "v5_btn_rpv3_bad": {"zh": "篡改与击穿负例 (exit 2)", "en": "Tamper / Breakdown (exit 2)"},
+    "v5_rpv3_kpi_keys": {"zh": "已存在键数", "en": "Keys Present"},
+    "v5_rpv3_kpi_status": {"zh": "整包判决", "en": "Overall Verdict"},
     "v5_btn_pdn": {"zh": "运行 PDN 阻抗签核演示", "en": "Run PDN Signoff Demo"},
     "v5_tip_pdn": {"zh": "目标阻抗与反谐振峰", "en": "Target Z & Anti-Resonance"},
     "v5_btn_xp_ok": {"zh": "合法 X 参数样例", "en": "Valid X-Param Demo"},
@@ -705,6 +718,46 @@ I18N: dict[str, dict[str, str]] = {
     "v5_tip_fleet": {"zh": "Clopper-Pearson 下置信界", "en": "Clopper-Pearson Lower Bound"},
     "v5_btn_fp_ok": {"zh": "可行见证证明", "en": "Feasible Witness Proof"},
     "v5_btn_fp_bad": {"zh": "不可行 UNSAT Core", "en": "Infeasible UNSAT Core"},
+    "tip_v5_signoff": {
+        "zh": (
+            "只读专项签核工作区：整合 SI/PI 均衡瀑布图、"
+            "热弹-Ruze-微放电切片及 RFPack v3 十键检视。"
+        ),
+        "en": (
+            "Read-only signoff suite: COM waterfall, "
+            "multiphysics slice, and RFPack v3 10-key view."
+        ),
+    },
+    "tip_com_waterfall": {
+        "zh": (
+            "脉冲响应瀑布图：上方对比均衡前后单比特脉冲，"
+            "下方展示前光标/主光标/后光标残余 ISI 幅度。"
+        ),
+        "en": (
+            "Pulse waterfall: top compares no-EQ vs equalized pulse; "
+            "bottom shows cursor ISI bars."
+        ),
+    },
+    "tip_mp_slice": {
+        "zh": (
+            "多物理场耦合切片：在同一 2D 网格查看温度、"
+            "von Mises 热应力、Ruze 表面形变及微放电安全裕量。"
+        ),
+        "en": (
+            "Coupled 2D slice of temperature, von Mises stress, "
+            "Ruze RMS, and multipactor margin."
+        ),
+    },
+    "tip_rfpack_v3": {
+        "zh": (
+            "RFPack v3 十键检视器：逐键校验 10 个扩展 JSON 载荷的 "
+            "SHA-256 指纹与硬物理判决（exit 2 禁绕过）。"
+        ),
+        "en": (
+            "RFPack v3 inspector: checks SHA-256 and exit-code verdicts "
+            "for all 10 §15.1 payloads."
+        ),
+    },
 }
 
 CHECK_LABELS: dict[str, dict[str, str]] = {
@@ -863,6 +916,30 @@ GLOSSARY: list[dict[str, str]] = [
         "term_en": "X-Parameters",
         "desc_zh": "表征器件在大信号谐波激励下的入射/散射波关系，需满足能量守恒。",
         "desc_en": "Large-signal harmonic wave scattering model subject to energy conservation.",
+    },
+    {
+        "term_zh": "COM 脉冲响应瀑布图",
+        "term_en": "COM Pulse-Response Waterfall",
+        "desc_zh": (
+            "同步展示均衡前后单比特脉冲曲线及前/主/后光标 ISI 柱状分布，"
+            "用于快速评估 CTLE/FFE/DFE 抑制残余码间串扰的效果。"
+        ),
+        "desc_en": (
+            "Compares no-EQ vs equalized single-bit pulse and cursor ISI amplitudes "
+            "across pre/main/post offsets."
+        ),
+    },
+    {
+        "term_zh": "微放电安全裕量（Multipactor Margin）",
+        "term_en": "Multipactor Margin",
+        "desc_zh": (
+            "真空腔体或波导间隙内射频击穿阈值功率相对工作功率的 dB 裕量；"
+            "低于 0 dB 表示击穿（exit_code=2）。"
+        ),
+        "desc_en": (
+            "dB margin between vacuum RF breakdown threshold and operating power; "
+            "below 0 dB signals breakdown (exit_code=2)."
+        ),
     },
 ]
 

@@ -138,7 +138,7 @@ print(report.overall_status.value, report.exit_code)
 
 ---
 
-## Visual Web Workbench (`v2.4.0`, Offline & Bilingual)
+## Visual Web Workbench (`v2.5.0`, Offline & Bilingual)
 
 Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers) with two themes (**Bench Dark** / **Lab Paper**), instant `ZH` / `EN` switching, and a 6-step interactive guide.
 
@@ -198,7 +198,7 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {2.4.0},
+  version = {2.5.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 
 ## Release Notes
 
-Release Notes: This Q4 kickoff release (`v2.4.0`) enhances `checks/si_pi_channel.py` with deterministic joint CTLE + 3-tap Tx-FFE + clamped Rx-DFE equalizer optimization (`optimize_channel_equalizer`) and multi-aggressor uncorrelated power-sum FEXT/NEXT crosstalk signoff (`evaluate_multi_aggressor_crosstalk`, enforcing `HARD_VIOLATION exit_code == 2` on non-passive aggressors, exposed on `rf_audit_si_pi_channel`), and syncs Agent skills, CI templates, docs, and version metadata (keeping 62 SymPy-verified bounds, 26 metrics, 27 Pareto curves, 12 read-only MCP tools, optional `[smt]` extra, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v2.4.0`.
+Release Notes: This release (`v2.5.0`) upgrades Loop Bench to `v5.x` with three zero-CDN read-only interactive signoff views: a coupled multiphysics 2D slice viewer (`POST /api/multiphysics-slice` for temperature, von Mises stress, Ruze surface RMS, and multipactor margin with `exit_code == 2` breakdown enforcement), a 112G PAM4 COM pulse-response waterfall chart (upgraded `POST /api/sipi` with optional `optimize_eq`), and an interactive `.rfpack.zip v3` 10-key inspector (`POST /api/rfpack-v3-inspect` with per-key SHA-256 and upload support), and syncs Agent skills, CI templates, docs, and version metadata (keeping 62 SymPy-verified bounds, 26 metrics, 27 Pareto curves, 12 read-only MCP tools, optional `[smt]` extra, zero-CDN, `<= 1280px` zero-overflow CSS, and zero-PyPI guarantees unchanged). Current version: `v2.5.0`.
