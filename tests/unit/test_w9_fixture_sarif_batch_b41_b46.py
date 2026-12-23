@@ -265,28 +265,36 @@ def test_w9_bounds_b41_to_b46_sympy_and_hard_violations() -> None:
         == CheckStatus.FAIL
     )
 
-    # B43 Floquet TM0 scan blindness
+    # B43 Floquet TM0 scan blindness (exact air decay constant w = sqrt(v^2 - u^2))
     assert (
         ArrayScanBlindnessFloquetRule().evaluate(spec, {}, base).status == CheckStatus.OUT_OF_SCOPE
     )
-    beta_k0 = solve_tm0_surface_wave_beta_k0(10e9, 1.5e-3, 10.2)
-    assert 1.0 < beta_k0 < math.sqrt(10.2)
-    # Choose element spacing placing (-1, 0) harmonic right onto TM0 surface wave at scan angle.
-    r_blind = ArrayScanBlindnessFloquetRule().evaluate(
-        spec,
-        {
-            "freq": "10 GHz",
-            "dx": "18 mm",
-            "dy": "18 mm",
-            "er": 10.2,
-            "substrate_thickness": "1.5 mm",
-            "max_scan_deg": 60.0,
-            "phi_deg": 0.0,
-            "blindness_tol": 0.08,
-        },
-        base,
+    b_thin = solve_tm0_surface_wave_beta_k0(10e9, 0.1e-3, 10.2)
+    b_mid = solve_tm0_surface_wave_beta_k0(10e9, 2.2e-3, 10.2)
+    b_thick = solve_tm0_surface_wave_beta_k0(10e9, 10.0e-3, 10.2)
+    assert 1.0 < b_thin < 1.01 < b_mid < b_thick < math.sqrt(10.2)
+    assert abs(b_mid - 1.451605) < 1e-4
+
+    # Cross-verified against 3D p=2 full-wave Floquet FEM (theta_blind ~ 33.162 deg)
+    base_cfg = {
+        "freq": "10 GHz",
+        "dx": "15 mm",
+        "dy": "4 mm",
+        "er": 10.2,
+        "substrate_thickness": "2.2 mm",
+        "phi_deg": 0.0,
+        "blindness_tol": 0.05,
+    }
+    r_safe = ArrayScanBlindnessFloquetRule().evaluate(
+        spec, {**base_cfg, "max_scan_deg": 25.0}, base
     )
-    assert r_blind.details["beta_sw_over_k0"] > 1.0
+    assert r_safe.status == CheckStatus.PASS
+    r_blind = ArrayScanBlindnessFloquetRule().evaluate(
+        spec, {**base_cfg, "max_scan_deg": 45.0}, base
+    )
+    assert r_blind.status == CheckStatus.FAIL
+    assert r_blind.details["predicted_blind_angle_deg"] is not None
+    assert abs(r_blind.details["predicted_blind_angle_deg"] - 33.2) <= 1.5
 
     # B44 MIMO 3D ECC
     assert MimoEcc3dPatternRule().evaluate(spec, {}, base).status == CheckStatus.OUT_OF_SCOPE

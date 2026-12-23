@@ -76,7 +76,9 @@ def solve_tm0_surface_wave_beta_k0(
         else:
             hi = mid
     u = 0.5 * (lo + hi)
-    return float(math.sqrt(1.0 + (u / max(k0 * thickness_m, 1e-15)) ** 2))
+    # Use air decay constant w = sqrt(v^2 - u^2) = h*sqrt(beta^2 - k0^2), NOT dielectric u.
+    w = math.sqrt(max(v * v - u * u, 0.0))
+    return float(math.sqrt(1.0 + (w / max(k0 * thickness_m, 1e-15)) ** 2))
 
 
 def compute_mimo_ecc_from_patterns(
