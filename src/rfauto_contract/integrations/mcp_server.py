@@ -191,10 +191,18 @@ def rf_check_feasibility(
 def rf_inspect_rfpack(
     rfpack_path: str,
     contract_path: str | None = None,
+    *,
+    lineage_paths: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Validate and inspect a neutral .rfpack.zip v1/v2 bundle without mutating it."""
+    """Validate and inspect a neutral .rfpack.zip v1/v2/v3 bundle (with Merkle lineage)."""
+    from rfauto_contract.checks.merkle_lineage import (
+        audit_merkle_lineage_chain,
+        compute_rfpack_merkle_root,
+    )
+
     try:
         loaded = load_rfpack(rfpack_path)
+        merkle_info = compute_rfpack_merkle_root(rfpack_path)
     except (FileNotFoundError, OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
         return {"error": str(exc), "exit_code": 3, "is_error": True}
 
@@ -205,17 +213,30 @@ def rf_inspect_rfpack(
         "touchstone_name": loaded["touchstone_name"],
         "touchstone_sha256": loaded["touchstone_sha256"],
         "sha256_verified": loaded["sha256_verified"],
+        "merkle_root": merkle_info["merkle_root"],
         "payload_keys": sorted(payloads.keys()),
         "payloads": payloads,
+        "exit_code": 0 if loaded["sha256_verified"] else 2,
         "is_error": not bool(loaded["sha256_verified"]),
     }
+    if lineage_paths:
+        try:
+            lineage_audit = audit_merkle_lineage_chain([*lineage_paths, rfpack_path])
+        except (FileNotFoundError, OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
+            return {"error": str(exc), "exit_code": 3, "is_error": True}
+        out["merkle_lineage_audit"] = lineage_audit
+        if int(lineage_audit["exit_code"]) > int(out["exit_code"]):
+            out["exit_code"] = int(lineage_audit["exit_code"])
+            out["is_error"] = True
     if contract_path is not None:
         try:
             rep = ContractRunner().run_rfpack(rfpack_path, contract=contract_path)
         except (ContractLoadError, OSError, ValueError) as exc:
             return {"error": str(exc), "exit_code": 3, "is_error": True}
         out["contract_report"] = rep.model_dump(mode="json")
-        out["is_error"] = rep.exit_code != 0
+        if rep.exit_code > int(out["exit_code"]):
+            out["exit_code"] = rep.exit_code
+        out["is_error"] = int(out["exit_code"]) != 0
     return out
 
 
@@ -415,7 +436,7 @@ def create_mcp_server() -> Any:
             "Optional MCP dependency is not installed. "
             'Install it with: pip install -e ".[mcp]" '
             "(or from GitHub Release / "
-            "git+https://github.com/geer1895/rfauto-contract.git@v2.5.0#egg=rfauto-contract[mcp])"
+            "git+https://github.com/geer1895/rfauto-contract.git@v2.6.0#egg=rfauto-contract[mcp])"
         ) from exc
 
     server = FastMCP("rfauto-contract")

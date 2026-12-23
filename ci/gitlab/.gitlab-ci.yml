@@ -1,7 +1,7 @@
-# GitLab CI template for rfauto-contract v2.5.0 (GitHub-only install; strictly ZERO PyPI)
+# GitLab CI template for rfauto-contract v2.6.0 (GitHub-only install; strictly ZERO PyPI)
 variables:
   PYTHONDONTWRITEBYTECODE: "1"
-  RFCONTRACT_REF: "v2.5.0"
+  RFCONTRACT_REF: "v2.6.0"
 
 rfcontract_signoff:
   image: python:3.12-slim

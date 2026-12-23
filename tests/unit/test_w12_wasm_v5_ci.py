@@ -85,7 +85,7 @@ def test_w12_offline_wasm_bundle_and_enterprise_ci_templates() -> None:
 
 
 def test_w12_v200_invariants_and_hygiene() -> None:
-    assert __version__ == "2.5.0"
+    assert __version__ == "2.6.0"
     cat = RuleCatalogService().summary()
     assert cat["bounds_count"] == 62
     assert cat["core_rf_count"] == 52

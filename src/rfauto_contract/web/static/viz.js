@@ -927,7 +927,7 @@ export function renderMultiphysicsSliceSvg(sliceData, opts = {}) {
 /**
  * Inline zero-CDN COM Pulse Response Waterfall SVG (top: no-EQ vs EQ curve, bottom: ISI cursor bars).
  */
-export function renderPulseWaterfallSvg(wf, width = 760, height = 290) {
+export function renderPulseWaterfallSvg(wf, width = 760, height = 308) {
   const tUi = wf?.time_ui || [];
   const pNo = wf?.pulse_no_eq_mv || [];
   const pEq = wf?.pulse_eq_mv || [];
@@ -946,7 +946,7 @@ export function renderPulseWaterfallSvg(wf, width = 760, height = 290) {
   const topH = 122;
   const gap = 30;
   const botTop = pt + topH + gap;
-  const botH = 86;
+  const botH = 84;
 
   const tMin = tUi[0];
   const tMax = tUi[tUi.length - 1];
@@ -1027,7 +1027,7 @@ export function renderPulseWaterfallSvg(wf, width = 760, height = 290) {
     );
   }
   parts.push(
-    `<text x="${pl + pw}" y="${height - 5}" text-anchor="end" fill="var(--t2)" font-size="10" font-family="var(--font-mono)">Cursor offset (UI)</text>`,
+    `<text x="${pl + pw / 2}" y="${height - 8}" text-anchor="middle" fill="var(--t2)" font-size="10" font-family="var(--font-mono)">Cursor offset (UI)</text>`,
     `</svg>`
   );
   return parts.join("");

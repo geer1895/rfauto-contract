@@ -2,6 +2,18 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [2.6.0] - 2026-12-23
+
+### Added
+- **Dual-Signed `.rfproof` HTML Report for `.rfpack.zip v3` 10 Keys (`reporters/rfproof_html.py`, `cli.py`, `C-260CT-1`)**:
+  - Upgraded `rfauto-contract rfpack-inspect --html <out.rfproof.html>` to render a zero-CDN bilingual dark/paper single-file proof listing all 10 §15.1 keys (presence, 64-hex SHA-256, verdict badge, compact metrics), dual-signed digests (`bundle_manifest_sha256` + `proof_envelope_sha256`, optional HMAC-SHA256 verification), and a non-collapsible `HARD_VIOLATION (exit_code = 2)` banner.
+- **Cross-Bundle `merkle_lineage` Consistency Audit (`checks/merkle_lineage.py`, `cli.py`, `integrations/mcp_server.py`)**:
+  - Added `compute_rfpack_merkle_root(...)` and `audit_merkle_lineage_chain(...)` verifying binary SHA-256 Merkle roots and acyclic `parent_roots` DAG continuity; tampering, broken links, or cycles return `HARD_VIOLATION (exit_code == 2)`. Wired into `rfpack-inspect --lineage` and optional `lineage_paths` on `rf_inspect_rfpack` (preserving 12 read-only MCP tools + 2 resources).
+
+### Fixed
+- **COM Pulse-Response Waterfall SVG X-Axis Clearance (`web/static/viz.js`)**:
+  - Increased default `height` from `290` to `308`, set `botH = 84` (`+7`/`+8` ticks at `y = 278`), and centered `Cursor offset (UI)` at `y = 300` (`22 px >= 16 px` vertical clearance).
+
 ## [2.5.0] - 2026-12-23
 
 ### Added

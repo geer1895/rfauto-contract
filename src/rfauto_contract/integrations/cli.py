@@ -794,10 +794,31 @@ def rfpack_inspect(
     html_out: Annotated[
         Path | None, typer.Option("--html", help="Optional .rfproof HTML output path.")
     ] = None,
+    lineage: Annotated[
+        list[Path] | None,
+        typer.Option("--lineage", help="Parent .rfpack.zip bundle(s) for Merkle lineage audit."),
+    ] = None,
 ) -> None:
     """Validate and inspect a neutral RFAuto Portable Bundle (.rfpack.zip)."""
+    from rfauto_contract.checks.merkle_lineage import (
+        audit_merkle_lineage_chain,
+        compute_rfpack_merkle_root,
+    )
+    from rfauto_contract.reporters.rfproof_html import (
+        collect_v3_key_rows,
+        compute_dual_proof_hashes,
+        render_rfproof_html,
+    )
+
     try:
         loaded = load_rfpack(bundle)
+        merkle_info = compute_rfpack_merkle_root(bundle)
+        chain_paths: list[Path] = [*(lineage or []), bundle]
+        lineage_audit = (
+            audit_merkle_lineage_chain(chain_paths)
+            if lineage or isinstance(loaded["payloads"].get("merkle_lineage"), dict)
+            else None
+        )
     except (
         FileNotFoundError,
         zipfile.BadZipFile,
@@ -809,70 +830,68 @@ def rfpack_inspect(
         raise typer.Exit(code=3) from exc
 
     payloads: dict[str, Any] = loaded["payloads"]
-    summary = {
+    suffix = Path(loaded["touchstone_name"]).suffix or ".s2p"
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tf:
+        tf.write(loaded["touchstone_bytes"])
+        tmp_ts = Path(tf.name)
+    try:
+        net = load_touchstone(tmp_ts)
+        raw_cr = payloads.get("contract_report")
+        if isinstance(raw_cr, dict):
+            rep = ContractReport.model_validate(raw_cr)
+        else:
+            rep = ContractRunner().run_rfpack(bundle)
+        key_rows = collect_v3_key_rows(bundle, loaded, rep, lineage_audit=lineage_audit)
+        dual = compute_dual_proof_hashes(bundle, loaded, rep, key_rows, lineage_audit=lineage_audit)
+        if html_out is not None:
+            html_out.parent.mkdir(parents=True, exist_ok=True)
+            html_out.write_text(
+                render_rfproof_html(
+                    bundle,
+                    report=rep,
+                    loaded=loaded,
+                    lineage_audit=lineage_audit,
+                    svg_plot=render_mask_svg(net, include_xmlns=False, use_css_tokens=True),
+                    smith_svg=render_smith_svg(net, include_xmlns=False, use_css_tokens=True),
+                    tdr_svg=render_tdr_svg(net, include_xmlns=False, use_css_tokens=True),
+                ),
+                encoding="utf-8",
+            )
+            typer.echo(f"Wrote RFPack .rfproof HTML to {html_out}", err=True)
+    finally:
+        tmp_ts.unlink(missing_ok=True)
+
+    overall_exit = int(dual["overall_exit_code"])
+    summary: dict[str, Any] = {
         "valid": True,
         "manifest": loaded["manifest"],
         "touchstone_name": loaded["touchstone_name"],
         "touchstone_sha256": loaded["touchstone_sha256"],
         "sha256_verified": loaded["sha256_verified"],
         "payload_keys": sorted(payloads.keys()),
+        "merkle_root": merkle_info["merkle_root"],
+        "bundle_manifest_sha256": dual["bundle_manifest_sha256"],
+        "proof_envelope_sha256": dual["proof_envelope_sha256"],
+        "v3_keys_present": sum(1 for r in key_rows if r["present"]),
+        "v3_keys_total": len(key_rows),
+        "overall_status": dual["overall_status"],
+        "exit_code": overall_exit,
     }
-    if html_out is not None:
-        suffix = Path(loaded["touchstone_name"]).suffix or ".s2p"
-        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tf:
-            tf.write(loaded["touchstone_bytes"])
-            tmp_ts = Path(tf.name)
-        try:
-            net = load_touchstone(tmp_ts)
-            raw_cr = payloads.get("contract_report")
-            if isinstance(raw_cr, dict):
-                rep = ContractReport.model_validate(raw_cr)
-            else:
-                rep = diagnose_network(net, name=loaded["touchstone_name"])
-            cert_doc = (
-                payloads["accuracy_certificate"]
-                if isinstance(payloads.get("accuracy_certificate"), dict)
-                else None
-            )
-            kb_raw = payloads.get("kb_provenance")
-            kb_notes = (
-                kb_raw.get("notes")
-                if isinstance(kb_raw, dict) and isinstance(kb_raw.get("notes"), list)
-                else None
-            )
-            extra_payloads = {
-                k: v
-                for k, v in payloads.items()
-                if k not in ("contract_report", "accuracy_certificate", "kb_provenance")
-            }
-            html_out.parent.mkdir(parents=True, exist_ok=True)
-            html_out.write_text(
-                SingleFileHtmlReporter().render(
-                    rep,
-                    svg_plot=render_mask_svg(net, include_xmlns=False, use_css_tokens=True),
-                    smith_svg=render_smith_svg(net, include_xmlns=False, use_css_tokens=True),
-                    tdr_svg=render_tdr_svg(net, include_xmlns=False, use_css_tokens=True),
-                    nominal=net,
-                    touchstone_sha256=loaded["touchstone_sha256"],
-                    touchstone_name=loaded["touchstone_name"],
-                    accuracy_certificate=cert_doc,
-                    kb_notes=kb_notes,
-                    extra_payloads=extra_payloads or None,
-                ),
-                encoding="utf-8",
-            )
-            typer.echo(f"Wrote RFPack .rfproof HTML to {html_out}", err=True)
-        finally:
-            tmp_ts.unlink(missing_ok=True)
+    if lineage_audit is not None:
+        summary["merkle_lineage_audit"] = lineage_audit
 
     if as_json:
         typer.echo(json.dumps(summary, indent=2, ensure_ascii=False, allow_nan=False))
     else:
         typer.echo(
-            f"RFPack OK: {loaded['touchstone_name']} "
+            f"RFPack {dual['overall_status']}: {loaded['touchstone_name']} "
             f"(sha256={loaded['touchstone_sha256'][:16]}..., "
+            f"merkle={merkle_info['merkle_root'][:12]}..., "
+            f"v3={summary['v3_keys_present']}/10, "
             f"files={', '.join(summary['payload_keys']) or 'none'})"
         )
+    if overall_exit != 0:
+        raise typer.Exit(code=overall_exit)
 
 
 @app.command()

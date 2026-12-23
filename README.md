@@ -138,7 +138,7 @@ print(report.overall_status.value, report.exit_code)
 
 ---
 
-## Visual Web Workbench (`v2.5.0`, Offline & Bilingual)
+## Visual Web Workbench (`v2.6.0`, Offline & Bilingual)
 
 Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers) with two themes (**Bench Dark** / **Lab Paper**), instant `ZH` / `EN` switching, and a 6-step interactive guide.
 
@@ -198,7 +198,7 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {2.5.0},
+  version = {2.6.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 
 ## Release Notes
 
-Release Notes: This release (`v2.5.0`) upgrades Loop Bench to `v5.x` with three zero-CDN read-only interactive signoff views: a coupled multiphysics 2D slice viewer (`POST /api/multiphysics-slice` for temperature, von Mises stress, Ruze surface RMS, and multipactor margin with `exit_code == 2` breakdown enforcement), a 112G PAM4 COM pulse-response waterfall chart (upgraded `POST /api/sipi` with optional `optimize_eq`), and an interactive `.rfpack.zip v3` 10-key inspector (`POST /api/rfpack-v3-inspect` with per-key SHA-256 and upload support), and syncs Agent skills, CI templates, docs, and version metadata (keeping 62 SymPy-verified bounds, 26 metrics, 27 Pareto curves, 12 read-only MCP tools, optional `[smt]` extra, zero-CDN, `<= 1280px` zero-overflow CSS, and zero-PyPI guarantees unchanged). Current version: `v2.5.0`.
+Release Notes: This Q4 milestone release (`v2.6.0`) upgrades `rfpack-inspect --html` to render a zero-CDN dual-signed single-file `.rfproof` HTML report across all 10 `.rfpack.zip v3` §15.1 keys (`reporters/rfproof_html.py`, `bundle_manifest_sha256` + `proof_envelope_sha256`, non-collapsible `HARD_VIOLATION` banner), adds cross-bundle `merkle_lineage` binary Merkle root & DAG consistency auditing (`checks/merkle_lineage.py`, `--lineage` CLI flag and `lineage_paths` on `rf_inspect_rfpack`, enforcing `exit_code == 2` on tampering/broken links/cycles), fixes the W17 COM pulse-response waterfall SVG x-axis label overlap (`viz.js`, `22 px` vertical clearance below `+7`/`+8` ticks), and syncs Agent skills, CI templates, docs, and version metadata (keeping 62 SymPy-verified bounds, 26 metrics, 27 Pareto curves, 12 read-only MCP tools, optional `[smt]` extra, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v2.6.0`.

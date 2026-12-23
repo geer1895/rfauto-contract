@@ -138,7 +138,7 @@ print(report.overall_status.value, report.exit_code)
 
 ---
 
-## 可视化 Web 工作台（`v2.5.0`，零外网、中英双语）
+## 可视化 Web 工作台（`v2.6.0`，零外网、中英双语）
 
 纯原生 HTML/CSS/Canvas JS 构建（零外部 CDN 请求、严格离线 CSP 头），提供**深色仪器台（Bench Dark）**与**浅色工程纸（Lab Paper）**双主题、`ZH` / `EN` 实时切换和 6 步交互式新手引导。
 
@@ -198,7 +198,7 @@ print(report.overall_status.value, report.exit_code)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {2.5.0},
+  version = {2.6.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ print(report.overall_status.value, report.exit_code)
 
 ## 更新日志
 
-更新日志：本次版本（`v2.5.0`）升级了 Loop Bench `v5.x` 三大零 CDN 只读交互签核视图，新增多物理场耦合 2D 切片浏览（`POST /api/multiphysics-slice`，覆盖温度、von Mises 热应力、Ruze 表面形变及微放电安全裕量，击穿或非物理值硬返 `exit_code == 2`）、112G PAM4 COM 脉冲响应瀑布图（升级 `POST /api/sipi` 支持 `optimize_eq` 均衡前后曲线与前/主/后光标 ISI 柱图）以及 `.rfpack.zip v3` 十键交互检视器（`POST /api/rfpack-v3-inspect`，支持本地包上传与逐键 SHA-256 判决）；以及对于 Agent 技能卡、CI 模板、版本号与双语文档实现了同步更改（保持 62 条 SymPy 已证规则、26 项指标、27 条 Pareto 曲线、12 个只读 MCP 工具、可选 `[smt]` 扩展、零 CDN、`<= 1280px` 零横向溢出 CSS 与零 PyPI 铁律不变）。目前版本 v2.5.0。
+更新日志：本次 Q4 里程碑版本（`v2.6.0`）升级了 `rfpack-inspect --html`，生成零 CDN 双签单文件 `.rfproof` HTML 证明报告（`reporters/rfproof_html.py`，完整展示 §15.1 全 10 键 SHA-256 与判决、`bundle_manifest_sha256` + `proof_envelope_sha256` 双签摘要与不可折叠 `HARD_VIOLATION` 横幅），新增跨包 `merkle_lineage` 二叉 Merkle 根与 DAG 连续性审计（`checks/merkle_lineage.py`，挂接 `--lineage` CLI 与 `rf_inspect_rfpack` 的 `lineage_paths`，篡改/断链/环路硬返 `exit_code == 2`），优化了 COM 脉冲响应瀑布图 SVG x 轴标题排版（`viz.js`，消除与 `+7`/`+8` 刻度重叠，垂直净距 `22 px`）；以及对于 Agent 技能卡、CI 模板、版本号与双语文档实现了同步更改（保持 62 条 SymPy 已证规则、26 项指标、27 条 Pareto 曲线、12 个只读 MCP 工具、可选 `[smt]` 扩展、零 CDN 与零 PyPI 铁律不变）。目前版本 v2.6.0。
