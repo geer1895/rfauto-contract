@@ -325,6 +325,7 @@ def evaluate_tapeout_signoff_gate(
         "hard_violation_pillars": hard_pillars,
         "bundle_sha256": bundle_sha256,
         "merkle_root": merkle_root,
+        "lock_sha256": eff_lock or None,
         "lock_verified": p7["exit_code"] == 0 and p7["status"] == "PASS",
         "merkle_verified": p8["exit_code"] == 0 and p8["status"] == "PASS",
         "passivity_enforced_silently": False,
@@ -379,8 +380,30 @@ def verify_tapeout_certificate_payload(
     raw_status = str(payload.get("status") or "").strip().upper()
     raw_exit = payload.get("exit_code")
     all_signed = payload.get("all_checks_signed")
-    hard_list = payload.get("hard_violation_pillars") or []
-    fail_list = payload.get("failed_pillars") or []
+    hard_list = [str(x) for x in (payload.get("hard_violation_pillars") or [])]
+    fail_list = [str(x) for x in (payload.get("failed_pillars") or [])]
+
+    # Inspect individual pillar dicts to prevent forged top-level summaries.
+    pillars_raw = payload.get("pillars")
+    if pillars_raw is not None:
+        if not isinstance(pillars_raw, Mapping):
+            return _hard("malformed pillars field: expected mapping.")
+        for p_name, p_val in pillars_raw.items():
+            if not isinstance(p_val, Mapping):
+                continue
+            p_st = str(p_val.get("status") or "").strip().upper()
+            p_verdict = str(p_val.get("verdict") or "").strip().upper()
+            p_ec = p_val.get("exit_code")
+            is_hard_p = (
+                p_ec == 2
+                or p_st == "HARD_VIOLATION"
+                or p_verdict == "HARD_BLOCKED"
+            )
+            is_fail_p = p_ec == 1 or p_st == "FAIL" or p_verdict == "REJECTED"
+            if is_hard_p and str(p_name) not in hard_list:
+                hard_list.append(str(p_name))
+            elif is_fail_p and str(p_name) not in fail_list:
+                fail_list.append(str(p_name))
 
     claims_approved = (all_signed is True) or (verdict == "APPROVED")
     if claims_approved and (

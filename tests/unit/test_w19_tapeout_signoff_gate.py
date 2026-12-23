@@ -138,6 +138,7 @@ def test_w19_tapeout_gate_all_8_pillars_pass_reject_and_hard_block(tmp_path: Pat
     assert cert_ok["exit_code"] == 0
     assert cert_ok["all_checks_signed"] is True
     assert cert_ok["lock_verified"] is True
+    assert cert_ok["lock_sha256"] == lock_hex
     assert cert_ok["merkle_verified"] is True
     assert cert_ok["passivity_enforced_silently"] is False
     assert set(cert_ok["pillars"].keys()) == set(TAPEOUT_PILLARS)
@@ -211,6 +212,40 @@ def test_w19_anti_forgery_run_rfpack_and_cli(tmp_path: Path) -> None:
     )
     rep_bad = ContractRunner().run_rfpack(bad_bundle)
     assert rep_bad.exit_code == 2
+
+    # Red-team bypass regression (Suite 28 test_t28_14):
+    # Hide HARD_VIOLATION inside pillars dict while rewriting top-level summary + recomputing hash.
+    nested_hard = json.loads(json.dumps(cert_ok))
+    nested_hard["pillars"]["multipactor_margin"] = {"status": "HARD_VIOLATION", "exit_code": 2}
+    nested_hard["verdict"] = "APPROVED"
+    nested_hard["status"] = "PASS"
+    nested_hard["all_checks_signed"] = True
+    nested_hard["exit_code"] = 0
+    nested_hard["hard_violation_pillars"] = []
+    nested_hard["failed_pillars"] = []
+    nested_hard["certificate_sha256"] = compute_tapeout_certificate_sha256(nested_hard)
+    r_nested_hard = verify_tapeout_certificate_payload(nested_hard)
+    assert r_nested_hard.tier == VerdictTier.HARD_VIOLATION
+    assert r_nested_hard.status == CheckStatus.FAIL
+    assert "multipactor_margin" in r_nested_hard.message or "conflicts" in r_nested_hard.message
+    nested_bundle, _ = _export_bundle(
+        tmp_path, "nested_forged", parent_roots=[r_parent], tapeout_cert=nested_hard
+    )
+    rep_nested = ContractRunner().run_rfpack(nested_bundle)
+    assert rep_nested.exit_code == 2
+
+    # Nested FAIL pillar paired with forged APPROVED + recomputed hash -> HARD_VIOLATION (exit 2)
+    nested_fail = json.loads(json.dumps(cert_ok))
+    nested_fail["pillars"]["fab_drc_ipc2581_gerber"] = {"status": "FAIL", "exit_code": 1}
+    nested_fail["verdict"] = "APPROVED"
+    nested_fail["status"] = "PASS"
+    nested_fail["all_checks_signed"] = True
+    nested_fail["exit_code"] = 0
+    nested_fail["failed_pillars"] = []
+    nested_fail["certificate_sha256"] = compute_tapeout_certificate_sha256(nested_fail)
+    r_nested_fail = verify_tapeout_certificate_payload(nested_fail)
+    assert r_nested_fail.tier == VerdictTier.HARD_VIOLATION
+    assert r_nested_fail.status == CheckStatus.FAIL
 
     # CLI tapeout-signoff end-to-end (valid exit 0 + HTML + JSON)
     drc_path = tmp_path / "fab_drc.json"
