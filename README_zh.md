@@ -198,7 +198,7 @@ print(report.overall_status.value, report.exit_code)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {1.2.0},
+  version = {1.5.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ print(report.overall_status.value, report.exit_code)
 
 ## 更新日志
 
-更新日志：本次更新了 8 张双语双主题生态 v2 与本仓架构 SVG（`assets/`，与家族生态图逐字节一致）及全套 Agent/图文技术概览（汇总闭式 2×2 奇异值无源快径、混合实测链路预算与裕量弹性龙卷风图、IEEE 1597.1 FSV 与多求解器共识仲裁、IEEE 370 2x-Thru 夹具取证、GUM/ILAC-G8 保护带、伴随 WCC 与 IS/SuS/Split-Conformal 良率界、自适应 `solver_hints`、Chebyshev 可行域多胞体、10 工具只读 MCP、Loop Bench v4.0 及 `.rfpack.zip v2` 审阅器、SI/PI 瞬态眼图与无源 `.subckt` AST/MNA 解析、非 DC 抗伪影 TDR）；优化了 Lab Paper 浅色主题对比度与文档导航结构；以及对于 `action.yml`、`mcp_server.py` 与版本号元数据实现了同步更改（保持 40 条规则、26 项指标、零 CDN 与零 PyPI 铁律不变）。目前版本 v1.2.0。
+更新日志：本次更新了 IEEE 802.3ck/dj 112G/224G PAM4 COM + ERL 通道签核与纯静态只读 IBIS-AMI `.ami` 解析器（`checks/si_pi_channel.py`，零 DLL/eval）、PDN 目标阻抗与反谐振峰签核模块（`checks/pdn_signoff.py` 与 CLI `pdn`，支持 `Z11`/Shunt-Thru `Z21` 与去耦建议），以及 `.rfpack.zip v3` 10 项扩展键注册与 `ContractRunner.run_rfpack` v2/v3 自动载荷硬校验（`mesh_quality` 单元翻转与无源 `farfield` 效率越界触发 `exit_code == 2`）；优化了 `si-pi` CLI 与 Loop Bench 载荷分类展示；以及对于 JSON Schema、版本号、Agent 技能卡与双语文档实现了同步更改（保持 40 条规则、26 项指标、10 个 MCP 工具、零 CDN 与零 PyPI 铁律不变）。目前版本 v1.5.0。

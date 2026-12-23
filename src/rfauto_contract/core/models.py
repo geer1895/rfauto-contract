@@ -309,6 +309,7 @@ class ContractSpec(BaseModel):
     arbitration: ArbitrationConfig | None = None
     uncertainty: dict[str, Any] | None = None
     si_pi: dict[str, Any] | None = None
+    pdn: dict[str, Any] | None = None
 
     @model_validator(mode="after")
     def _validate_spec_consistency(self) -> ContractSpec:

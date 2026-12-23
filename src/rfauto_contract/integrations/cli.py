@@ -1077,38 +1077,125 @@ def si_pi_cmd(
     bit_rate_gbps: Annotated[
         float, typer.Option("--bit-rate-gbps", help="Bit rate (Gbps).")
     ] = 10.0,
+    modulation: Annotated[
+        str, typer.Option("--modulation", help="Modulation: nrz | pam4.")
+    ] = "nrz",
     v_swing_v: Annotated[float, typer.Option("--v-swing-v", help="Tx swing (Vpp).")] = 1.0,
     ctle_boost_db: Annotated[
         float, typer.Option("--ctle-boost-db", help="Optional CTLE boost at Nyquist (dB).")
     ] = 0.0,
+    dfe_taps: Annotated[int, typer.Option("--dfe-taps", help="Optional Rx DFE tap count.")] = 0,
     min_eye_height_mv: Annotated[
         float, typer.Option("--min-eye-height-mv", help="Minimum eye height (mV).")
     ] = 100.0,
     min_eye_width_ui: Annotated[
         float, typer.Option("--min-eye-width-ui", help="Minimum eye width (UI).")
     ] = 0.35,
+    min_com_db: Annotated[
+        float | None, typer.Option("--min-com-db", help="Optional minimum PAM4/NRZ COM (dB).")
+    ] = None,
+    min_erl_db: Annotated[
+        float | None, typer.Option("--min-erl-db", help="Optional minimum ERL (dB).")
+    ] = None,
+    ami_file: Annotated[
+        Path | None,
+        typer.Option("--ami-file", help="Optional static read-only IBIS-AMI .ami file."),
+    ] = None,
+    out: Annotated[
+        Path | None, typer.Option("--out", help="Optional si_pi_com JSON output path.")
+    ] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
 ) -> None:
-    """Run read-only SI/PI transient eye-diagram & channel signoff on .sNp or SPICE .subckt."""
+    """Run read-only SI/PI transient eye-diagram & PAM4 COM/ERL signoff on .sNp or .subckt."""
+    from typing import Literal, cast
+
     from rfauto_contract.checks.si_pi_channel import SiPiChannelSpec, evaluate_si_pi_channel
     from rfauto_contract.core.enums import CheckStatus
 
+    mod_low = modulation.strip().lower()
+    if mod_low not in ("nrz", "pam4"):
+        typer.echo(f"Unsupported modulation: {modulation!r} (expected nrz|pam4)", err=True)
+        raise typer.Exit(code=3)
     try:
         spec = SiPiChannelSpec(
             bit_rate_gbps=bit_rate_gbps,
+            modulation=cast(Literal["nrz", "pam4"], mod_low),
             v_swing_v=v_swing_v,
             ctle_boost_db=ctle_boost_db,
+            dfe_taps=dfe_taps,
             min_eye_height_mv=min_eye_height_mv,
             min_eye_width_ui=min_eye_width_ui,
+            min_com_db=min_com_db,
+            min_erl_db=min_erl_db,
+            ami_file=str(ami_file) if ami_file is not None else None,
         )
         res = evaluate_si_pi_channel(channel, spec)
     except Exception as exc:
         typer.echo(f"SI/PI error: {exc}", err=True)
         raise typer.Exit(code=3) from exc
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(
+            json.dumps(res.details, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+        )
     if as_json:
         typer.echo(json.dumps(res.model_dump(mode="json"), indent=2, allow_nan=False))
     else:
         typer.echo(f"{res.status.value}: {res.message}")
+    if res.status == CheckStatus.FAIL:
+        raise typer.Exit(code=1)
+
+
+@app.command("pdn")
+def pdn_cmd(
+    artifact: Annotated[Path, typer.Argument(help="1-port or 2-port Touchstone .sNp file.")],
+    vdd_v: Annotated[float | None, typer.Option("--vdd-v", help="Rail supply voltage (V).")] = None,
+    ripple_frac: Annotated[
+        float, typer.Option("--ripple-frac", help="Allowed ripple fraction (0..1).")
+    ] = 0.03,
+    delta_i_max_a: Annotated[
+        float | None, typer.Option("--delta-i-max-a", help="Max transient current step (A).")
+    ] = None,
+    mode: Annotated[
+        str, typer.Option("--mode", help="auto | z11 | shunt_thru_z21.")
+    ] = "auto",
+    out: Annotated[
+        Path | None, typer.Option("--out", help="Optional pdn_signoff JSON output path.")
+    ] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
+) -> None:
+    """Run read-only PDN target impedance & anti-resonance signoff."""
+    from typing import Literal, cast
+
+    from rfauto_contract.checks.pdn_signoff import PdnSignoffSpec, evaluate_pdn_signoff
+    from rfauto_contract.core.enums import CheckStatus, VerdictTier
+
+    mode_low = mode.strip().lower()
+    if mode_low not in ("auto", "z11", "shunt_thru_z21"):
+        typer.echo(f"Unsupported mode: {mode!r}", err=True)
+        raise typer.Exit(code=3)
+    try:
+        spec = PdnSignoffSpec(
+            vdd_v=vdd_v,
+            ripple_frac=ripple_frac,
+            delta_i_max_a=delta_i_max_a,
+            mode=cast(Literal["auto", "z11", "shunt_thru_z21"], mode_low),
+        )
+        res = evaluate_pdn_signoff(artifact, spec)
+    except Exception as exc:
+        typer.echo(f"PDN error: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(
+            json.dumps(res.details, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+        )
+    if as_json:
+        typer.echo(json.dumps(res.model_dump(mode="json"), indent=2, allow_nan=False))
+    else:
+        typer.echo(f"{res.status.value}: {res.message}")
+    if res.tier == VerdictTier.HARD_VIOLATION and res.status == CheckStatus.FAIL:
+        raise typer.Exit(code=2)
     if res.status == CheckStatus.FAIL:
         raise typer.Exit(code=1)
 

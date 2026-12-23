@@ -9,14 +9,16 @@ Never mutates source files and never applies silent passivity enforcement.
 from __future__ import annotations
 
 import ast
+import json
 import math
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import numpy.typing as npt
 from pydantic import BaseModel, ConfigDict, Field
+from scipy.special import erfinv
 
 from rfauto_contract.checks.mask_assertions import compute_mixed_mode_s
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
@@ -251,44 +253,244 @@ def parse_spice_subckt_to_network(
 
 
 class SiPiChannelSpec(BaseModel):
-    """Strict configuration for SI/PI transient eye-diagram & channel signoff."""
+    """Strict configuration for SI/PI transient eye-diagram & PAM4 COM/ERL signoff."""
 
     model_config = ConfigDict(extra="forbid")
 
     bit_rate_gbps: float = Field(default=10.0, gt=0.0)
+    modulation: Literal["nrz", "pam4"] = "nrz"
     v_swing_v: float = Field(default=1.0, gt=0.0)
     rise_time_ps: float = Field(default=20.0, ge=0.0)
     ctle_boost_db: float = Field(default=0.0, ge=0.0, le=20.0)
+    ctle_presets_db: list[float] | None = None
+    tx_ffe_taps: list[float] | None = None
+    dfe_taps: int = Field(default=0, ge=0, le=16)
+    dfe_max_tap_v: float = Field(default=0.05, ge=0.0)
+    eta0_v2_per_ghz: float = Field(default=8.2e-9, ge=0.0)
+    der0: float = Field(default=1e-4, gt=0.0, lt=0.1)
     min_eye_height_mv: float = Field(default=100.0, ge=0.0)
     min_eye_width_ui: float = Field(default=0.35, gt=0.0, le=1.0)
     max_il_nyquist_db: float | None = Field(default=None, ge=0.0)
     min_com_snr_db: float = Field(default=6.0, ge=0.0)
+    min_com_db: float | None = None
+    min_erl_db: float | None = None
     noise_rms_mv: float = Field(default=2.0, ge=0.0)
     differential: bool | None = None
     diff_pairs: list[tuple[int, int]] = Field(default_factory=lambda: [(1, 2), (3, 4)])
     prbs_bits: int = Field(default=255, ge=31, le=2047)
     seed: int = 42
     samples_per_ui: int = Field(default=32, ge=8, le=128)
+    ami_file: str | None = None
+
+
+def _tokenize_sexpr(text: str) -> list[str]:
+    """Tokenize an IBIS-AMI S-expression without invoking eval/exec/binary loading."""
+    tokens: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch.isspace():
+            i += 1
+            continue
+        if ch == "|":
+            # IBIS-AMI comment line until newline.
+            nl = text.find("\n", i)
+            i = n if nl == -1 else nl + 1
+            continue
+        if ch in ("(", ")"):
+            tokens.append(ch)
+            i += 1
+            continue
+        if ch == '"':
+            j = i + 1
+            buf: list[str] = []
+            while j < n and text[j] != '"':
+                if text[j] == "\\" and j + 1 < n:
+                    j += 1
+                buf.append(text[j])
+                j += 1
+            if j >= n:
+                raise ValueError("Unterminated string literal in IBIS-AMI .ami file.")
+            tokens.append('"' + "".join(buf) + '"')
+            i = j + 1
+            continue
+        j = i
+        while j < n and not text[j].isspace() and text[j] not in ("(", ")", "|"):
+            j += 1
+        tokens.append(text[i:j])
+        i = j
+    return tokens
+
+
+def _coerce_ami_scalar(tok: str) -> Any:
+    if len(tok) >= 2 and tok[0] == '"' and tok[-1] == '"':
+        return tok[1:-1]
+    low = tok.lower()
+    if low == "true":
+        return True
+    if low == "false":
+        return False
+    try:
+        if any(c in tok for c in (".", "e", "E")):
+            val = float(tok)
+            if not math.isfinite(val):
+                raise ValueError(f"Non-finite numeric value in .ami: {tok!r}")
+            return val
+        return int(tok)
+    except ValueError:
+        return tok
+
+
+def parse_ibis_ami_text(text: str, *, max_depth: int = 64) -> dict[str, Any]:
+    """Pure static read-only IBIS-AMI S-expression parser (zero DLL/.so, zero eval)."""
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("Empty IBIS-AMI .ami text.")
+    tokens = _tokenize_sexpr(text)
+    if not tokens or tokens[0] != "(":
+        raise ValueError("IBIS-AMI .ami must start with '(' S-expression.")
+
+    pos = 0
+
+    def _parse_node(depth: int) -> Any:
+        nonlocal pos
+        if depth > max_depth:
+            raise ValueError(f"IBIS-AMI nesting depth exceeds limit {max_depth}.")
+        if pos >= len(tokens):
+            raise ValueError("Unexpected end of IBIS-AMI .ami input.")
+        tok = tokens[pos]
+        if tok == "(":
+            pos += 1
+            items: list[Any] = []
+            while pos < len(tokens) and tokens[pos] != ")":
+                items.append(_parse_node(depth + 1))
+            if pos >= len(tokens) or tokens[pos] != ")":
+                raise ValueError("Unbalanced '(' in IBIS-AMI .ami file.")
+            pos += 1
+            return items
+        if tok == ")":
+            raise ValueError("Unexpected ')' in IBIS-AMI .ami file.")
+        pos += 1
+        return _coerce_ami_scalar(tok)
+
+    root = _parse_node(0)
+    if pos != len(tokens):
+        raise ValueError("Trailing tokens after root S-expression in IBIS-AMI .ami file.")
+    if not isinstance(root, list) or not root or not isinstance(root[0], str):
+        raise ValueError("Invalid IBIS-AMI root node; expected (ModelName ...).")
+
+    def _tree_to_dict(nodes: list[Any]) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for item in nodes:
+            if not isinstance(item, list) or not item:
+                continue
+            key = str(item[0])
+            rest = item[1:]
+            if rest and all(isinstance(r, list) for r in rest):
+                out[key] = _tree_to_dict(rest)
+            elif len(rest) == 1:
+                out[key] = rest[0]
+            else:
+                out[key] = rest
+        return out
+
+    parsed: dict[str, Any] = {
+        "schema_version": "1.0",
+        "model_name": root[0],
+        "sections": _tree_to_dict(root[1:]),
+        "static_only": True,
+    }
+    json.dumps(parsed, allow_nan=False)
+    return parsed
+
+
+def parse_ibis_ami_file(path: str | Path, *, max_depth: int = 64) -> dict[str, Any]:
+    """Read-only parse of an IBIS-AMI ``.ami`` file (never loads companion .dll/.so)."""
+    src = Path(path)
+    if not src.is_file():
+        raise FileNotFoundError(f"IBIS-AMI file not found: {src}")
+    parsed = parse_ibis_ami_text(src.read_text(encoding="utf-8"), max_depth=max_depth)
+    parsed["source_name"] = src.name
+    return parsed
+
+
+def compute_effective_return_loss_db(
+    freqs_hz: npt.NDArray[np.float64],
+    s_refl: npt.NDArray[np.complex128],
+    *,
+    baud_rate_gbaud: float,
+    rise_time_ps: float = 10.0,
+    der0: float = 1e-4,
+    n_ui_gate: int = 60,
+    samples_per_ui: int = 32,
+) -> float:
+    """Deterministic IEEE 802.3ck-inspired Effective Return Loss (ERL, dB)."""
+    if freqs_hz.size < 4 or baud_rate_gbaud <= 0.0:
+        return 0.0
+    ui_s = 1.0 / (baud_rate_gbaud * 1e9)
+    dt = ui_s / max(8, samples_per_ui)
+    n_fft = 4096
+    f_grid = np.fft.rfftfreq(n_fft, d=dt)
+    f_max = float(freqs_hz[-1])
+    re_u = np.interp(f_grid, freqs_hz, s_refl.real, left=float(s_refl[0].real), right=0.0)
+    im_u = np.interp(f_grid, freqs_hz, s_refl.imag, left=0.0, right=0.0)
+    im_u[0] = 0.0
+    sigma_f = 0.35 / max(rise_time_ps * 1e-12, 1e-14)
+    g_tx = np.exp(-0.5 * (f_grid / max(sigma_f, 1.0)) ** 2)
+    taper = np.where(
+        f_grid <= f_max,
+        1.0,
+        np.exp(-0.5 * ((f_grid - f_max) / max(0.15 * f_max, 1.0)) ** 2),
+    )
+    imp = np.fft.irfft((re_u + 1j * im_u) * g_tx * taper, n=n_fft)
+    step = np.cumsum(imp)
+    spu = max(8, samples_per_ui)
+    p_refl = np.abs(step - np.concatenate([np.zeros(spu, dtype=np.float64), step[:-spu]]))
+    gate_len = min(n_fft // 2, n_ui_gate * spu)
+    if gate_len <= spu:
+        return 40.0
+    # Sample at UI intervals; combine peak and gated RMS reflection energy.
+    ui_samples = np.sort(p_refl[:gate_len])[::-1]
+    n_top = max(1, min(ui_samples.size, spu))
+    rho_rms = float(math.sqrt(float(np.mean(p_refl[:gate_len] ** 2))))
+    q_factor = max(1.0, float(math.sqrt(2.0) * erfinv(max(0.0, min(0.999999, 1.0 - 2.0 * der0)))))
+    rho_eff = min(1.0, max(float(ui_samples[0]), q_factor * rho_rms / math.sqrt(float(n_top))))
+    return float(min(60.0, -20.0 * math.log10(max(rho_eff, 1e-3))))
 
 
 def _extract_channel_transfer(
     net: NetworkData, spec: SiPiChannelSpec
-) -> tuple[npt.NDArray[np.complex128], float, float | None, str]:
-    """Return (H(f), rl_nyq_db, scd21_nyq_db, mode_label)."""
+) -> tuple[npt.NDArray[np.complex128], npt.NDArray[np.complex128], float, float | None, str]:
+    """Return (H(f), S_refl(f), rl_nyq_db, scd21_nyq_db, mode_label)."""
     is_diff = (net.n_ports >= 4) if spec.differential is None else spec.differential
-    f_nyq_hz = 0.5 * spec.bit_rate_gbps * 1e9
+    f_baud_gbps = spec.bit_rate_gbps * (0.5 if spec.modulation == "pam4" else 1.0)
+    f_nyq_hz = 0.5 * f_baud_gbps * 1e9
     idx_nyq = int(np.argmin(np.abs(net.freq_hz - f_nyq_hz)))
     if is_diff and net.n_ports >= 4:
         mm = compute_mixed_mode_s(net.s, spec.diff_pairs)
         h_f = mm[:, 1, 0]  # SDD21
-        rl_nyq = float(-20.0 * math.log10(max(abs(complex(mm[idx_nyq, 0, 0])), 1e-12)))
+        s_refl = mm[:, 0, 0]  # SDD11
+        rl_nyq = float(-20.0 * math.log10(max(abs(complex(s_refl[idx_nyq])), 1e-12)))
         scd_nyq = float(20.0 * math.log10(max(abs(complex(mm[idx_nyq, 2, 0])), 1e-12)))
-        return np.asarray(h_f, dtype=np.complex128), rl_nyq, scd_nyq, "differential_sdd21"
+        return (
+            np.asarray(h_f, dtype=np.complex128),
+            np.asarray(s_refl, dtype=np.complex128),
+            rl_nyq,
+            scd_nyq,
+            "differential_sdd21",
+        )
     if net.n_ports < 2:
         raise ValueError("SI/PI channel evaluation requires at least 2 ports.")
     h_f = net.s[:, 1, 0]
-    rl_nyq = float(-20.0 * math.log10(max(abs(complex(net.s[idx_nyq, 0, 0])), 1e-12)))
-    return np.asarray(h_f, dtype=np.complex128), rl_nyq, None, "single_ended_s21"
+    s_refl = net.s[:, 0, 0]
+    rl_nyq = float(-20.0 * math.log10(max(abs(complex(s_refl[idx_nyq])), 1e-12)))
+    return (
+        np.asarray(h_f, dtype=np.complex128),
+        np.asarray(s_refl, dtype=np.complex128),
+        rl_nyq,
+        None,
+        "single_ended_s21",
+    )
 
 
 def _apply_ctle(
@@ -337,7 +539,8 @@ def evaluate_si_pi_channel(
             message="Abstained: channel requires >= 4 finite strictly ascending frequencies.",
         )
 
-    f_nyq_hz = 0.5 * cfg.bit_rate_gbps * 1e9
+    f_baud_gbps = cfg.bit_rate_gbps * (0.5 if cfg.modulation == "pam4" else 1.0)
+    f_nyq_hz = 0.5 * f_baud_gbps * 1e9
     f_max_hz = float(net.freq_hz[-1])
     if f_nyq_hz > f_max_hz * (1.0 + 1e-9):
         return CheckResult(
@@ -346,90 +549,167 @@ def evaluate_si_pi_channel(
             tier=VerdictTier.SPEC_ASSERTION,
             status=CheckStatus.OUT_OF_SCOPE,
             message=(
-                f"Abstained: Nyquist frequency {f_nyq_hz / 1e9:.3f} GHz exceeds "
+                f"Abstained: Nyquist frequency {f_nyq_hz / 1e9:.3f} GHz "
+                f"({cfg.modulation.upper()} @ {cfg.bit_rate_gbps:g} Gbps) exceeds "
                 f"channel f_max={f_max_hz / 1e9:.3f} GHz."
             ),
-            details={"f_nyq_ghz": f_nyq_hz / 1e9, "f_max_ghz": f_max_hz / 1e9},
+            details={
+                "modulation": cfg.modulation,
+                "f_nyq_ghz": f_nyq_hz / 1e9,
+                "f_max_ghz": f_max_hz / 1e9,
+            },
         )
 
-    h_raw, rl_nyq_db, scd21_nyq_db, mode_label = _extract_channel_transfer(net, cfg)
-    h_eq = _apply_ctle(net.freq_hz, h_raw, f_nyq_hz, cfg.ctle_boost_db)
+    ami_meta: dict[str, Any] | None = None
+    if cfg.ami_file is not None:
+        ami_meta = parse_ibis_ami_file(cfg.ami_file)
 
-    nyq_mag = float(np.interp(f_nyq_hz, net.freq_hz, np.abs(h_eq)))
-    nyq_il_db = float(-20.0 * math.log10(max(nyq_mag, 1e-12)))
+    h_raw, s_refl, rl_nyq_db, scd21_nyq_db, mode_label = _extract_channel_transfer(net, cfg)
+    erl_db = compute_effective_return_loss_db(
+        net.freq_hz,
+        s_refl,
+        baud_rate_gbaud=f_baud_gbps,
+        rise_time_ps=cfg.rise_time_ps,
+        der0=cfg.der0,
+        samples_per_ui=cfg.samples_per_ui,
+    )
 
-    # Uniform time/frequency grid matched to samples_per_ui
-    ui_s = 1.0 / (cfg.bit_rate_gbps * 1e9)
+    ui_s = 1.0 / (f_baud_gbps * 1e9)
     dt = ui_s / cfg.samples_per_ui
     n_fft = 4096
     f_grid = np.fft.rfftfreq(n_fft, d=dt)
     f_in = net.freq_hz
-
-    h_re = np.interp(f_grid, f_in, h_eq.real, left=float(h_eq[0].real), right=0.0)
-    h_im = np.interp(f_grid, f_in, h_eq.imag, left=0.0, right=0.0)
-    # Extrapolate DC real value cleanly; force zero imaginary at DC.
-    if float(f_in[0]) > 0.0:
-        lo_m = f_grid < float(f_in[0])
-        h_re[lo_m] = float(np.abs(h_eq[0])) * np.cos(0.0 if h_eq[0].real >= 0 else math.pi)
-        h_im[lo_m] = 0.0
-    h_im[0] = 0.0
-
-    # Gaussian tx edge filter matching rise_time_ps (20%-80% ~= 0.2563/f_bw) + smooth stopband
-    if cfg.rise_time_ps > 0.0:
-        tr_s = cfg.rise_time_ps * 1e-12
-        sigma_f = 0.35 / max(tr_s, 1e-14)
-        g_tx = np.exp(-0.5 * (f_grid / max(sigma_f, 1.0)) ** 2)
-    else:
-        g_tx = np.ones_like(f_grid)
-    # Smoothly roll off beyond channel f_max
-    taper = np.where(
-        f_grid <= f_max_hz,
-        1.0,
-        np.exp(-0.5 * ((f_grid - f_max_hz) / max(0.15 * f_max_hz, 1.0)) ** 2),
-    )
-    h_u = (h_re + 1j * h_im) * g_tx * taper
-
-    # Compute causal impulse & non-wrapping single-bit pulse response p(t) = s(t) - s(t - T_UI)
-    imp = np.fft.irfft(h_u, n=n_fft)
-    step = np.cumsum(imp)
     spu = cfg.samples_per_ui
-    step_delayed = np.concatenate([np.zeros(spu, dtype=np.float64), step[:-spu]])
-    pulse = step - step_delayed
-    peak_idx = int(np.argmax(np.abs(pulse[: n_fft // 2])))
-    # Optimal UI sampling phase maximizes main cursor
     half_amp_mv = 0.5 * cfg.v_swing_v * 1000.0
-    p_signed = pulse * half_amp_mv
-    if p_signed[peak_idx] < 0.0:
-        p_signed = -p_signed
+    level_scale = (1.0 / 3.0) if cfg.modulation == "pam4" else 1.0
 
-    # Extract UI-spaced cursors around peak_idx for Peak Distortion Analysis (PDA)
-    cursor_offsets = range(-12, 24)
-    cursors: list[float] = []
-    main_cursor_mv = 0.0
-    for off in cursor_offsets:
-        idx = peak_idx + off * spu
-        if idx < 0 or idx >= n_fft // 2:
-            continue
-        val = float(p_signed[idx])
-        if off == 0:
-            main_cursor_mv = val
+    # Optional Tx FFE normalization
+    ffe_taps = list(cfg.tx_ffe_taps) if cfg.tx_ffe_taps else [1.0]
+    ffe_norm = sum(abs(t) for t in ffe_taps)
+    if ffe_norm > 1.0:
+        ffe_taps = [t / ffe_norm for t in ffe_taps]
+
+    def _eval_eq(boost_db: float) -> tuple[
+        npt.NDArray[np.complex128], npt.NDArray[np.float64], int, float, list[float], list[float]
+    ]:
+        h_eq_c = _apply_ctle(net.freq_hz, h_raw, f_nyq_hz, boost_db)
+        h_re_c = np.interp(f_grid, f_in, h_eq_c.real, left=float(h_eq_c[0].real), right=0.0)
+        h_im_c = np.interp(f_grid, f_in, h_eq_c.imag, left=0.0, right=0.0)
+        if float(f_in[0]) > 0.0:
+            lo_m = f_grid < float(f_in[0])
+            h_re_c[lo_m] = float(np.abs(h_eq_c[0])) * np.cos(
+                0.0 if h_eq_c[0].real >= 0 else math.pi
+            )
+            h_im_c[lo_m] = 0.0
+        h_im_c[0] = 0.0
+        if cfg.rise_time_ps > 0.0:
+            sigma_f = 0.35 / max(cfg.rise_time_ps * 1e-12, 1e-14)
+            g_tx_c = np.exp(-0.5 * (f_grid / max(sigma_f, 1.0)) ** 2)
         else:
-            cursors.append(val)
+            g_tx_c = np.ones_like(f_grid)
+        taper_c = np.where(
+            f_grid <= f_max_hz,
+            1.0,
+            np.exp(-0.5 * ((f_grid - f_max_hz) / max(0.15 * f_max_hz, 1.0)) ** 2),
+        )
+        imp_c = np.fft.irfft((h_re_c + 1j * h_im_c) * g_tx_c * taper_c, n=n_fft)
+        step_c = np.cumsum(imp_c)
+        step_del = np.concatenate([np.zeros(spu, dtype=np.float64), step_c[:-spu]])
+        pulse_c = step_c - step_del
+        if len(ffe_taps) > 1:
+            p_ffe = np.zeros_like(pulse_c)
+            for k_t, tap in enumerate(ffe_taps):
+                if k_t == 0:
+                    p_ffe += tap * pulse_c
+                else:
+                    sh = k_t * spu
+                    if sh < pulse_c.size:
+                        p_ffe[sh:] += tap * pulse_c[:-sh]
+            pulse_c = p_ffe
+        pk_c = int(np.argmax(np.abs(pulse_c[: n_fft // 2])))
+        ps_c = pulse_c * half_amp_mv
+        if ps_c[pk_c] < 0.0:
+            ps_c = -ps_c
+        main_c = float(ps_c[pk_c])
+        post_c: list[float] = []
+        pre_c: list[float] = []
+        dfe_lim_mv = cfg.dfe_max_tap_v * 1000.0
+        for off in range(-12, 24):
+            if off == 0:
+                continue
+            idx_c = pk_c + off * spu
+            if idx_c < 0 or idx_c >= n_fft // 2:
+                continue
+            val = float(ps_c[idx_c])
+            if off > 0 and off <= cfg.dfe_taps:
+                # Clamped DFE post-cursor cancellation
+                val = math.copysign(max(0.0, abs(val) - dfe_lim_mv), val)
+                post_c.append(val)
+            elif off > 0:
+                post_c.append(val)
+            else:
+                pre_c.append(val)
+        return h_eq_c, ps_c, pk_c, main_c, pre_c, post_c
+
+    preset_list = (
+        [float(p) for p in cfg.ctle_presets_db]
+        if cfg.ctle_presets_db
+        else [float(cfg.ctle_boost_db)]
+    )
+    best_com = -1e9
+    best_boost = preset_list[0]
+    best_tuple = _eval_eq(best_boost)
+    eff_noise_mv = cfg.noise_rms_mv
+    if link_budget_noise_dbm is not None and math.isfinite(link_budget_noise_dbm):
+        p_w = 10.0 ** ((link_budget_noise_dbm - 30.0) / 10.0)
+        eff_noise_mv = max(eff_noise_mv, math.sqrt(p_w * 50.0) * 1000.0)
+    rx_psd_mv = math.sqrt(cfg.eta0_v2_per_ghz * (f_nyq_hz / 1e9)) * 1000.0
+    q_der = float(math.sqrt(2.0) * erfinv(max(0.0, min(0.999999, 1.0 - 2.0 * cfg.der0))))
+    for b_db in preset_list:
+        cand = _eval_eq(b_db)
+        _, _, _, m_c, pre_l, post_l = cand
+        isi_r = math.sqrt(sum(c * c for c in (*pre_l, *post_l)))
+        a_s = level_scale * m_c
+        refl_mv = a_s * (10.0 ** (-erl_db / 20.0))
+        a_ni = math.sqrt(
+            (q_der * isi_r * 0.5) ** 2
+            + (q_der * rx_psd_mv) ** 2
+            + (q_der * eff_noise_mv * 0.25) ** 2
+            + refl_mv**2
+            + 1e-18
+        )
+        c_val = 20.0 * math.log10(max(a_s, 1e-6) / a_ni)
+        if c_val > best_com:
+            best_com = c_val
+            best_boost = b_db
+            best_tuple = cand
+
+    h_eq, p_signed, peak_idx, main_cursor_mv, pre_cursors, post_cursors = best_tuple
+    nyq_mag = float(np.interp(f_nyq_hz, net.freq_hz, np.abs(h_eq)))
+    nyq_il_db = float(-20.0 * math.log10(max(nyq_mag, 1e-12)))
+    cursors = [*pre_cursors, *post_cursors]
     isi_worst_mv = float(sum(abs(c) for c in cursors))
     isi_rms_mv = float(math.sqrt(sum(c * c for c in cursors)))
-    pda_eye_height_mv = float(max(0.0, 2.0 * (main_cursor_mv - isi_worst_mv)))
+    a_sig_mv = level_scale * main_cursor_mv
+    pda_eye_height_mv = float(max(0.0, 2.0 * (a_sig_mv - isi_worst_mv)))
+    com_db = float(best_com)
 
-    # Deterministic fixed-seed PRBS eye opening
+    # Deterministic fixed-seed PRBS eye opening (NRZ: 1 eye, PAM4: 3 stacked eyes)
     rng = np.random.default_rng(cfg.seed)
-    bits = rng.choice(np.array([-1.0, 1.0], dtype=np.float64), size=cfg.prbs_bits)
-    tx_up = np.zeros(cfg.prbs_bits * cfg.samples_per_ui, dtype=np.float64)
-    tx_up[:: cfg.samples_per_ui] = bits
-    # Convolve with truncated causal pulse kernel covering peak_idx
-    k_lo = max(0, peak_idx - 2 * cfg.samples_per_ui)
-    k_hi = min(n_fft, peak_idx + 12 * cfg.samples_per_ui)
+    thresholds: tuple[float, ...]
+    if cfg.modulation == "pam4":
+        sym_levels = np.array([-1.0, -1.0 / 3.0, 1.0 / 3.0, 1.0], dtype=np.float64)
+        bits = rng.choice(sym_levels, size=cfg.prbs_bits)
+        thresholds = (-2.0 / 3.0 * main_cursor_mv, 0.0, 2.0 / 3.0 * main_cursor_mv)
+    else:
+        bits = rng.choice(np.array([-1.0, 1.0], dtype=np.float64), size=cfg.prbs_bits)
+        thresholds = (0.0,)
+    tx_up = np.zeros(cfg.prbs_bits * spu, dtype=np.float64)
+    tx_up[::spu] = bits
+    k_lo = max(0, peak_idx - 2 * spu)
+    k_hi = min(n_fft, peak_idx + 12 * spu)
     kernel = p_signed[k_lo:k_hi]
     rx_sig = np.convolve(tx_up, kernel, mode="full")
-    # Discard warmup symbols and fold onto 1-UI eye grid
     start_sym = 16
     end_sym = cfg.prbs_bits - 8
     center_off = peak_idx - k_lo
@@ -440,16 +720,20 @@ def evaluate_si_pi_channel(
             eye_rows.append(rx_sig[i0 : i0 + spu])
     eye_mat = np.asarray(eye_rows, dtype=np.float64)
 
-    openings = np.zeros(spu, dtype=np.float64)
-    for col in range(spu):
-        vals = eye_mat[:, col]
-        pos = vals[vals > 0.0]
-        neg = vals[vals < 0.0]
-        if pos.size > 0 and neg.size > 0:
-            openings[col] = max(0.0, float(np.min(pos) - np.max(neg)))
+    openings_per_eye: list[np.ndarray] = []
+    for thr in thresholds:
+        op_arr = np.zeros(spu, dtype=np.float64)
+        for col in range(spu):
+            vals = eye_mat[:, col]
+            pos = vals[vals > thr]
+            neg = vals[vals < thr]
+            if pos.size > 0 and neg.size > 0:
+                op_arr[col] = max(0.0, float(np.min(pos) - np.max(neg)))
+        openings_per_eye.append(op_arr)
+    openings = np.min(np.stack(openings_per_eye, axis=0), axis=0)
+    eye_heights_mv = [round(float(np.max(arr)), 3) for arr in openings_per_eye]
     best_col = int(np.argmax(openings))
     eye_height_mv = float(openings[best_col])
-    # Eye width = contiguous fraction of UI with opening > 0 around best_col
     open_mask = openings > 0.0
     if open_mask[best_col]:
         lo_c = best_col
@@ -462,14 +746,8 @@ def evaluate_si_pi_channel(
     else:
         eye_width_ui = 0.0
 
-    # Noise term (optional linkage from link budget MDS/noise floor in dBm at 50 Ohm)
-    eff_noise_mv = cfg.noise_rms_mv
-    if link_budget_noise_dbm is not None and math.isfinite(link_budget_noise_dbm):
-        p_w = 10.0 ** ((link_budget_noise_dbm - 30.0) / 10.0)
-        eff_noise_mv = max(eff_noise_mv, math.sqrt(p_w * 50.0) * 1000.0)
-
     denom_mv = math.sqrt(isi_rms_mv * isi_rms_mv + eff_noise_mv * eff_noise_mv + 1e-18)
-    com_snr_db = float(20.0 * math.log10(max(main_cursor_mv, 1e-6) / denom_mv))
+    com_snr_db = float(20.0 * math.log10(max(a_sig_mv, 1e-6) / denom_mv))
 
     issues: list[str] = []
     if eye_height_mv < cfg.min_eye_height_mv:
@@ -478,19 +756,30 @@ def evaluate_si_pi_channel(
         issues.append(f"eye_width={eye_width_ui:.3f} UI < {cfg.min_eye_width_ui:.3f} UI")
     if com_snr_db < cfg.min_com_snr_db:
         issues.append(f"com_snr={com_snr_db:.2f} dB < {cfg.min_com_snr_db:.2f} dB")
+    if cfg.min_com_db is not None and com_db < cfg.min_com_db:
+        issues.append(f"com={com_db:.2f} dB < {cfg.min_com_db:.2f} dB")
+    if cfg.min_erl_db is not None and erl_db < cfg.min_erl_db:
+        issues.append(f"erl={erl_db:.2f} dB < {cfg.min_erl_db:.2f} dB")
     if cfg.max_il_nyquist_db is not None and nyq_il_db > cfg.max_il_nyquist_db:
         issues.append(f"nyquist_il={nyq_il_db:.2f} dB > {cfg.max_il_nyquist_db:.2f} dB")
 
     status = CheckStatus.FAIL if issues else CheckStatus.PASS
     margin_mv = eye_height_mv - cfg.min_eye_height_mv
     details: dict[str, Any] = {
+        "schema_version": "1.0",
+        "status": status.value,
+        "modulation": cfg.modulation,
         "channel_mode": mode_label,
         "bit_rate_gbps": cfg.bit_rate_gbps,
+        "baud_rate_gbaud": round(f_baud_gbps, 4),
         "nyquist_ghz": round(f_nyq_hz / 1e9, 4),
         "nyquist_il_db": round(nyq_il_db, 3),
         "rl_nyquist_db": round(rl_nyq_db, 3),
+        "erl_db": round(erl_db, 3),
+        "com_db": round(com_db, 3),
         "scd21_nyquist_db": round(scd21_nyq_db, 3) if scd21_nyq_db is not None else None,
         "eye_height_mv": round(eye_height_mv, 3),
+        "eye_heights_mv": eye_heights_mv,
         "pda_eye_height_mv": round(pda_eye_height_mv, 3),
         "eye_width_ui": round(eye_width_ui, 4),
         "jitter_margin_ui": round(eye_width_ui, 4),
@@ -500,10 +789,15 @@ def evaluate_si_pi_channel(
         "noise_rms_mv": round(eff_noise_mv, 3),
         "com_snr_db": round(com_snr_db, 3),
         "ctle_boost_db": cfg.ctle_boost_db,
+        "best_ctle_boost_db": round(best_boost, 3),
+        "dfe_taps": cfg.dfe_taps,
+        "crosstalk_included": False,
+        "ami_metadata": ami_meta,
         "prbs_bits": cfg.prbs_bits,
         "seed": cfg.seed,
         "derived": True,
     }
+    json.dumps(details, allow_nan=False)
     return CheckResult(
         rule_id="checks.si_pi.channel",
         category="si_pi",
@@ -513,15 +807,16 @@ def evaluate_si_pi_channel(
         limit=cfg.min_eye_height_mv,
         margin=round(margin_mv, 3),
         units="mV",
-        provenance="SI/PI causal pulse response + PDA + deterministic PRBS eye signoff.",
+        provenance="SI/PI causal pulse response + IEEE 802.3ck/dj COM/ERL + PRBS eye signoff.",
         message=(
-            f"SI/PI {mode_label} @ {cfg.bit_rate_gbps:g} Gbps: "
+            f"SI/PI {mode_label} {cfg.modulation.upper()} @ {cfg.bit_rate_gbps:g} Gbps: "
             f"eye={eye_height_mv:.1f} mV / {eye_width_ui:.2f} UI, "
+            f"COM={com_db:.2f} dB, ERL={erl_db:.2f} dB, "
             f"IL@Nyq={nyq_il_db:.2f} dB, COM-SNR={com_snr_db:.2f} dB."
             + (f" Violations: {'; '.join(issues)}." if issues else "")
         ),
         remediation_hint=(
-            "Enable CTLE boost, shorten trace/via loss, or improve channel return loss."
+            "Tune Tx FFE / Rx CTLE / DFE, reduce insertion loss, or improve return loss."
             if issues
             else None
         ),

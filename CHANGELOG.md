@@ -2,6 +2,19 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [1.5.0] - 2026-12-23
+
+### Added
+- **IEEE 802.3ck/dj 112G/224G PAM4 COM + ERL & Static IBIS-AMI Parser (`checks/si_pi_channel.py`, `C-150CT-1`)**:
+  - Extended `evaluate_si_pi_channel` with `modulation="pam4"` (3-eye openings, $f_{\text{Nyq}} = R_b/4$), Tx FFE, Rx CTLE preset sweep, clamped Rx DFE, deterministic **COM (dB)**, **ERL (dB)**, and strict `OUT_OF_SCOPE` guard when $f_{\max} < f_{\text{Nyq}}$.
+  - Added pure static read-only S-expression parser `parse_ibis_ami_text` / `parse_ibis_ami_file` (bounded nesting depth, zero DLL/`.so` loading, zero `eval`/`exec`).
+- **PDN Target Impedance & Anti-Resonance Signoff (`checks/pdn_signoff.py`)**:
+  - Added `evaluate_pdn_signoff` supporting 1-port `Z11(f)`, 2-port Shunt-Thru `Z21(f)`, scalar & piecewise `target_profile`, anti-resonance peak detection with $Q_{\text{est}}$, decoupling remediation hints, honest `OUT_OF_SCOPE`, and non-bypassable `HARD_VIOLATION` (`exit_code == 2`) on non-passive PDNs.
+  - Wired optional `ContractSpec.pdn` and CLI `rfauto-contract pdn`.
+- **`.rfpack.zip v3` 10-Key Registry & Automated Payload Checks (`io/rfpack.py`, `engine/runner.py`)**:
+  - Registered all 10 §15.1 optional keys (`formal_proof`, `si_pi_com`, `pdn_signoff`, `xparam_nonlinear`, `quantum_epr`, `multiphysics_stress`, `multipactor_margin`, `hil_measurement`, `merkle_lineage`, `tapeout_certificate`) while keeping `schema_version = "1.0"`.
+  - Upgraded `ContractRunner.run_rfpack` to verify embedded `mesh_quality` (`n_inverted > 0 -> exit_code 2`), passive `farfield` (`radiation_efficiency > 1 -> exit_code 2`), `thermal_drift` (`converged=False -> FAIL`), `calibration_profile`, `si_pi_com`, and `pdn_signoff`.
+
 ## [1.2.0] - 2026-12-23
 
 ### Changed

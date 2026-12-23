@@ -84,6 +84,17 @@ def handle_post_rfpack(raw_bytes: bytes, content_type: str = "") -> tuple[int, s
         "mesh_quality",
         "geometry_spec",
         "solver_hints",
+        # .rfpack.zip v3 unified optional payloads (§15.1)
+        "formal_proof",
+        "si_pi_com",
+        "pdn_signoff",
+        "xparam_nonlinear",
+        "quantum_epr",
+        "multiphysics_stress",
+        "multipactor_margin",
+        "hil_measurement",
+        "merkle_lineage",
+        "tapeout_certificate",
     )
     summary["v2_present_keys"] = [k for k in v2_keys if k in payloads]
 

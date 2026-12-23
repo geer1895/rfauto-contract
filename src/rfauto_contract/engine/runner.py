@@ -251,6 +251,27 @@ class ContractRunner:
             else:
                 results.append(evaluate_si_pi_channel(nominal, si_spec))
             report = _summarize_report(spec, results, contract_sha256=contract_sha256)
+        if spec.pdn is not None and not bounds_only and nominal is not None:
+            from rfauto_contract.checks.pdn_signoff import (
+                PdnSignoffSpec,
+                evaluate_pdn_signoff,
+            )
+
+            try:
+                pdn_spec = PdnSignoffSpec.model_validate(spec.pdn)
+            except Exception as exc:
+                results.append(
+                    CheckResult(
+                        rule_id="checks.pdn.signoff",
+                        category="pdn",
+                        tier=VerdictTier.SPEC_ASSERTION,
+                        status=CheckStatus.ERROR,
+                        message=f"Invalid pdn signoff spec: {exc}",
+                    )
+                )
+            else:
+                results.append(evaluate_pdn_signoff(nominal, pdn_spec))
+            report = _summarize_report(spec, results, contract_sha256=contract_sha256)
         from rfauto_contract.services.root_cause import summarize_root_causes
 
         report.metadata["root_causes"] = summarize_root_causes(report)
@@ -430,4 +451,239 @@ class ContractRunner:
         }
         if extra_keys:
             report.metadata["rfpack_payloads"] = extra_keys
+
+        # Validate embedded v2/v3 payloads deterministically (read-only).
+        payload_checks: list[CheckResult] = []
+        is_passive = True
+        if isinstance(contract, ContractSpec):
+            is_passive = bool(contract.device.passive)
+        elif contract is not None:
+            try:
+                is_passive = bool(load_contract(contract).spec.device.passive)
+            except Exception:
+                is_passive = True
+
+        mq = payloads.get("mesh_quality")
+        if isinstance(mq, dict):
+            n_inv = int(mq.get("n_inverted") or 0)
+            n_hang = int(mq.get("n_hanging_nodes") or 0)
+            min_q = mq.get("min_quality")
+            if n_inv > 0:
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.mesh_quality",
+                        category="rfpack",
+                        tier=VerdictTier.HARD_VIOLATION,
+                        status=CheckStatus.FAIL,
+                        measured=float(n_inv),
+                        limit=0.0,
+                        margin=float(-n_inv),
+                        units="elements",
+                        message=f"HARD_VIOLATION: mesh_quality reports {n_inv} inverted elements.",
+                        remediation_hint="Repair mesh inversion before trusting EM S-parameters.",
+                        details=mq,
+                    )
+                )
+            elif n_hang > 0 or (min_q is not None and float(min_q) < 1e-4):
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.mesh_quality",
+                        category="rfpack",
+                        tier=VerdictTier.MODEL_BENCHMARK,
+                        status=CheckStatus.WARN,
+                        measured=float(n_hang),
+                        limit=0.0,
+                        message=(
+                            f"mesh_quality warning: hanging_nodes={n_hang}, min_quality={min_q}."
+                        ),
+                        details=mq,
+                    )
+                )
+            else:
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.mesh_quality",
+                        category="rfpack",
+                        tier=VerdictTier.SPEC_ASSERTION,
+                        status=CheckStatus.PASS,
+                        measured=0.0,
+                        limit=0.0,
+                        message="mesh_quality OK (0 inverted elements).",
+                        details=mq,
+                    )
+                )
+
+        ff = payloads.get("farfield")
+        if isinstance(ff, dict):
+            eta = ff.get("radiation_efficiency")
+            psr = ff.get("poynting_sphere_ratio")
+            if is_passive and eta is not None and float(eta) > 1.0 + 1e-3:
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.farfield",
+                        category="rfpack",
+                        tier=VerdictTier.HARD_VIOLATION,
+                        status=CheckStatus.FAIL,
+                        measured=float(eta),
+                        limit=1.0,
+                        margin=1.0 - float(eta),
+                        units="ratio",
+                        message=(
+                            f"HARD_VIOLATION: passive farfield radiation_efficiency="
+                            f"{float(eta):.4f} > 1.0."
+                        ),
+                        remediation_hint="Audit radiation boundary and power normalization.",
+                        details=ff,
+                    )
+                )
+            elif psr is not None and abs(float(psr) - 1.0) > 0.25:
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.farfield",
+                        category="rfpack",
+                        tier=VerdictTier.MODEL_BENCHMARK,
+                        status=CheckStatus.WARN,
+                        measured=float(psr),
+                        limit=1.0,
+                        message=f"farfield poynting_sphere_ratio={float(psr):.3f} deviates from 1.",
+                        details=ff,
+                    )
+                )
+            else:
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.farfield",
+                        category="rfpack",
+                        tier=VerdictTier.SPEC_ASSERTION,
+                        status=CheckStatus.PASS,
+                        measured=float(eta) if eta is not None else None,
+                        limit=1.0,
+                        message="farfield payload passed physical consistency checks.",
+                        details=ff,
+                    )
+                )
+
+        td = payloads.get("thermal_drift")
+        if isinstance(td, dict):
+            if td.get("converged") is False:
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.thermal_drift",
+                        category="rfpack",
+                        tier=VerdictTier.SPEC_ASSERTION,
+                        status=CheckStatus.FAIL,
+                        message="thermal_drift payload reports converged=False.",
+                        details=td,
+                    )
+                )
+            else:
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.thermal_drift",
+                        category="rfpack",
+                        tier=VerdictTier.SPEC_ASSERTION,
+                        status=CheckStatus.PASS,
+                        message="thermal_drift payload converged / recorded.",
+                        details=td,
+                    )
+                )
+
+        cp = payloads.get("calibration_profile")
+        if isinstance(cp, dict):
+            has_phys = any(
+                k in cp for k in ("er_nominal", "tan_delta_nominal", "profile_version")
+            )
+            if has_phys:
+                er_nom = cp.get("er_nominal")
+                td_nom = cp.get("tan_delta_nominal")
+                pver = str(cp.get("profile_version") or "").strip()
+                cp_bad = (
+                    er_nom is None
+                    or float(er_nom) <= 0.0
+                    or td_nom is None
+                    or float(td_nom) < 0.0
+                    or not pver
+                )
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.calibration_profile",
+                        category="rfpack",
+                        tier=VerdictTier.SPEC_ASSERTION,
+                        status=CheckStatus.FAIL if cp_bad else CheckStatus.PASS,
+                        message=(
+                            "calibration_profile missing/invalid er_nominal, "
+                            "tan_delta_nominal, or profile_version."
+                            if cp_bad
+                            else f"calibration_profile v{pver} validated (er={er_nom})."
+                        ),
+                        details=cp,
+                    )
+                )
+            else:
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.calibration_profile",
+                        category="rfpack",
+                        tier=VerdictTier.SPEC_ASSERTION,
+                        status=CheckStatus.OUT_OF_SCOPE,
+                        message=(
+                            "calibration_profile recorded metadata only "
+                            "(no physical calibration parameters provided)."
+                        ),
+                        details=cp,
+                    )
+                )
+
+        for key_name in ("si_pi_com", "pdn_signoff"):
+            blk = payloads.get(key_name)
+            if isinstance(blk, dict):
+                report.metadata[key_name] = blk
+                raw_st = str(blk.get("status") or "PASS").upper()
+                st_enum = (
+                    CheckStatus.FAIL
+                    if raw_st in ("FAIL", "HARD_VIOLATION")
+                    else CheckStatus.WARN
+                    if raw_st == "WARN"
+                    else CheckStatus.OUT_OF_SCOPE
+                    if raw_st == "OUT_OF_SCOPE"
+                    else CheckStatus.PASS
+                )
+                tier_enum = (
+                    VerdictTier.HARD_VIOLATION
+                    if raw_st == "HARD_VIOLATION"
+                    else VerdictTier.SPEC_ASSERTION
+                )
+                payload_checks.append(
+                    CheckResult(
+                        rule_id=f"rfpack.{key_name}",
+                        category="rfpack",
+                        tier=tier_enum,
+                        status=st_enum,
+                        message=f"Embedded {key_name} status={raw_st}.",
+                        details=blk,
+                    )
+                )
+
+        if payload_checks:
+            merged_results = [*report.results, *payload_checks]
+            meta_keep = dict(report.metadata)
+            if isinstance(contract, ContractSpec):
+                ref_spec = contract
+            elif contract is not None:
+                ref_spec = load_contract(contract).spec
+            else:
+                from rfauto_contract.core.models import DeviceCapabilities
+
+                ref_spec = ContractSpec(
+                    name=report.contract_name,
+                    device=DeviceCapabilities(
+                        passive=is_passive,
+                        reciprocal=is_passive,
+                        num_ports=max(1, int(report.metadata.get("n_ports") or 2)),
+                    ),
+                )
+            report = _summarize_report(
+                ref_spec, merged_results, contract_sha256=report.contract_sha256
+            )
+            report.metadata.update(meta_keep)
         return report

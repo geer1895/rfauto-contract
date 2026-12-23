@@ -198,7 +198,7 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {1.2.0},
+  version = {1.5.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 
 ## Release Notes
 
-Release Notes: This release completes the v1.2.0 convergence milestone with refreshed bilingual dual-theme ecosystem v2 and architecture SVGs (`assets/`), updated Agent handbooks and illustrated technical overviews covering the full verification stack (closed-form 2×2 SVD passivity fast path, mixed-artifact link budget with margin elasticity Tornado chart, IEEE Std 1597.1 FSV & K>=3 consensus arbitration, IEEE Std 370 2x-Thru fixture forensics, GUM/ILAC-G8 guard-banding, adjoint WCC + IS/SuS/Split-Conformal yield bounds, adaptive `solver_hints`, certified feasibility polytope with `linprog` Chebyshev ball, 10-tool read-only MCP server, Loop Bench v4.0 with `.rfpack.zip v2` inspector and Lab Paper WCAG AA-AAA contrast, SI/PI eye signoff with passive SPICE `.subckt` AST/MNA parsing, and artifact-resistant non-DC `causal_deconv_tdr`); and syncs `action.yml`, `mcp_server.py`, and version metadata (keeping all 40 bounds, 26 metrics, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v1.2.0`.
+Release Notes: This release adds IEEE 802.3ck/dj 112G/224G PAM4 COM + ERL channel signoff with pure static read-only IBIS-AMI `.ami` parsing (`checks/si_pi_channel.py`), PDN target impedance and anti-resonance peak signoff (`checks/pdn_signoff.py`, CLI `pdn`), and full `.rfpack.zip v3` 10-key registration (`io/rfpack.py`) with automated v2/v3 payload hard-violation enforcement in `ContractRunner.run_rfpack` (`mesh_quality` `n_inverted > 0` and passive `farfield` `radiation_efficiency > 1.0` trigger `exit_code == 2`); and syncs docs, JSON Schema, Agent skills, and version metadata (keeping all 40 bounds, 26 metrics, 10 MCP tools, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v1.5.0`.
