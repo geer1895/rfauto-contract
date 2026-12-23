@@ -196,6 +196,8 @@ def verify_formal_proof_certificate(doc: dict[str, Any]) -> tuple[bool, str]:
     expected = _canonical_proof_sha256(doc)
     if len(claimed) != 64 or claimed != expected:
         return False, "certificate_sha256 mismatch (tampered or stale proof)."
+    if doc.get("verified") is True and doc.get("feasible") is True and doc.get("unsat_core"):
+        return False, "contradictory proof: feasible=True with non-empty unsat_core."
     return True, "ok"
 
 

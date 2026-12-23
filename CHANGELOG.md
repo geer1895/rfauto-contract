@@ -2,6 +2,20 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [2.8.0] - 2026-12-23
+
+### Security & Hardening
+- **RFPack v3 Red-Team Defenses in `ContractRunner.run_rfpack()` (`engine/runner.py`, `C-280CT-1`)**:
+  - Added `rfpack.hil_measurement` integrity and passivity guard rejecting `passivity_enforced_silently=True`, `afr_passive_ok=False`, passive DUT `max_singular_value > 1.001`, non-finite values (`NaN`/`Inf`), and explicit `HARD_VIOLATION` with non-bypassable `exit_code == 2`.
+  - Added single-bundle `rfpack.merkle_lineage` self-consistency audit independently recomputing `compute_rfpack_merkle_root(src)` and rejecting mismatched declared roots (`bundle_merkle_root` / `merkle_root` / `root_hash`) or self-loops (`exit_code == 2`). Also aligned built-in demo bundle in `web/routes/v5_routes.py` to emit authentic computed Merkle roots.
+  - Hardened `rfpack.si_pi_com` to reject spoofed `status="PASS"` payloads carrying `passivity_enforced_silently=True`, `aggressor_passive=False`, singular values `> 1.001`, or non-finite values (`exit_code == 2`).
+- **Formal Proof Contradiction Guard (`services/broadband_synthesis.py`)**:
+  - Rejected logically contradictory resealed proofs claiming `verified=True, feasible=True` with non-empty `unsat_core`.
+
+### Added
+- **10 Super-Loops Red-Team Penetration Suite (`tests/unit/test_w20_superloops_redteam.py`)**:
+  - End-to-end negative vectors covering all 10 super-loops (`formal_proof`, `merkle_lineage`, `multipactor_margin`, `tapeout_certificate`, `si_pi_com`, `pdn_signoff`, `xparam_nonlinear`, `quantum_epr` + Foster/Caves, `multiphysics_stress`, `hil_measurement`), asserting non-bypassable `HARD_VIOLATION (exit_code == 2)`.
+
 ## [2.7.0] - 2026-12-23
 
 ### Added

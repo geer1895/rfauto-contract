@@ -72,6 +72,9 @@ _KEY_TO_RULE_ID: dict[str, str] = {
     "quantum_epr": "rfpack.quantum_epr",
     "multiphysics_stress": "rfpack.multiphysics_stress",
     "multipactor_margin": "rfpack.multipactor_margin",
+    "hil_measurement": "rfpack.hil_measurement",
+    "merkle_lineage": "rfpack.merkle_lineage",
+    "tapeout_certificate": "rfpack.tapeout_certificate",
 }
 
 
@@ -659,7 +662,8 @@ def _build_demo_rfpack_v3_bytes(*, violation: bool = False) -> bytes:
             "status": "PASS",
         }
 
-    ts_sha_hint = hashlib.sha256(b"demo_112g_pam4").hexdigest()
+    from rfauto_contract.checks.merkle_lineage import compute_rfpack_merkle_root
+
     payloads: dict[str, dict[str, Any]] = {
         "formal_proof": fp_blk,
         "si_pi_com": {
@@ -713,12 +717,6 @@ def _build_demo_rfpack_v3_bytes(*, violation: bool = False) -> bytes:
             "snr_db": 78.4,
             "status": "PASS",
         },
-        "merkle_lineage": {
-            "schema_version": "1.0",
-            "root_hash": ts_sha_hint,
-            "n_nodes": 4,
-            "verified": True,
-        },
         "tapeout_certificate": {
             "schema_version": "1.0",
             "certificate_id": "DEMO-W17-V3",
@@ -731,6 +729,28 @@ def _build_demo_rfpack_v3_bytes(*, violation: bool = False) -> bytes:
         ts_path = Path(td) / "demo_v3.s2p"
         out_zip = Path(td) / "demo_v3.rfpack.zip"
         write_touchstone(net, ts_path)
+        export_rfpack(
+            out_zip,
+            ts_path,
+            formal_proof=payloads["formal_proof"],
+            si_pi_com=payloads["si_pi_com"],
+            pdn_signoff=payloads["pdn_signoff"],
+            xparam_nonlinear=payloads["xparam_nonlinear"],
+            quantum_epr=payloads["quantum_epr"],
+            multiphysics_stress=payloads["multiphysics_stress"],
+            multipactor_margin=payloads["multipactor_margin"],
+            hil_measurement=payloads["hil_measurement"],
+            tapeout_certificate=payloads["tapeout_certificate"],
+        )
+        computed_root = str(compute_rfpack_merkle_root(out_zip)["merkle_root"])
+        payloads["merkle_lineage"] = {
+            "schema_version": "1.0",
+            "bundle_merkle_root": computed_root,
+            "root_hash": computed_root,
+            "parent_roots": [],
+            "n_nodes": 1,
+            "verified": True,
+        }
         export_rfpack(
             out_zip,
             ts_path,

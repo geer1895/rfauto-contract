@@ -151,6 +151,60 @@ def diff_networks(
     }
 
 
+def _find_non_finite_value(obj: Any, path: str = "") -> str | None:
+    """Recursively locate any NaN/Inf float or non-finite numeric string in a JSON-like payload."""
+    if isinstance(obj, float):
+        if not math.isfinite(obj):
+            return f"{path or 'value'}={obj!r}"
+        return None
+    if isinstance(obj, str):
+        tok = obj.strip().lower()
+        if tok in (
+            "nan",
+            "+nan",
+            "-nan",
+            "inf",
+            "+inf",
+            "-inf",
+            "infinity",
+            "+infinity",
+            "-infinity",
+        ):
+            return f"{path or 'value'}={obj!r}"
+        return None
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            sub = f"{path}.{k}" if path else str(k)
+            hit = _find_non_finite_value(v, sub)
+            if hit is not None:
+                return hit
+        return None
+    if isinstance(obj, (list, tuple)):
+        for idx, item in enumerate(obj):
+            sub = f"{path}[{idx}]"
+            hit = _find_non_finite_value(item, sub)
+            if hit is not None:
+                return hit
+        return None
+    return None
+
+
+def _parse_optional_sv(payload: dict[str, Any], key: str) -> tuple[float | None, str | None]:
+    """Parse an optional singular-value field strictly (no bool/non-numeric/non-finite)."""
+    raw = payload.get(key)
+    if raw is None:
+        return None, None
+    if isinstance(raw, bool):
+        return None, f"{key} must be numeric, got bool {raw!r}"
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return None, f"{key} is non-numeric: {raw!r}"
+    if not math.isfinite(val):
+        return None, f"{key} is non-finite: {raw!r}"
+    return val, None
+
+
 class ContractRunner:
     """Deterministic orchestrator consuming ContractSpec + static artifacts (zero solver/LLM)."""
 
@@ -684,31 +738,245 @@ class ContractRunner:
         si_blk = payloads.get("si_pi_com")
         if isinstance(si_blk, dict):
             report.metadata["si_pi_com"] = si_blk
-            raw_st = str(si_blk.get("status") or "PASS").upper()
-            st_enum = (
-                CheckStatus.FAIL
-                if raw_st in ("FAIL", "HARD_VIOLATION")
-                else CheckStatus.WARN
-                if raw_st == "WARN"
-                else CheckStatus.OUT_OF_SCOPE
-                if raw_st == "OUT_OF_SCOPE"
-                else CheckStatus.PASS
-            )
-            tier_enum = (
-                VerdictTier.HARD_VIOLATION
-                if raw_st == "HARD_VIOLATION"
-                else VerdictTier.SPEC_ASSERTION
-            )
-            payload_checks.append(
-                CheckResult(
-                    rule_id="rfpack.si_pi_com",
-                    category="rfpack",
-                    tier=tier_enum,
-                    status=st_enum,
-                    message=f"Embedded si_pi_com status={raw_st}.",
-                    details=si_blk,
+            si_hard_reasons: list[str] = []
+            raw_st = str(si_blk.get("status") or "PASS").strip().upper()
+            if si_blk.get("passivity_enforced_silently") is True:
+                si_hard_reasons.append("passivity_enforced_silently=True")
+            if si_blk.get("aggressor_passive") is False:
+                si_hard_reasons.append("aggressor_passive=False")
+            if si_blk.get("hard_violation") is True:
+                si_hard_reasons.append("hard_violation=True")
+            if si_blk.get("exit_code") == 2:
+                si_hard_reasons.append("exit_code=2")
+            if raw_st == "HARD_VIOLATION":
+                si_hard_reasons.append("status=HARD_VIOLATION")
+            nf_hit = _find_non_finite_value(si_blk)
+            if nf_hit is not None:
+                si_hard_reasons.append(f"non-finite value ({nf_hit})")
+            for sv_key in (
+                "aggressor_max_singular_value",
+                "max_singular_value",
+                "passivity_sigma_max",
+                "sigma_max",
+            ):
+                sv_val, sv_err = _parse_optional_sv(si_blk, sv_key)
+                if sv_err is not None:
+                    si_hard_reasons.append(sv_err)
+                elif sv_val is not None and sv_val > 1.0 + 1e-3:
+                    si_hard_reasons.append(f"{sv_key}={sv_val:.6g} > 1.001 (non-passive)")
+            if si_hard_reasons:
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.si_pi_com",
+                        category="rfpack",
+                        tier=VerdictTier.HARD_VIOLATION,
+                        status=CheckStatus.FAIL,
+                        measured=1.0,
+                        limit=0.0,
+                        margin=-1.0,
+                        units="violations",
+                        provenance="RFPack v3 SI/PI COM & aggressor passivity axiom guard.",
+                        message=(
+                            "HARD_VIOLATION: si_pi_com rejected ("
+                            + "; ".join(si_hard_reasons)
+                            + ")."
+                        ),
+                        remediation_hint=(
+                            "Eliminate non-passive aggressors and never silently clamp passivity."
+                        ),
+                        details=si_blk,
+                    )
                 )
+            else:
+                st_enum = (
+                    CheckStatus.FAIL
+                    if raw_st == "FAIL"
+                    else CheckStatus.WARN
+                    if raw_st == "WARN"
+                    else CheckStatus.OUT_OF_SCOPE
+                    if raw_st == "OUT_OF_SCOPE"
+                    else CheckStatus.PASS
+                )
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.si_pi_com",
+                        category="rfpack",
+                        tier=VerdictTier.SPEC_ASSERTION,
+                        status=st_enum,
+                        message=f"Embedded si_pi_com status={raw_st}.",
+                        details=si_blk,
+                    )
+                )
+
+        hil_blk = payloads.get("hil_measurement")
+        if isinstance(hil_blk, dict):
+            report.metadata["hil_measurement"] = hil_blk
+            hil_hard_reasons: list[str] = []
+            hil_st = str(hil_blk.get("status") or "PASS").strip().upper()
+            if hil_blk.get("passivity_enforced_silently") is True:
+                hil_hard_reasons.append("passivity_enforced_silently=True")
+            if hil_blk.get("afr_passive_ok") is False:
+                hil_hard_reasons.append("afr_passive_ok=False")
+            if hil_blk.get("hard_violation") is True:
+                hil_hard_reasons.append("hard_violation=True")
+            if hil_blk.get("exit_code") == 2:
+                hil_hard_reasons.append("exit_code=2")
+            if hil_st == "HARD_VIOLATION":
+                hil_hard_reasons.append("status=HARD_VIOLATION")
+            nf_hil = _find_non_finite_value(hil_blk)
+            if nf_hil is not None:
+                hil_hard_reasons.append(f"non-finite value ({nf_hil})")
+            dut_passive = not (
+                hil_blk.get("passive") is False or hil_blk.get("dut_passive") is False
             )
+            for sv_key in (
+                "max_singular_value",
+                "passivity_sigma_max",
+                "afr_max_singular_value",
+                "sigma_max",
+            ):
+                sv_val, sv_err = _parse_optional_sv(hil_blk, sv_key)
+                if sv_err is not None:
+                    hil_hard_reasons.append(sv_err)
+                elif dut_passive and sv_val is not None and sv_val > 1.0 + 1e-3:
+                    hil_hard_reasons.append(f"{sv_key}={sv_val:.6g} > 1.001 (non-passive DUT)")
+            if hil_hard_reasons:
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.hil_measurement",
+                        category="rfpack",
+                        tier=VerdictTier.HARD_VIOLATION,
+                        status=CheckStatus.FAIL,
+                        measured=1.0,
+                        limit=0.0,
+                        margin=-1.0,
+                        units="violations",
+                        provenance="RFPack v3 HIL measurement integrity & passivity axiom guard.",
+                        message=(
+                            "HARD_VIOLATION: hil_measurement rejected ("
+                            + "; ".join(hil_hard_reasons)
+                            + ")."
+                        ),
+                        remediation_hint=(
+                            "Fix calibration/AFR fixture extraction; never silently clamp "
+                            "passivity on HIL measurements."
+                        ),
+                        details=hil_blk,
+                    )
+                )
+            else:
+                hil_enum = (
+                    CheckStatus.FAIL
+                    if hil_st == "FAIL"
+                    else CheckStatus.WARN
+                    if hil_st == "WARN"
+                    else CheckStatus.OUT_OF_SCOPE
+                    if hil_st == "OUT_OF_SCOPE"
+                    else CheckStatus.PASS
+                )
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.hil_measurement",
+                        category="rfpack",
+                        tier=VerdictTier.SPEC_ASSERTION,
+                        status=hil_enum,
+                        message=f"Embedded hil_measurement status={hil_st}.",
+                        details=hil_blk,
+                    )
+                )
+
+        ml_blk = payloads.get("merkle_lineage")
+        if isinstance(ml_blk, dict):
+            from rfauto_contract.checks.merkle_lineage import (
+                _extract_parent_roots,
+                compute_rfpack_merkle_root,
+            )
+
+            report.metadata["merkle_lineage"] = ml_blk
+            ml_hard_reasons: list[str] = []
+            ml_st = str(ml_blk.get("status") or "").strip().upper()
+            if ml_st == "HARD_VIOLATION":
+                ml_hard_reasons.append("status=HARD_VIOLATION")
+            if ml_blk.get("exit_code") == 2:
+                ml_hard_reasons.append("exit_code=2")
+            if ml_blk.get("verified") is False:
+                ml_hard_reasons.append("verified=False")
+            nf_ml = _find_non_finite_value(ml_blk)
+            if nf_ml is not None:
+                ml_hard_reasons.append(f"non-finite value ({nf_ml})")
+
+            computed_ml = compute_rfpack_merkle_root(src)
+            c_root = str(computed_ml["merkle_root"]).lower()
+            raw_decl = (
+                ml_blk.get("bundle_merkle_root")
+                or ml_blk.get("merkle_root")
+                or ml_blk.get("root_hash")
+            )
+            decl_root: str | None = None
+            if raw_decl is not None:
+                if not isinstance(raw_decl, str) or not raw_decl.strip():
+                    ml_hard_reasons.append(f"malformed declared merkle root: {raw_decl!r}")
+                else:
+                    decl_root = raw_decl.strip().lower()
+                    if decl_root != c_root:
+                        ml_hard_reasons.append(
+                            f"declared merkle root {decl_root[:12]}... != recomputed "
+                            f"{c_root[:12]}... (tampered bundle)"
+                        )
+            parent_roots = _extract_parent_roots(ml_blk)
+            if c_root in parent_roots or (decl_root is not None and decl_root in parent_roots):
+                ml_hard_reasons.append(f"self-loop detected in parent_roots ({c_root[:12]}...)")
+
+            if ml_hard_reasons:
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.merkle_lineage",
+                        category="rfpack",
+                        tier=VerdictTier.HARD_VIOLATION,
+                        status=CheckStatus.FAIL,
+                        measured=float(len(ml_hard_reasons)),
+                        limit=0.0,
+                        margin=float(-len(ml_hard_reasons)),
+                        units="violations",
+                        provenance="RFPack v3 single-bundle Merkle root & self-loop audit.",
+                        message=(
+                            "HARD_VIOLATION: merkle_lineage rejected ("
+                            + "; ".join(ml_hard_reasons)
+                            + ")."
+                        ),
+                        remediation_hint=(
+                            "Rebuild bundle from untampered artifacts and remove self-loops."
+                        ),
+                        details={
+                            **ml_blk,
+                            "computed_merkle_root": c_root,
+                            "declared_merkle_root": decl_root,
+                        },
+                    )
+                )
+            else:
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.merkle_lineage",
+                        category="rfpack",
+                        tier=VerdictTier.SPEC_ASSERTION,
+                        status=CheckStatus.PASS,
+                        measured=0.0,
+                        limit=0.0,
+                        margin=0.0,
+                        units="violations",
+                        provenance="RFPack v3 single-bundle Merkle root & self-loop audit.",
+                        message=(
+                            f"merkle_lineage self-check PASS (root={c_root[:12]}..., "
+                            f"parents={len(parent_roots)})."
+                        ),
+                        details={
+                            **ml_blk,
+                            "computed_merkle_root": c_root,
+                            "declared_merkle_root": decl_root,
+                        },
+                    )
+                )
 
         pdn_blk = payloads.get("pdn_signoff")
         if isinstance(pdn_blk, dict):

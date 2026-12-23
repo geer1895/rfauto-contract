@@ -138,7 +138,7 @@ print(report.overall_status.value, report.exit_code)
 
 ---
 
-## 可视化 Web 工作台（`v2.7.0`，零外网、中英双语）
+## 可视化 Web 工作台（`v2.8.0`，零外网、中英双语）
 
 纯原生 HTML/CSS/Canvas JS 构建（零外部 CDN 请求、严格离线 CSP 头），提供**深色仪器台（Bench Dark）**与**浅色工程纸（Lab Paper）**双主题、`ZH` / `EN` 实时切换和 6 步交互式新手引导。
 
@@ -198,7 +198,7 @@ print(report.overall_status.value, report.exit_code)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {2.7.0},
+  version = {2.8.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ print(report.overall_status.value, report.exit_code)
 
 ## 更新日志
 
-更新日志：本次 Q5 开篇版本（`v2.7.0`）新增流片/投板前终审签核门规则引擎（`checks/tapeout_gate.py`），聚合 8 大工程支柱（B1–B62、GUM 蒙特卡洛/良率、PDN、热弹 Ruze、微放电、IPC-2581/Gerber X3 DRC、非篡改锁、`merkle_lineage`）签发防篡改 §15.1 `tapeout_certificate.json`（任何公理违约、缺锁/锁失配、血缘篡改或伪造签发硬返 `exit_code == 2`），将防伪造校验挂接至 `ContractRunner.run_rfpack` 与零 CDN `.rfproof` HTML 报告并新增 `rfauto-contract tapeout-signoff` CLI；以及对于 Agent 技能卡、CI 模板、版本号与双语文档实现了同步更改（保持 62 条 SymPy 已证规则、26 项指标、27 条 Pareto 曲线、12 个只读 MCP 工具、可选 `[smt]` 扩展、零 CDN 与零 PyPI 铁律不变）。目前版本 v2.7.0。
+更新日志：本次 Q5 红队加固版本（`v2.8.0`）补堵了 `ContractRunner.run_rfpack()` 中 3 处载荷核验缺口——新增 `rfpack.hil_measurement` 无源性与完整性硬拦截、`rfpack.merkle_lineage` 单包根哈希独立复算与自环拦截、以及 `rfpack.si_pi_com` 对非无源干扰源/静默无源强制/非有限数值的深度拦截（一律不可旁路 `HARD_VIOLATION exit_code == 2`）——收紧 `formal_proof` 逻辑矛盾校验，使 Loop Bench v5.x 内置演示包生成真实 Merkle 根，新增覆盖全部 10 大超级闭环的红队渗透测试套件（`tests/unit/test_w20_superloops_redteam.py`）；以及对于 Agent 技能卡、CI 模板、版本号与双语文档实现了同步更改（保持 62 条 SymPy 已证规则、26 项指标、27 条 Pareto 曲线、12 个只读 MCP 工具 + 2 资源、可选 `[smt]` 扩展、零 CDN 与零 PyPI 铁律不变）。目前版本 v2.8.0。

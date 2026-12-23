@@ -1,4 +1,4 @@
-# 验证保真度、适用域与已知盲区说明书（FIDELITY, v2.7.0 / Loop Bench v5.x）
+# 验证保真度、适用域与已知盲区说明书（FIDELITY, v2.8.0 / Loop Bench v5.x）
 
 借鉴开源硬件 CI 标杆项目的透明工程哲学，本文档如实披露 `rfauto-contract` 中全部 **62 条 `RF-Bounds` 规则（`52 core_rf` + `10 rf_system`）+ 27 条动态 Pareto 权衡曲线 + 26 项插件指标 + 取证/TDR/仲裁/统计良率/多物理场/量子签核模块**的验证等级、裁决层级、SymPy 符号证明覆盖、强制前置假设与已知盲区。核心信条：**宁可诚实返回 `OUT_OF_SCOPE`，绝不制造一起冤假错案。**
 
@@ -102,3 +102,4 @@
 | `rfpack.multiphysics_stress` / `rfpack.multipactor_margin` | `AXIOM_VERIFIED` | `Tier 1/2` | §15.1 `multiphysics_stress.json` / `multipactor_margin.json` | 击穿（`margin_db < 0`）、非有限或绝对零度以下硬返 `exit_code == 2` |
 | `rfpack.quantum_epr` | `AXIOM_VERIFIED` | `Tier 1/2` | §15.1 `quantum_epr.json` | 负 EPR / Foster 列和 `> 1` / 非有限硬返 `exit_code == 2` |
 | `services.self_test` (6 Controls) | `AXIOM_VERIFIED` | `Gate` | 无需外部样本 | 覆盖无源虚增、反对称非互易、合法直通、三端口幻想、隐蔽陷波与因果 RC |
+| `rfpack.si_pi_com` / `rfpack.hil_measurement` / `rfpack.merkle_lineage` | `AXIOM_VERIFIED` | `Tier 1` | §15.1 `.rfpack.zip v3` 载荷 | 深度拦截非无源干扰源/`passivity_enforced_silently=True`/`afr_passive_ok=False`/非有限值/伪造根哈希与自环（硬返 `exit_code == 2`） |

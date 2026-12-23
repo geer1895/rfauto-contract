@@ -138,7 +138,7 @@ print(report.overall_status.value, report.exit_code)
 
 ---
 
-## Visual Web Workbench (`v2.7.0`, Offline & Bilingual)
+## Visual Web Workbench (`v2.8.0`, Offline & Bilingual)
 
 Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers) with two themes (**Bench Dark** / **Lab Paper**), instant `ZH` / `EN` switching, and a 6-step interactive guide.
 
@@ -198,7 +198,7 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {2.7.0},
+  version = {2.8.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 
 ## Release Notes
 
-Release Notes: This Q5 kickoff release (`v2.7.0`) adds the Pre-Tapeout Final Signoff Gate rule engine (`checks/tapeout_gate.py`) aggregating 8 engineering pillars (B1–B62, GUM MC, PDN, thermo-elastic Ruze, multipactor, IPC-2581/Gerber X3 DRC, tamper lock, and `merkle_lineage`) to issue tamper-evident §15.1 `tapeout_certificate.json` (`HARD_VIOLATION exit_code == 2` on axiom breaches, missing required locks, lineage tampering, or forged approvals), wires anti-forgery verification into `ContractRunner.run_rfpack` and zero-CDN `.rfproof` HTML reports, adds the `rfauto-contract tapeout-signoff` CLI, and syncs Agent skills, CI templates, docs, and version metadata (keeping 62 SymPy-verified bounds, 26 metrics, 27 Pareto curves, 12 read-only MCP tools, optional `[smt]` extra, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v2.7.0`.
+Release Notes: This Q5 red-team hardening release (`v2.8.0`) closes 3 `ContractRunner.run_rfpack()` validation gaps—adding `rfpack.hil_measurement` passivity/integrity enforcement, single-bundle `rfpack.merkle_lineage` root recomputation and self-loop rejection, and deep `rfpack.si_pi_com` aggressor/non-finite/silent-clamping interception (all non-bypassable `HARD_VIOLATION exit_code == 2`)—tightens `formal_proof` contradiction checking, aligns built-in Loop Bench v5.x demo bundles with authentic Merkle roots, adds the 10 super-loops red-team penetration suite (`tests/unit/test_w20_superloops_redteam.py`), and syncs Agent skills, CI templates, docs, and version metadata (keeping 62 SymPy-verified bounds, 26 metrics, 27 Pareto curves, 12 read-only MCP tools + 2 resources, optional `[smt]` extra, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v2.8.0`.

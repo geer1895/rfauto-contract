@@ -160,7 +160,11 @@ def audit_merkle_lineage_chain(
         stage: str | None = None
         node_id: str | None = None
         if lineage_blk is not None:
-            raw_decl = lineage_blk.get("bundle_merkle_root") or lineage_blk.get("root_hash")
+            raw_decl = (
+                lineage_blk.get("bundle_merkle_root")
+                or lineage_blk.get("merkle_root")
+                or lineage_blk.get("root_hash")
+            )
             if isinstance(raw_decl, str) and raw_decl.strip():
                 declared_root = raw_decl.strip().lower()
             parent_roots = _extract_parent_roots(lineage_blk)
@@ -185,7 +189,7 @@ def audit_merkle_lineage_chain(
                 )
                 node_violations.append(msg)
                 violations.append(msg)
-        if c_root in parent_roots:
+        if c_root in parent_roots or (declared_root is not None and declared_root in parent_roots):
             msg = f"{p.name}: self-loop detected in parent_roots ({c_root[:12]}...)."
             node_violations.append(msg)
             violations.append(msg)
