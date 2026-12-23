@@ -71,3 +71,10 @@
 | `bounds.mimo_meg_trp_conservation` (B45) | `HARD_VIOLATION` | `Tier-1` | 无源天线 $\text{TRP} \le P_{\text{in}}$ ($\eta_{\text{rad}} \le 1$) | 有源集成阵列须关闭无源前提；MEG 假设均匀各向同性散射场 |
 | `bounds.ruze_surface_error_loss` (B46) | `CONDITIONAL_BOUND` | `Tier-2` | 不相关高斯随机表面 RMS 误差 | 相关系统性变形（如重力下垂）不满足 Ruze 指数衰减假设 |
 | `checks.fixture.*` (1x-Reflect / 4N / 12-term) | `HARD_VIOLATION` / `CONDITIONAL_BOUND` | `Tier-1/2` | 源数据只读，严格 $\ge 8$ 升序频点 | TRL 线长相移接近 $0^\circ/180^\circ$ 时诚实告警奇异频点，永不静默钳制无源性 |
+| `bounds.pa_finite_knee_class_f_e_j` (B47) | `HARD_VIOLATION` / `CONDITIONAL_BOUND` | `Tier-1/2` | 有限拐点 $V_k/V_{dd} \in [0, 1)$ 与谐波控制阶数 | 声称 $\eta > 100\%$ 硬返 `HARD_VIOLATION`；未计入寄生电容软开关损耗 |
+| `bounds.chireix_outphasing_efficiency` (B48) | `CONDITIONAL_BOUND` | `Tier-2` | 等包络双支路异相合成与补偿角 $\theta_c$ | 支路隔离度不足或非理想合路器损耗会进一步降低实测效率 |
+| `bounds.hajimiri_lee_isf_phase_noise` (B49) | `CONDITIONAL_BOUND` | `Tier-2` | LTV ISF 模型与谐振电荷 $q_{\max}$ | 大信号强非线性压摆率突变需结合 HB/PSS 精细核验 |
+| `bounds.pll_integrated_jitter_bound` (B50) | `CONDITIONAL_BOUND` | `Tier-2` | 一阶环路分段噪声模型 | 杂散、电源抑制与二/三阶阻尼峰可抬高积分抖动 |
+| `bounds.radar_isac_range_doppler_crlb` (B51) | `CONDITIONAL_BOUND` | `Tier-2` | 平坦谱 AWGN 单目标 | 低 SNR 门限区存在模糊函数旁瓣偏离 CRLB |
+| `bounds.isac_angle_sensing_comm_tradeoff` (B52) | `CONDITIONAL_BOUND` | `Tier-2` | 窄带 ULA AWGN 与功率分配 $\alpha$ | 未计入多径相干源与互耦阵元方向图畸变 |
+| `checks.xparam.*` / `checks.loadpull.*` | `HARD_VIOLATION` | `Tier-1` | 源 `.xnp`/`.lp` 只读且计算 `source_sha256` | 多谐波能量不守恒、$\text{PAE}>100\%$ 或被动调谐器 $|\Gamma_L|>1$ 硬返 `exit_code == 2` |

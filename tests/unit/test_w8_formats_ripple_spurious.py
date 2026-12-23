@@ -311,7 +311,7 @@ def test_w8_spurious_plan_and_cli() -> None:
 
 
 def test_w8_version_skill_mirrors_and_no_windows_paths() -> None:
-    assert __version__ == "1.8.0"
+    assert __version__ == "1.9.0"
     s1 = (REPO_ROOT / "skills" / "rfauto-contract" / "SKILL.md").read_bytes()
     s2 = (REPO_ROOT / ".agents" / "skills" / "rfauto-contract" / "SKILL.md").read_bytes()
     assert s1 == s2

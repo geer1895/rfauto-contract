@@ -205,8 +205,8 @@ def test_w9_bounds_b41_to_b46_sympy_and_hard_violations() -> None:
     base = Path.cwd()
     # Catalog invariants: 46 total = 36 core_rf + 10 rf_system, 26 metrics.
     cat = RuleCatalogService().summary()
-    assert cat["bounds_count"] == 46
-    assert cat["core_rf_count"] == 36
+    assert cat["bounds_count"] == 52
+    assert cat["core_rf_count"] == 42
     assert cat["rf_system_count"] == 10
     assert cat["metrics_count"] == 26
 
@@ -320,11 +320,11 @@ def test_w9_bounds_b41_to_b46_sympy_and_hard_violations() -> None:
 
 
 def test_w9_ui_polish_version_and_hygiene() -> None:
-    assert __version__ == "1.8.0"
+    assert __version__ == "1.9.0"
     idx_html = (REPO_ROOT / "src/rfauto_contract/web/static/index.html").read_text(encoding="utf-8")
     assert "v2.0.0" not in idx_html
     assert 'id="footVer"' in idx_html
-    assert "v1.8.0" in idx_html
+    assert "v1.9.0" in idx_html
 
     css = (REPO_ROOT / "src/rfauto_contract/web/static/components.css").read_text(encoding="utf-8")
     assert ".is-theme-switching" in css

@@ -198,7 +198,7 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {1.8.0},
+  version = {1.9.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 
 ## Release Notes
 
-Release Notes: This release adds IEEE Std 370 1x-Reflect, 4N, and TRL/SOLT/ECal 12-term error-box forensics (`checks/fixture_forensics.py`), SARIF 2.1.0 relative POSIX `locations` and deterministic SHA-256 `partialFingerprints` (`reporters/sarif_reporter.py`), GIL-free `ProcessPoolExecutor` batch diagnosis (`engine/batch.py`), and 6 SymPy-verified physical bound rules B41–B46 (`bounds/array_mimo_ruze.py`: `40 → 46`, `36 core_rf + 10 rf_system`, enforcing `exit_code == 2` on passive `TRP > P_in`); optimizes Web Workbench theme switching (atomic `.is-theme-switching` eliminating grey contrast flicker) and clears stale `v2.0.0` footer strings with live `/api/health` version binding; and syncs docs, Agent skills, and version metadata (keeping 26 metrics, 10 MCP tools, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v1.8.0`.
+Release Notes: This release adds 6 SymPy-verified physical bound rules B47–B52 (`bounds/pa_phase_isac.py`: `46 → 52`, `42 core_rf + 10 rf_system`, covering finite-knee PA Class-F/F⁻¹/E/J, Chireix outphasing, Hajimiri-Lee ISF phase noise, PLL jitter, and radar/ISAC CRLB) and read-only nonlinear X-parameter `.xnp` / Load-Pull parsing & forensics (`io/xparam_xnp.py`, `checks/xparam_forensics.py`, enforcing `exit_code == 2` on energy-conservation violations and passive `|Gamma_L| > 1`, plus `.rfpack.zip v3` `xparam_nonlinear` validation); and syncs UI strings, Agent skills, docs, and version metadata (keeping 26 metrics, 10 MCP tools, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v1.9.0`.

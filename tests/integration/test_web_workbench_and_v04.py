@@ -19,12 +19,12 @@ DATASET_DIR = Path(__file__).resolve().parents[2] / "datasets" / "real_world"
 def test_web_api_all_endpoints_and_security() -> None:
     code, _, body = handle_api_request("GET", "/api/health", "", b"", DATASET_DIR)
     assert code == 200
-    assert json.loads(body)["version"] == "1.8.0"
+    assert json.loads(body)["version"] == "1.9.0"
 
     code, _, body = handle_api_request("GET", "/api/catalog", "", b"", DATASET_DIR)
     cat = json.loads(body)
     assert code == 200
-    assert cat["bounds_count"] == 46
+    assert cat["bounds_count"] == 52
     assert cat["pareto_count"] == 27
     assert cat["metrics_count"] >= 26
 
@@ -351,7 +351,7 @@ def test_cli_rules_batch_diagnose_and_html_v2_offline(tmp_path: Path) -> None:
     r_rules = runner.invoke(app, ["rules", "--json"])
     assert r_rules.exit_code == 0
     cat = json.loads(r_rules.stdout)
-    assert cat["bounds_count"] == 46
+    assert cat["bounds_count"] == 52
     assert cat["metrics_count"] >= 26
 
     ex_dir = Path(__file__).resolve().parents[2] / "examples" / "active_lna_small_signal" / "data"

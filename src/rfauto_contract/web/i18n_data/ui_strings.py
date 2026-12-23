@@ -19,8 +19,8 @@ I18N: dict[str, dict[str, str]] = {
     "nav_contract": {"zh": "契约", "en": "Contract"},
     # Topbar
     "search_ph": {
-        "zh": "搜索 2,580+ 样本、46 条规则、术语…",
-        "en": "Search 2,580+ files, 46 rules…",
+        "zh": "搜索 2,580+ 样本、52 条规则、术语…",
+        "en": "Search 2,580+ files, 52 rules…",
     },
     "search_empty": {"zh": "没有找到匹配项", "en": "No matching items"},
     "search_grp_ds": {"zh": "样本文件", "en": "Datasets"},
@@ -60,12 +60,12 @@ I18N: dict[str, dict[str, str]] = {
         "en": "Live passivity/reciprocity/causality LEDs, markers, and offline exports.",
     },
     "guide_s5_t": {
-        "zh": "5. 46 条物理极限与 27 条权衡曲线",
-        "en": "5. 46 Bounds & 27 Pareto Curves",
+        "zh": "5. 52 条物理极限与 27 条权衡曲线",
+        "en": "5. 52 Bounds & 27 Pareto Curves",
     },
     "guide_s5_d": {
-        "zh": "左侧检索全部 46 条规则，右侧动态绘制 Pareto 曲线与级联链路瀑布图。",
-        "en": "Browse all 46 rules with live Pareto curves and cascade waterfall plots.",
+        "zh": "左侧检索全部 52 条规则，右侧动态绘制 Pareto 曲线与级联链路瀑布图。",
+        "en": "Browse all 52 rules with live Pareto curves and cascade waterfall plots.",
     },
     "guide_s6_t": {
         "zh": "6. 2,581 样本库、YAML 契约与裁判自检",
@@ -79,11 +79,11 @@ I18N: dict[str, dict[str, str]] = {
     "home_title": {"zh": "精密射频物理契约检验台", "en": "Precision RF Contract Bench"},
     "home_desc": {
         "zh": (
-            "离线体检 Touchstone 波形、仿真前预审 46 条物理极限、"
+            "离线体检 Touchstone 波形、仿真前预审 52 条物理极限、"
             "跨求解器插值对齐、2,580+ 分层样本库与声明式 YAML 规格核验（全程只读）。"
         ),
         "en": (
-            "Offline S-parameter forensics, 46 pre-solve physics bounds, "
+            "Offline S-parameter forensics, 52 pre-solve physics bounds, "
             "cross-solver alignment, 2,580+ datasets, and declarative YAML spec checks."
         ),
     },
@@ -183,8 +183,8 @@ I18N: dict[str, dict[str, str]] = {
     # Bounds workspace
     "bounds_title": {"zh": "物理极限速算", "en": "Physics Bounds"},
     "bounds_desc": {
-        "zh": "46 条 SymPy 核验规则全部预置示例，含 27 条权衡曲线与级联链路瀑布图。",
-        "en": "46 SymPy-verified bounds, 27 live Pareto curves, and RF cascade waterfall.",
+        "zh": "52 条 SymPy 核验规则全部预置示例，含 27 条权衡曲线与级联链路瀑布图。",
+        "en": "52 SymPy-verified bounds, 27 live Pareto curves, and RF cascade waterfall.",
     },
     "bounds_search_ph": {"zh": "筛选规则…", "en": "Filter rules…"},
     "dom_all": {"zh": "全部", "en": "All"},
@@ -367,7 +367,7 @@ I18N: dict[str, dict[str, str]] = {
     "glossary_title": {"zh": "射频术语白话说明", "en": "Plain-Language RF Glossary"},
     "glossary_ph": {"zh": "筛选术语…", "en": "Filter terms…"},
     "foot_brand": {"zh": "rfauto · Contract", "en": "rfauto · Contract"},
-    "foot_ver": {"zh": "v1.8.0 · Bench Dark / Lab Paper", "en": "v1.8.0 · Bench Dark / Lab Paper"},
+    "foot_ver": {"zh": "v1.9.0 · Bench Dark / Lab Paper", "en": "v1.9.0 · Bench Dark / Lab Paper"},
     "foot_note": {
         "zh": "零求解器耦合 · 零外网依赖 · 只读安全 · Ctrl+K 搜索",
         "en": "Zero-Solver · Zero-CDN · Read-Only · Ctrl+K Search",
@@ -385,11 +385,11 @@ I18N: dict[str, dict[str, str]] = {
     "guide_card_lead": {
         "zh": (
             "rfauto · Contract 是面向微波与射频工程师的只读物理契约检验台："
-            "无需安装 HFSS/ADS 即可体检 Touchstone 波形、预审 46 条物理极限与核验 YAML 规格。"
+            "无需安装 HFSS/ADS 即可体检 Touchstone 波形、预审 52 条物理极限与核验 YAML 规格。"
         ),
         "en": (
             "rfauto · Contract is a read-only RF physics contract verifier: "
-            "inspect Touchstone sweeps, screen 46 physics bounds, and verify YAML specs offline."
+            "inspect Touchstone sweeps, screen 52 physics bounds, and verify YAML specs offline."
         ),
     },
     "guide_card_s1": {
@@ -399,9 +399,9 @@ I18N: dict[str, dict[str, str]] = {
     "guide_card_s2": {
         "zh": (
             "进入「① 体检」查看记忆迹线叠加、Smith 探针、S 矩阵网格与根因建议，"
-            "或在「② 极限」预审 46 条规则。"
+            "或在「② 极限」预审 52 条规则。"
         ),
-        "en": "Open ① Inspect for memory trace, Smith probe & S-matrix, or ② Bounds for 46 rules.",
+        "en": "Open ① Inspect for memory trace, Smith probe & S-matrix, or ② Bounds for 52 rules.",
     },
     "guide_card_s3": {
         "zh": "用「③ 对比」对齐双文件残差，用「④ 契约」检索 2,580+ 样本并跑 6 项裁判自检。",
@@ -625,9 +625,9 @@ I18N: dict[str, dict[str, str]] = {
         "en": "Feasibility Polytope & Chebyshev Ball",
     },
     "poly_desc": {
-        "zh": "联合 46 条 SymPy 物理极限构建保守半空间，求解最大内接球并复核零误报。",
+        "zh": "联合 52 条 SymPy 物理极限构建保守半空间，求解最大内接球并复核零误报。",
         "en": (
-            "Synthesizes conservative half-spaces across all 46 SymPy bounds with "
+            "Synthesizes conservative half-spaces across all 52 SymPy bounds with "
             "max inscribed Chebyshev ball and zero-FP back-check."
         ),
     },
@@ -643,16 +643,16 @@ I18N: dict[str, dict[str, str]] = {
     "poly_lbl_loss": {"zh": "插损预算 (dB)", "en": "Loss Budget (dB)"},
     "poly_kpi_r": {"zh": "最大内接球半径", "en": "Chebyshev Radius"},
     "poly_kpi_hs": {"zh": "保守半空间数", "en": "Half-Spaces"},
-    "poly_kpi_bv": {"zh": "46 规则复核", "en": "46-Bound Check"},
+    "poly_kpi_bv": {"zh": "52 规则复核", "en": "52-Bound Check"},
     "poly_kpi_fp": {"zh": "误报数", "en": "False Positives"},
     "tip_polytope": {
         "zh": (
             "Chebyshev 球：可行域多胞体内能容纳的最大内接球，球心距离全部保守边界最远；"
-            "所有球心与顶点均回代 46 条原始规则复核。"
+            "所有球心与顶点均回代 52 条原始规则复核。"
         ),
         "en": (
             "Chebyshev Ball: largest inscribed ball inside the conservative polytope; "
-            "center and slice vertices are back-checked against all 46 bounds."
+            "center and slice vertices are back-checked against all 52 bounds."
         ),
     },
     "cnt_tab_rfpack": {"zh": "RFPack v2 证据包", "en": "RFPack v2 Bundle"},

@@ -2,6 +2,14 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [1.9.0] - 2026-12-23
+
+### Added
+- **6 New SymPy-Verified RF Bounds B47–B52 (`bounds/pa_phase_isac.py`, `46 → 52`: `42 core_rf + 10 rf_system`, `26 metrics`, `C-190CT-1`)**:
+  - `pa_finite_knee_class_f_e_j` (Class-B/J/F/F⁻¹/E with finite knee; `> 100%` → `HARD_VIOLATION` `exit_code == 2`), `chireix_outphasing_efficiency`, `hajimiri_lee_isf_phase_noise`, `pll_integrated_jitter_bound`, `radar_isac_range_doppler_crlb`, and `isac_angle_sensing_comm_tradeoff`.
+- **Read-Only Nonlinear X-Parameter `.xnp` & Load-Pull Forensics (`io/xparam_xnp.py`, `checks/xparam_forensics.py`)**:
+  - Parses harmonic waves + `X(F/S/T)` + Load-Pull tables with `source_sha256` and zero mutation; enforces multi-harmonic energy conservation & `PAE <= 100%` (`HARD_VIOLATION`, `exit_code == 2`), distinguishes passive tuner `|Gamma_L| > 1` (`HARD_VIOLATION`) from active injection (`WARN`), and validates optional `.rfpack.zip v3` `xparam_nonlinear` payloads inside `ContractRunner.run_rfpack`.
+
 ## [1.8.0] - 2026-12-23
 
 ### Added

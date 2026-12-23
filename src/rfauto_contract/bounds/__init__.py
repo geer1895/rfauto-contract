@@ -1,4 +1,4 @@
-"""Pre-flight RF-Bounds theoretical feasibility oracle (46 rules, Assumptions-as-Code)."""
+"""Pre-flight RF-Bounds theoretical feasibility oracle (52 rules, Assumptions-as-Code)."""
 
 from rfauto_contract.bounds.active_two_port import ActiveTwoPortRule, compute_two_port_invariants
 from rfauto_contract.bounds.adc_enob import AdcEnobJitterRule, compute_adc_enob_ceiling
@@ -122,6 +122,20 @@ from rfauto_contract.bounds.p1db_iip3 import (
 from rfauto_contract.bounds.pa_efficiency import (
     PaEfficiencyRule,
     compute_pa_drain_efficiency_ceiling,
+)
+from rfauto_contract.bounds.pa_phase_isac import (
+    ChireixOutphasingRule,
+    HajimiriLeeIsfRule,
+    IsacAngleSensingCommRule,
+    PaFiniteKneeRule,
+    PllIntegratedJitterRule,
+    RadarIsacRangeDopplerCrlbRule,
+    compute_chireix_efficiency,
+    compute_hajimiri_lee_pn_dbc_hz,
+    compute_pa_finite_knee_efficiency,
+    compute_pll_integrated_jitter_s,
+    compute_radar_crlb,
+    compute_ula_angle_crlb_rad,
 )
 from rfauto_contract.bounds.pa_thermal import PaThermalJunctionRule, compute_pa_junction_temp_c
 from rfauto_contract.bounds.phase_noise_jitter import (
@@ -271,6 +285,18 @@ __all__ = [
     "compute_ruze_gain_loss_db",
     "compute_ruze_max_sigma_rms_m",
     "compute_wheeler_grating_free_spacing_m",
+    "ChireixOutphasingRule",
+    "HajimiriLeeIsfRule",
+    "IsacAngleSensingCommRule",
+    "PaFiniteKneeRule",
+    "PllIntegratedJitterRule",
+    "RadarIsacRangeDopplerCrlbRule",
+    "compute_chireix_efficiency",
+    "compute_hajimiri_lee_pn_dbc_hz",
+    "compute_pa_finite_knee_efficiency",
+    "compute_pll_integrated_jitter_s",
+    "compute_radar_crlb",
+    "compute_ula_angle_crlb_rad",
     "solve_tm0_surface_wave_beta_k0",
     "ArrayScanBlindnessFloquetRule",
     "HannanElementGainRule",

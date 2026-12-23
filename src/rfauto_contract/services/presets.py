@@ -417,4 +417,73 @@ BOUND_PRESETS: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
         {"passive": True, "reciprocal": True, "num_ports": 1, "topology_class": "antenna"},
         {"sigma_rms": "0.25 mm", "freq": "10 GHz", "max_loss_db": 0.5},
     ),
+    # v1.9.0 (W10) additions (B47-B52)
+    "pa_finite_knee_class_f_e_j": (
+        {"passive": False, "reciprocal": False, "num_ports": 2, "topology_class": "pa"},
+        {
+            "pa_class": "class_f",
+            "vk_over_vdd": 0.1,
+            "harmonic_order": 3,
+            "ron_over_rl": 0.0,
+            "claimed_efficiency": 0.72,
+        },
+    ),
+    "chireix_outphasing_efficiency": (
+        {"passive": False, "reciprocal": False, "num_ports": 2, "topology_class": "pa"},
+        {
+            "obo_db": 6.0,
+            "theta_comp_deg": 30.0,
+            "vk_over_vdd": 0.1,
+            "claimed_efficiency": 0.50,
+        },
+    ),
+    "hajimiri_lee_isf_phase_noise": (
+        {"passive": False, "reciprocal": False, "num_ports": 1},
+        {
+            "offset": "1 MHz",
+            "gamma_rms": 0.5,
+            "q_max_c": 1.0e-12,
+            "i_n2_a2_per_hz": 1.0e-22,
+            "c0_dc": 0.1,
+            "f_flicker": "100 kHz",
+            "target_pn_dbc_hz": -125.0,
+        },
+    ),
+    "pll_integrated_jitter_bound": (
+        {"passive": False, "reciprocal": False, "num_ports": 1},
+        {
+            "f_carrier": "10 GHz",
+            "f_low": "10 kHz",
+            "f_high": "10 MHz",
+            "inband_pn_dbc_hz": -100.0,
+            "loop_bw": "500 kHz",
+            "vco_pn_1mhz_dbc_hz": -115.0,
+            "p_dc_mw": 20.0,
+            "max_jitter": "500 fs",
+        },
+    ),
+    "radar_isac_range_doppler_crlb": (
+        {"passive": False, "reciprocal": False, "num_ports": 1},
+        {
+            "bandwidth": "100 MHz",
+            "t_coh": "1 ms",
+            "freq": "77 GHz",
+            "snr_db": 15.0,
+            "target_range_std": "0.1 m",
+            "target_vel_std_mps": 0.5,
+        },
+    ),
+    "isac_angle_sensing_comm_tradeoff": (
+        {"passive": False, "reciprocal": False, "num_ports": 1},
+        {
+            "n_ant": 8,
+            "element_spacing": "5 mm",
+            "freq": "28 GHz",
+            "snr_db": 15.0,
+            "theta_deg": 0.0,
+            "alpha_comm": 0.5,
+            "bandwidth": "100 MHz",
+            "target_angle_std_deg": 2.0,
+        },
+    ),
 }

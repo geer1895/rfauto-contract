@@ -1,4 +1,4 @@
-"""Registry and dispatcher for all 46 pre-flight RF-Bounds theoretical feasibility rules."""
+"""Registry and dispatcher for all 52 pre-flight RF-Bounds theoretical feasibility rules."""
 
 from __future__ import annotations
 
@@ -43,6 +43,14 @@ from rfauto_contract.bounds.nevanlinna_pick import NevanlinnaPickRule
 from rfauto_contract.bounds.noise_circles import NoiseCirclesMatchRule
 from rfauto_contract.bounds.p1db_iip3 import P1dbIip3CubicRule
 from rfauto_contract.bounds.pa_efficiency import PaEfficiencyRule
+from rfauto_contract.bounds.pa_phase_isac import (
+    ChireixOutphasingRule,
+    HajimiriLeeIsfRule,
+    IsacAngleSensingCommRule,
+    PaFiniteKneeRule,
+    PllIntegratedJitterRule,
+    RadarIsacRangeDopplerCrlbRule,
+)
 from rfauto_contract.bounds.pa_thermal import PaThermalJunctionRule
 from rfauto_contract.bounds.phase_noise_jitter import PhaseNoiseLeesonJitterRule
 from rfauto_contract.bounds.power_breakdown import PowerHandlingBreakdownRule
@@ -133,7 +141,7 @@ class BoundRegistry:
 
 
 def create_default_bound_registry() -> BoundRegistry:
-    """Create a BoundRegistry pre-populated with all 46 built-in RF-Bounds rules."""
+    """Create a BoundRegistry pre-populated with all 52 built-in RF-Bounds rules."""
     registry = BoundRegistry()
     registry.register(LosslessReciprocal3PortRule(), "lossless_3port", "three_port_axiom")
     registry.register(BodeFanoCanonicalRule(), "bode_fano")
@@ -183,4 +191,11 @@ def create_default_bound_registry() -> BoundRegistry:
     registry.register(MimoEcc3dPatternRule(), "mimo_ecc_3d", "ecc_3d")
     registry.register(MimoMegTrpConservationRule(), "mimo_meg_trp", "trp_conservation")
     registry.register(RuzeSurfaceErrorLossRule(), "ruze_loss", "ruze_surface_error")
+    # v1.9.0 (W10) additions (B47-B52)
+    registry.register(PaFiniteKneeRule(), "pa_finite_knee", "class_f_e_j")
+    registry.register(ChireixOutphasingRule(), "chireix", "outphasing_eff")
+    registry.register(HajimiriLeeIsfRule(), "isf_phase_noise", "hajimiri_lee")
+    registry.register(PllIntegratedJitterRule(), "pll_jitter", "jitter_fom")
+    registry.register(RadarIsacRangeDopplerCrlbRule(), "isac_crlb", "range_doppler_crlb")
+    registry.register(IsacAngleSensingCommRule(), "isac_angle", "sensing_comm_pareto")
     return registry

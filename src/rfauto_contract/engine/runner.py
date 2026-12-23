@@ -710,6 +710,13 @@ class ContractRunner:
                     )
                 )
 
+        xp_blk = payloads.get("xparam_nonlinear")
+        if isinstance(xp_blk, dict):
+            from rfauto_contract.checks.xparam_forensics import check_xparam_rfpack_payload
+
+            report.metadata["xparam_nonlinear"] = xp_blk
+            payload_checks.append(check_xparam_rfpack_payload(xp_blk))
+
         if payload_checks:
             merged_results = [*report.results, *payload_checks]
             meta_keep = dict(report.metadata)

@@ -1,4 +1,4 @@
-/* rfauto · Contract v1.8.0 — Modular Loop Bench Orchestrator */
+/* rfauto · Contract v1.9.0 — Modular Loop Bench Orchestrator */
 
 import { getJson, postJson } from "./api.js";
 import { exportSvgStandalone } from "./bench_tools.js";

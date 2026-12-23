@@ -1,4 +1,4 @@
-"""Bilingual rule labels & typed interactive form schemas for all 46 RF-Bounds rules."""
+"""Bilingual rule labels & typed interactive form schemas for all 52 RF-Bounds rules."""
 
 from __future__ import annotations
 
@@ -189,6 +189,30 @@ RULE_LABELS: dict[str, dict[str, str]] = {
     "ruze_surface_error_loss": {
         "zh": "Ruze 反射面误差增益损耗界",
         "en": "Ruze Surface-Error Gain Loss",
+    },
+    "pa_finite_knee_class_f_e_j": {
+        "zh": "有限拐点功放效率界（F/F⁻¹/E/J）",
+        "en": "Finite-Knee PA Efficiency (F/F⁻¹/E/J)",
+    },
+    "chireix_outphasing_efficiency": {
+        "zh": "Chireix 异相功放回退效率界",
+        "en": "Chireix Outphasing Efficiency Bound",
+    },
+    "hajimiri_lee_isf_phase_noise": {
+        "zh": "Hajimiri-Lee ISF 振荡器相噪底限",
+        "en": "Hajimiri-Lee ISF Phase Noise Floor",
+    },
+    "pll_integrated_jitter_bound": {
+        "zh": "PLL 积分 RMS 抖动与 FoM 界",
+        "en": "PLL Integrated Jitter & FoM Bound",
+    },
+    "radar_isac_range_doppler_crlb": {
+        "zh": "雷达/ISAC 距离与速度 CRLB 下界",
+        "en": "Radar/ISAC Range-Doppler CRLB",
+    },
+    "isac_angle_sensing_comm_tradeoff": {
+        "zh": "ISAC 角度 CRLB 与通感帕累托界",
+        "en": "ISAC Angle CRLB & Comm Tradeoff",
     },
 }
 
@@ -686,5 +710,91 @@ RULE_FORMS: dict[str, list[dict[str, Any]]] = {
         {"key": "sigma_rms", "type": "text", "zh": "表面 RMS 误差", "en": "RMS Surface Error"},
         {"key": "freq", "type": "text", "zh": "工作频率", "en": "Frequency"},
         {"key": "max_loss_db", "type": "number", "zh": "允许损耗 (dB)", "en": "Max Loss (dB)"},
+    ],
+    "pa_finite_knee_class_f_e_j": [
+        {
+            "key": "pa_class",
+            "type": "select",
+            "zh": "功放类别",
+            "en": "PA Class",
+            "options": ["class_b", "class_j", "class_f", "class_f_inv", "class_e"],
+        },
+        {"key": "vk_over_vdd", "type": "number", "zh": "拐点压比 Vk/Vdd", "en": "Vk/Vdd"},
+        {"key": "harmonic_order", "type": "number", "zh": "谐波控制阶数", "en": "Harmonic Order"},
+        {"key": "ron_over_rl", "type": "number", "zh": "导通电阻比 Ron/RL", "en": "Ron/RL"},
+        {
+            "key": "claimed_efficiency",
+            "type": "number",
+            "zh": "声称漏极效率",
+            "en": "Claimed Efficiency",
+        },
+    ],
+    "chireix_outphasing_efficiency": [
+        {"key": "obo_db", "type": "number", "zh": "输出回退 OBO (dB)", "en": "OBO (dB)"},
+        {"key": "theta_comp_deg", "type": "number", "zh": "补偿角 θc (°)", "en": "Comp Angle (°)"},
+        {"key": "vk_over_vdd", "type": "number", "zh": "拐点压比 Vk/Vdd", "en": "Vk/Vdd"},
+        {
+            "key": "claimed_efficiency",
+            "type": "number",
+            "zh": "声称效率",
+            "en": "Claimed Efficiency",
+        },
+    ],
+    "hajimiri_lee_isf_phase_noise": [
+        {"key": "offset", "type": "text", "zh": "频偏 Δf", "en": "Offset Δf"},
+        {"key": "gamma_rms", "type": "number", "zh": "ISF RMS 值 Γrms", "en": "Γrms"},
+        {"key": "q_max_c", "type": "number", "zh": "谐振电荷 q_max (C)", "en": "q_max (C)"},
+        {"key": "i_n2_a2_per_hz", "type": "number", "zh": "噪声电流谱", "en": "i_n²/Δf"},
+        {
+            "key": "target_pn_dbc_hz",
+            "type": "number",
+            "zh": "目标相噪 (dBc/Hz)",
+            "en": "Target PN (dBc/Hz)",
+        },
+    ],
+    "pll_integrated_jitter_bound": [
+        {"key": "f_carrier", "type": "text", "zh": "载波频率", "en": "Carrier Freq"},
+        {"key": "f_low", "type": "text", "zh": "积分下限", "en": "Lower Freq"},
+        {"key": "f_high", "type": "text", "zh": "积分上限", "en": "Upper Freq"},
+        {
+            "key": "inband_pn_dbc_hz",
+            "type": "number",
+            "zh": "带内相噪 (dBc/Hz)",
+            "en": "In-band PN",
+        },
+        {"key": "loop_bw", "type": "text", "zh": "环路带宽", "en": "Loop BW"},
+        {
+            "key": "vco_pn_1mhz_dbc_hz",
+            "type": "number",
+            "zh": "VCO 1MHz 相噪",
+            "en": "VCO PN @1MHz",
+        },
+        {"key": "max_jitter", "type": "text", "zh": "允许最大抖动", "en": "Max Jitter"},
+    ],
+    "radar_isac_range_doppler_crlb": [
+        {"key": "bandwidth", "type": "text", "zh": "信号带宽 B", "en": "Bandwidth B"},
+        {"key": "t_coh", "type": "text", "zh": "相干积累时间", "en": "Coherent Time"},
+        {"key": "freq", "type": "text", "zh": "载波频率", "en": "Carrier Freq"},
+        {"key": "snr_db", "type": "number", "zh": "SNR (dB)", "en": "SNR (dB)"},
+        {"key": "target_range_std", "type": "text", "zh": "目标测距精度", "en": "Range Std"},
+        {
+            "key": "target_vel_std_mps",
+            "type": "number",
+            "zh": "目标测速精度 (m/s)",
+            "en": "Vel Std",
+        },
+    ],
+    "isac_angle_sensing_comm_tradeoff": [
+        {"key": "n_ant", "type": "number", "zh": "阵元数 N", "en": "Elements N"},
+        {"key": "element_spacing", "type": "text", "zh": "阵元间距 d", "en": "Spacing d"},
+        {"key": "freq", "type": "text", "zh": "工作频率", "en": "Frequency"},
+        {"key": "snr_db", "type": "number", "zh": "总 SNR (dB)", "en": "Total SNR (dB)"},
+        {"key": "alpha_comm", "type": "number", "zh": "通信功率占比 α", "en": "Comm Share α"},
+        {
+            "key": "target_angle_std_deg",
+            "type": "number",
+            "zh": "目标测角精度 (°)",
+            "en": "Angle Std (°)",
+        },
     ],
 }
