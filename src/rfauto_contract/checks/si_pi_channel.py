@@ -12,6 +12,7 @@ import ast
 import json
 import math
 import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -20,6 +21,7 @@ import numpy.typing as npt
 from pydantic import BaseModel, ConfigDict, Field
 from scipy.special import erfinv
 
+from rfauto_contract.checks.forensics import compute_2x2_sigma_max
 from rfauto_contract.checks.mask_assertions import compute_mixed_mode_s
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, NetworkData
@@ -281,6 +283,14 @@ class SiPiChannelSpec(BaseModel):
     seed: int = 42
     samples_per_ui: int = Field(default=32, ge=8, le=128)
     ami_file: str | None = None
+    # Wave W16 (C-240CT-1): optional joint EQ optimization & multi-aggressor crosstalk limits
+    optimize_eq: bool = False
+    ctle_grid_db: list[float] | None = None
+    ffe_pre1_grid: list[float] | None = None
+    ffe_post1_grid: list[float] | None = None
+    dfe_tap_limits_v: list[float] | None = None
+    max_icn_total_mv: float | None = Field(default=None, ge=0.0)
+    min_icr_nyq_db: float | None = None
 
 
 def _tokenize_sexpr(text: str) -> list[str]:
@@ -510,25 +520,356 @@ def _apply_ctle(
     return np.asarray(h_f * h_ctle, dtype=np.complex128)
 
 
+def _load_channel_network(
+    channel: NetworkData | str | Path,
+    *,
+    freqs_hz: npt.NDArray[np.float64] | None = None,
+) -> NetworkData:
+    if isinstance(channel, NetworkData):
+        return channel
+    p = Path(channel) if (isinstance(channel, Path) or "\n" not in str(channel)) else None
+    if p is not None and p.suffix.lower() in (".sp", ".subckt", ".cir", ".inc", ".spice"):
+        return parse_spice_subckt_to_network(p, freq_hz=freqs_hz)
+    if isinstance(channel, str) and ".subckt" in channel.lower():
+        return parse_spice_subckt_to_network(channel, freq_hz=freqs_hz)
+    return load_touchstone(channel)
+
+
+def _max_singular_value_network(net: NetworkData) -> float:
+    if not net.is_finite:
+        return float("nan")
+    if net.n_ports == 2:
+        sv = compute_2x2_sigma_max(net.s)
+        return float(np.max(sv))
+    sv_all = np.linalg.svd(net.s, compute_uv=False)
+    return float(np.max(sv_all))
+
+
+def _apply_3tap_ffe(
+    pulse: npt.NDArray[np.float64],
+    ffe_taps: Sequence[float],
+    spu: int,
+) -> npt.NDArray[np.float64]:
+    """Apply symmetric 3-tap [pre1, main, post1] or causal multi-tap Tx FFE."""
+    if len(ffe_taps) <= 1:
+        return pulse
+    out = np.zeros_like(pulse)
+    if len(ffe_taps) == 3 and ffe_taps[0] <= 0.0 and ffe_taps[1] > 0.0:
+        c_pre, c_main, c_post = float(ffe_taps[0]), float(ffe_taps[1]), float(ffe_taps[2])
+        out += c_main * pulse
+        if spu < pulse.size:
+            out[:-spu] += c_pre * pulse[spu:]
+            out[spu:] += c_post * pulse[:-spu]
+        return out
+    for k_t, tap in enumerate(ffe_taps):
+        if k_t == 0:
+            out += float(tap) * pulse
+        else:
+            sh = k_t * spu
+            if sh < pulse.size:
+                out[sh:] += float(tap) * pulse[:-sh]
+    return out
+
+
+def _dfe_limit_mv_for_tap(cfg: SiPiChannelSpec, tap_idx_1based: int) -> float:
+    if cfg.dfe_tap_limits_v and tap_idx_1based - 1 < len(cfg.dfe_tap_limits_v):
+        return max(0.0, float(cfg.dfe_tap_limits_v[tap_idx_1based - 1]) * 1000.0)
+    return max(0.0, float(cfg.dfe_max_tap_v) * 1000.0)
+
+
+def evaluate_multi_aggressor_crosstalk(
+    fext_channels: Sequence[NetworkData | str | Path] | None = None,
+    next_channels: Sequence[NetworkData | str | Path] | None = None,
+    *,
+    freq_hz: npt.NDArray[np.float64] | None = None,
+    bit_rate_gbps: float = 112.0,
+    modulation: Literal["nrz", "pam4"] = "pam4",
+    v_swing_v: float = 0.8,
+    rise_time_ps: float = 10.0,
+    ctle_boost_db: float = 0.0,
+    thru_nyq_mag_db: float | None = None,
+    passivity_tol: float = 1e-4,
+    differential: bool | None = None,
+    diff_pairs: list[tuple[int, int]] | None = None,
+) -> dict[str, Any]:
+    """Compute IEEE 802.3 uncorrelated power-sum FEXT/NEXT ICN & ICR with passivity guard."""
+    fext_list = list(fext_channels or [])
+    next_list = list(next_channels or [])
+    if not fext_list and not next_list:
+        return {
+            "hard_violation": False,
+            "n_fext": 0,
+            "n_next": 0,
+            "icn_fext_mv": 0.0,
+            "icn_next_mv": 0.0,
+            "icn_total_mv": 0.0,
+            "ps_fext_nyq_db": None,
+            "ps_next_nyq_db": None,
+            "ps_xtalk_nyq_db": None,
+            "icr_nyq_db": None,
+        }
+
+    f_baud_hz = bit_rate_gbps * (0.5 if modulation == "pam4" else 1.0) * 1e9
+    f_nyq_hz = 0.5 * f_baud_hz
+    half_amp_v = 0.5 * v_swing_v
+    sigma_x_sq = ((5.0 / 9.0) if modulation == "pam4" else 1.0) * (half_amp_v**2)
+    sigma_f = 0.35 / max(rise_time_ps * 1e-12, 1e-14)
+    pairs = diff_pairs if diff_pairs is not None else [(1, 2), (3, 4)]
+
+    def _accumulate(
+        items: list[NetworkData | str | Path], label: str
+    ) -> tuple[float, float, dict[str, Any] | None]:
+        var_sum = 0.0
+        ps_nyq_lin = 0.0
+        for idx, item in enumerate(items):
+            net = _load_channel_network(item, freqs_hz=freq_hz)
+            sv_max = _max_singular_value_network(net)
+            if not math.isfinite(sv_max) or sv_max > 1.0 + passivity_tol:
+                return (
+                    0.0,
+                    0.0,
+                    {
+                        "hard_violation": True,
+                        "exit_code": 2,
+                        "aggressor_kind": label,
+                        "aggressor_index": idx,
+                        "passivity_sigma_max": None if not math.isfinite(sv_max) else sv_max,
+                        "reason": (
+                            f"HARD_VIOLATION: {label} aggressor #{idx} violates passivity "
+                            f"(sigma_max={sv_max:.6g} > 1+{passivity_tol:g})."
+                        ),
+                    },
+                )
+            is_diff = (net.n_ports >= 4) if differential is None else differential
+            if is_diff and net.n_ports >= 4:
+                mm = compute_mixed_mode_s(net.s, pairs)
+                h_agg = np.asarray(mm[:, 1, 0], dtype=np.complex128)
+            else:
+                h_agg = np.asarray(net.s[:, 1, 0], dtype=np.complex128)
+
+            f_grid = np.linspace(
+                max(float(net.freq_hz[0]), 0.0),
+                min(float(net.freq_hz[-1]), f_baud_hz),
+                257,
+                dtype=np.float64,
+            )
+            mag_grid = np.interp(f_grid, net.freq_hz, np.abs(h_agg))
+            g_tx_sq = (
+                np.exp(-((f_grid / max(sigma_f, 1.0)) ** 2))
+                if rise_time_ps > 0.0
+                else np.ones_like(f_grid)
+            )
+            s_tx = (sigma_x_sq / max(f_baud_hz, 1.0)) * g_tx_sq
+            h_rx_sq = (
+                np.abs(
+                    _apply_ctle(
+                        f_grid,
+                        np.ones_like(f_grid, dtype=np.complex128),
+                        f_nyq_hz,
+                        ctle_boost_db,
+                    )
+                )
+                ** 2
+            )
+            var_sum += float(np.trapezoid(s_tx * (mag_grid**2) * h_rx_sq, f_grid))
+            mag_nyq = float(np.interp(f_nyq_hz, net.freq_hz, np.abs(h_agg)))
+            ps_nyq_lin += mag_nyq * mag_nyq
+        return var_sum, ps_nyq_lin, None
+
+    fext_var, fext_ps_lin, err = _accumulate(fext_list, "FEXT")
+    if err is not None:
+        return err
+    next_var, next_ps_lin, err = _accumulate(next_list, "NEXT")
+    if err is not None:
+        return err
+
+    icn_fext_mv = math.sqrt(max(0.0, fext_var)) * 1000.0
+    icn_next_mv = math.sqrt(max(0.0, next_var)) * 1000.0
+    icn_total_mv = math.sqrt(max(0.0, fext_var + next_var)) * 1000.0
+    ps_fext_db = (10.0 * math.log10(max(fext_ps_lin, 1e-30))) if fext_list else None
+    ps_next_db = (10.0 * math.log10(max(next_ps_lin, 1e-30))) if next_list else None
+    tot_ps_lin = fext_ps_lin + next_ps_lin
+    ps_xtalk_db = (10.0 * math.log10(max(tot_ps_lin, 1e-30))) if tot_ps_lin > 0.0 else None
+    icr_nyq_db = (
+        (thru_nyq_mag_db - ps_xtalk_db)
+        if (thru_nyq_mag_db is not None and ps_xtalk_db is not None)
+        else None
+    )
+    out: dict[str, Any] = {
+        "hard_violation": False,
+        "n_fext": len(fext_list),
+        "n_next": len(next_list),
+        "icn_fext_mv": round(icn_fext_mv, 6),
+        "icn_next_mv": round(icn_next_mv, 6),
+        "icn_total_mv": round(icn_total_mv, 6),
+        "ps_fext_nyq_db": round(ps_fext_db, 6) if ps_fext_db is not None else None,
+        "ps_next_nyq_db": round(ps_next_db, 6) if ps_next_db is not None else None,
+        "ps_xtalk_nyq_db": round(ps_xtalk_db, 6) if ps_xtalk_db is not None else None,
+        "icr_nyq_db": round(icr_nyq_db, 6) if icr_nyq_db is not None else None,
+    }
+    json.dumps(out, allow_nan=False)
+    return out
+
+
+def optimize_channel_equalizer(
+    channel: NetworkData | str | Path,
+    spec: SiPiChannelSpec | None = None,
+    *,
+    freqs_hz: npt.NDArray[np.float64] | None = None,
+    xtalk_rms_mv: float = 0.0,
+) -> dict[str, Any]:
+    """Deterministic joint CTLE + 3-tap Tx-FFE + clamped Rx-DFE equalizer optimizer."""
+    cfg = spec if spec is not None else SiPiChannelSpec()
+    net = _load_channel_network(channel, freqs_hz=freqs_hz)
+    h_raw, s_refl, _, _, _ = _extract_channel_transfer(net, cfg)
+    f_baud_gbps = cfg.bit_rate_gbps * (0.5 if cfg.modulation == "pam4" else 1.0)
+    f_nyq_hz = 0.5 * f_baud_gbps * 1e9
+    f_max_hz = float(net.freq_hz[-1])
+    erl_db = compute_effective_return_loss_db(
+        net.freq_hz,
+        s_refl,
+        baud_rate_gbaud=f_baud_gbps,
+        rise_time_ps=cfg.rise_time_ps,
+        der0=cfg.der0,
+        samples_per_ui=cfg.samples_per_ui,
+    )
+    ui_s = 1.0 / (f_baud_gbps * 1e9)
+    spu = cfg.samples_per_ui
+    dt = ui_s / spu
+    n_fft = 4096
+    f_grid = np.fft.rfftfreq(n_fft, d=dt)
+    f_in = net.freq_hz
+    half_amp_mv = 0.5 * cfg.v_swing_v * 1000.0
+    level_scale = (1.0 / 3.0) if cfg.modulation == "pam4" else 1.0
+    rx_psd_mv = math.sqrt(cfg.eta0_v2_per_ghz * (f_nyq_hz / 1e9)) * 1000.0
+    q_der = float(math.sqrt(2.0) * erfinv(max(0.0, min(0.999999, 1.0 - 2.0 * cfg.der0))))
+    if cfg.rise_time_ps > 0.0:
+        sigma_f = 0.35 / max(cfg.rise_time_ps * 1e-12, 1e-14)
+        g_tx = np.exp(-0.5 * (f_grid / max(sigma_f, 1.0)) ** 2)
+    else:
+        g_tx = np.ones_like(f_grid)
+    taper = np.where(
+        f_grid <= f_max_hz,
+        1.0,
+        np.exp(-0.5 * ((f_grid - f_max_hz) / max(0.15 * f_max_hz, 1.0)) ** 2),
+    )
+
+    def _base_pulse(boost_db: float) -> npt.NDArray[np.float64]:
+        h_eq = _apply_ctle(f_in, h_raw, f_nyq_hz, boost_db)
+        h_re = np.interp(f_grid, f_in, h_eq.real, left=float(h_eq[0].real), right=0.0)
+        h_im = np.interp(f_grid, f_in, h_eq.imag, left=0.0, right=0.0)
+        if float(f_in[0]) > 0.0:
+            lo_m = f_grid < float(f_in[0])
+            h_re[lo_m] = float(np.abs(h_eq[0])) * np.cos(
+                0.0 if h_eq[0].real >= 0 else math.pi
+            )
+            h_im[lo_m] = 0.0
+        h_im[0] = 0.0
+        imp = np.fft.irfft((h_re + 1j * h_im) * g_tx * taper, n=n_fft)
+        step = np.cumsum(imp)
+        step_del = np.concatenate([np.zeros(spu, dtype=np.float64), step[:-spu]])
+        return np.asarray((step - step_del) * half_amp_mv, dtype=np.float64)
+
+    def _score_candidate(
+        base_p: npt.NDArray[np.float64],
+        ffe: tuple[float, float, float],
+        n_dfe: int,
+    ) -> tuple[float, float, list[float]]:
+        p_eq = _apply_3tap_ffe(base_p, ffe, spu)
+        pk = int(np.argmax(np.abs(p_eq[: n_fft // 2])))
+        if p_eq[pk] < 0.0:
+            p_eq = -p_eq
+        main_mv = float(p_eq[pk])
+        dfe_used: list[float] = []
+        cursors: list[float] = []
+        for off in range(-12, 24):
+            if off == 0:
+                continue
+            idx = pk + off * spu
+            if idx < 0 or idx >= n_fft // 2:
+                continue
+            val = float(p_eq[idx])
+            if 0 < off <= n_dfe:
+                lim_mv = _dfe_limit_mv_for_tap(cfg, off)
+                cancel = math.copysign(min(abs(val), lim_mv), val)
+                dfe_used.append(round(cancel, 4))
+                val -= cancel
+            cursors.append(val)
+        isi_rms = math.sqrt(sum(c * c for c in cursors))
+        isi_worst = sum(abs(c) for c in cursors)
+        a_s = level_scale * main_mv
+        refl_mv = a_s * (10.0 ** (-erl_db / 20.0))
+        a_ni = math.sqrt(
+            (q_der * isi_rms * 0.5) ** 2
+            + (q_der * rx_psd_mv) ** 2
+            + (q_der * cfg.noise_rms_mv * 0.25) ** 2
+            + (q_der * xtalk_rms_mv) ** 2
+            + refl_mv**2
+            + 1e-18
+        )
+        com_val = 20.0 * math.log10(max(a_s, 1e-6) / a_ni)
+        pda_eye = max(0.0, 2.0 * (a_s - isi_worst - xtalk_rms_mv))
+        return com_val, pda_eye, dfe_used
+
+    ctle_grid = cfg.ctle_grid_db or [0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0]
+    pre1_grid = cfg.ffe_pre1_grid or [-0.15, -0.10, -0.05, 0.0]
+    post1_grid = cfg.ffe_post1_grid or [-0.25, -0.15, -0.08, 0.0]
+    n_dfe_opt = cfg.dfe_taps if cfg.dfe_taps > 0 else 0
+
+    base0 = _base_pulse(0.0)
+    com_no_eq, eye_no_eq, _ = _score_candidate(base0, (0.0, 1.0, 0.0), 0)
+
+    best_key = (-1e12, -1e12)
+    best_boost = 0.0
+    best_ffe: tuple[float, float, float] = (0.0, 1.0, 0.0)
+    best_dfe: list[float] = []
+    n_eval = 0
+    for b_db in ctle_grid:
+        bp = _base_pulse(float(b_db))
+        for pre1 in pre1_grid:
+            for post1 in post1_grid:
+                c_main = 1.0 - abs(float(pre1)) - abs(float(post1))
+                if c_main <= 0.05:
+                    continue
+                ffe = (float(pre1), c_main, float(post1))
+                com_v, eye_v, dfe_u = _score_candidate(bp, ffe, n_dfe_opt)
+                n_eval += 1
+                key = (com_v, eye_v)
+                if key > best_key:
+                    best_key = key
+                    best_boost = float(b_db)
+                    best_ffe = ffe
+                    best_dfe = dfe_u
+
+    result: dict[str, Any] = {
+        "optimal_ctle_db": round(best_boost, 4),
+        "optimal_ffe_taps": [round(t, 6) for t in best_ffe],
+        "ffe_l1_norm": round(sum(abs(t) for t in best_ffe), 6),
+        "optimal_dfe_taps_mv": best_dfe,
+        "com_opt_db": round(best_key[0], 4),
+        "com_no_eq_db": round(com_no_eq, 4),
+        "eq_gain_com_db": round(best_key[0] - com_no_eq, 4),
+        "pda_eye_opt_mv": round(best_key[1], 4),
+        "pda_eye_no_eq_mv": round(eye_no_eq, 4),
+        "eq_gain_eye_mv": round(best_key[1] - eye_no_eq, 4),
+        "n_candidates_evaluated": n_eval,
+    }
+    json.dumps(result, allow_nan=False)
+    return result
+
+
 def evaluate_si_pi_channel(
     channel: NetworkData | str | Path,
     spec: SiPiChannelSpec | None = None,
     *,
     freqs_hz: npt.NDArray[np.float64] | None = None,
     link_budget_noise_dbm: float | None = None,
+    fext_aggressors: Sequence[NetworkData | str | Path] | None = None,
+    next_aggressors: Sequence[NetworkData | str | Path] | None = None,
 ) -> CheckResult:
     """Run deterministic SI/PI transient eye-diagram & channel signoff verification."""
     cfg = spec if spec is not None else SiPiChannelSpec()
-    if isinstance(channel, NetworkData):
-        net = channel
-    else:
-        p = Path(channel) if (isinstance(channel, Path) or "\n" not in str(channel)) else None
-        if p is not None and p.suffix.lower() in (".sp", ".subckt", ".cir", ".inc", ".spice"):
-            net = parse_spice_subckt_to_network(p, freq_hz=freqs_hz)
-        elif isinstance(channel, str) and ".subckt" in channel.lower():
-            net = parse_spice_subckt_to_network(channel, freq_hz=freqs_hz)
-        else:
-            net = load_touchstone(channel)
+    net = _load_channel_network(channel, freqs_hz=freqs_hz)
 
     if not net.is_finite or not net.is_freq_strictly_ascending or net.n_freqs < 4:
         return CheckResult(
@@ -589,6 +930,46 @@ def evaluate_si_pi_channel(
     if ffe_norm > 1.0:
         ffe_taps = [t / ffe_norm for t in ffe_taps]
 
+    # Wave W16: optional multi-aggressor FEXT/NEXT crosstalk evaluation & passivity guard
+    raw_nyq_mag_db = float(
+        20.0 * math.log10(max(float(np.interp(f_nyq_hz, net.freq_hz, np.abs(h_raw))), 1e-12))
+    )
+    xtalk_info = evaluate_multi_aggressor_crosstalk(
+        fext_aggressors,
+        next_aggressors,
+        freq_hz=freqs_hz,
+        bit_rate_gbps=cfg.bit_rate_gbps,
+        modulation=cfg.modulation,
+        v_swing_v=cfg.v_swing_v,
+        rise_time_ps=cfg.rise_time_ps,
+        ctle_boost_db=cfg.ctle_boost_db,
+        thru_nyq_mag_db=raw_nyq_mag_db,
+        differential=cfg.differential,
+        diff_pairs=cfg.diff_pairs,
+    )
+    if xtalk_info.get("hard_violation"):
+        return CheckResult(
+            rule_id="checks.si_pi.channel",
+            category="si_pi",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.FAIL,
+            measured=xtalk_info.get("passivity_sigma_max"),
+            limit=1.0,
+            provenance="Multi-aggressor FEXT/NEXT passivity axiom guard.",
+            message=str(xtalk_info["reason"]),
+            remediation_hint="Fix non-passive aggressor S-parameters; never clamp passivity.",
+            details=xtalk_info,
+        )
+    xtalk_rms_mv = float(xtalk_info["icn_total_mv"])
+    has_xtalk = bool(xtalk_info["n_fext"] or xtalk_info["n_next"])
+
+    eq_opt_info: dict[str, Any] | None = None
+    if cfg.optimize_eq:
+        eq_opt_info = optimize_channel_equalizer(
+            net, cfg, freqs_hz=freqs_hz, xtalk_rms_mv=xtalk_rms_mv
+        )
+        ffe_taps = list(eq_opt_info["optimal_ffe_taps"])
+
     def _eval_eq(boost_db: float) -> tuple[
         npt.NDArray[np.complex128], npt.NDArray[np.float64], int, float, list[float], list[float]
     ]:
@@ -615,17 +996,7 @@ def evaluate_si_pi_channel(
         imp_c = np.fft.irfft((h_re_c + 1j * h_im_c) * g_tx_c * taper_c, n=n_fft)
         step_c = np.cumsum(imp_c)
         step_del = np.concatenate([np.zeros(spu, dtype=np.float64), step_c[:-spu]])
-        pulse_c = step_c - step_del
-        if len(ffe_taps) > 1:
-            p_ffe = np.zeros_like(pulse_c)
-            for k_t, tap in enumerate(ffe_taps):
-                if k_t == 0:
-                    p_ffe += tap * pulse_c
-                else:
-                    sh = k_t * spu
-                    if sh < pulse_c.size:
-                        p_ffe[sh:] += tap * pulse_c[:-sh]
-            pulse_c = p_ffe
+        pulse_c = _apply_3tap_ffe(step_c - step_del, ffe_taps, spu)
         pk_c = int(np.argmax(np.abs(pulse_c[: n_fft // 2])))
         ps_c = pulse_c * half_amp_mv
         if ps_c[pk_c] < 0.0:
@@ -633,7 +1004,6 @@ def evaluate_si_pi_channel(
         main_c = float(ps_c[pk_c])
         post_c: list[float] = []
         pre_c: list[float] = []
-        dfe_lim_mv = cfg.dfe_max_tap_v * 1000.0
         for off in range(-12, 24):
             if off == 0:
                 continue
@@ -642,7 +1012,7 @@ def evaluate_si_pi_channel(
                 continue
             val = float(ps_c[idx_c])
             if off > 0 and off <= cfg.dfe_taps:
-                # Clamped DFE post-cursor cancellation
+                dfe_lim_mv = _dfe_limit_mv_for_tap(cfg, off)
                 val = math.copysign(max(0.0, abs(val) - dfe_lim_mv), val)
                 post_c.append(val)
             elif off > 0:
@@ -652,7 +1022,9 @@ def evaluate_si_pi_channel(
         return h_eq_c, ps_c, pk_c, main_c, pre_c, post_c
 
     preset_list = (
-        [float(p) for p in cfg.ctle_presets_db]
+        [float(eq_opt_info["optimal_ctle_db"])]
+        if eq_opt_info is not None
+        else [float(p) for p in cfg.ctle_presets_db]
         if cfg.ctle_presets_db
         else [float(cfg.ctle_boost_db)]
     )
@@ -675,6 +1047,7 @@ def evaluate_si_pi_channel(
             (q_der * isi_r * 0.5) ** 2
             + (q_der * rx_psd_mv) ** 2
             + (q_der * eff_noise_mv * 0.25) ** 2
+            + (q_der * xtalk_rms_mv) ** 2
             + refl_mv**2
             + 1e-18
         )
@@ -691,7 +1064,7 @@ def evaluate_si_pi_channel(
     isi_worst_mv = float(sum(abs(c) for c in cursors))
     isi_rms_mv = float(math.sqrt(sum(c * c for c in cursors)))
     a_sig_mv = level_scale * main_cursor_mv
-    pda_eye_height_mv = float(max(0.0, 2.0 * (a_sig_mv - isi_worst_mv)))
+    pda_eye_height_mv = float(max(0.0, 2.0 * (a_sig_mv - isi_worst_mv - xtalk_rms_mv)))
     com_db = float(best_com)
 
     # Deterministic fixed-seed PRBS eye opening (NRZ: 1 eye, PAM4: 3 stacked eyes)
@@ -733,7 +1106,11 @@ def evaluate_si_pi_channel(
     openings = np.min(np.stack(openings_per_eye, axis=0), axis=0)
     eye_heights_mv = [round(float(np.max(arr)), 3) for arr in openings_per_eye]
     best_col = int(np.argmax(openings))
-    eye_height_mv = float(openings[best_col])
+    eye_height_mv = (
+        float(max(0.0, openings[best_col] - 2.0 * xtalk_rms_mv))
+        if has_xtalk
+        else float(openings[best_col])
+    )
     open_mask = openings > 0.0
     if open_mask[best_col]:
         lo_c = best_col
@@ -746,7 +1123,9 @@ def evaluate_si_pi_channel(
     else:
         eye_width_ui = 0.0
 
-    denom_mv = math.sqrt(isi_rms_mv * isi_rms_mv + eff_noise_mv * eff_noise_mv + 1e-18)
+    denom_mv = math.sqrt(
+        isi_rms_mv * isi_rms_mv + eff_noise_mv * eff_noise_mv + xtalk_rms_mv * xtalk_rms_mv + 1e-18
+    )
     com_snr_db = float(20.0 * math.log10(max(a_sig_mv, 1e-6) / denom_mv))
 
     issues: list[str] = []
@@ -762,6 +1141,16 @@ def evaluate_si_pi_channel(
         issues.append(f"erl={erl_db:.2f} dB < {cfg.min_erl_db:.2f} dB")
     if cfg.max_il_nyquist_db is not None and nyq_il_db > cfg.max_il_nyquist_db:
         issues.append(f"nyquist_il={nyq_il_db:.2f} dB > {cfg.max_il_nyquist_db:.2f} dB")
+    if cfg.max_icn_total_mv is not None and xtalk_rms_mv > cfg.max_icn_total_mv:
+        issues.append(f"icn_total={xtalk_rms_mv:.3f} mV > {cfg.max_icn_total_mv:.3f} mV")
+    if (
+        cfg.min_icr_nyq_db is not None
+        and xtalk_info["icr_nyq_db"] is not None
+        and float(xtalk_info["icr_nyq_db"]) < cfg.min_icr_nyq_db
+    ):
+        issues.append(
+            f"icr_nyq={float(xtalk_info['icr_nyq_db']):.2f} dB < {cfg.min_icr_nyq_db:.2f} dB"
+        )
 
     status = CheckStatus.FAIL if issues else CheckStatus.PASS
     margin_mv = eye_height_mv - cfg.min_eye_height_mv
@@ -791,7 +1180,19 @@ def evaluate_si_pi_channel(
         "ctle_boost_db": cfg.ctle_boost_db,
         "best_ctle_boost_db": round(best_boost, 3),
         "dfe_taps": cfg.dfe_taps,
-        "crosstalk_included": False,
+        "crosstalk_included": has_xtalk,
+        "icn_fext_mv": xtalk_info["icn_fext_mv"],
+        "icn_next_mv": xtalk_info["icn_next_mv"],
+        "icn_total_mv": xtalk_info["icn_total_mv"],
+        "ps_fext_nyq_db": xtalk_info["ps_fext_nyq_db"],
+        "ps_next_nyq_db": xtalk_info["ps_next_nyq_db"],
+        "icr_nyq_db": xtalk_info["icr_nyq_db"],
+        "eq_optimization": eq_opt_info,
+        "optimal_ctle_db": eq_opt_info["optimal_ctle_db"] if eq_opt_info else None,
+        "optimal_ffe_taps": eq_opt_info["optimal_ffe_taps"] if eq_opt_info else None,
+        "optimal_dfe_taps_mv": eq_opt_info["optimal_dfe_taps_mv"] if eq_opt_info else None,
+        "eq_gain_com_db": eq_opt_info["eq_gain_com_db"] if eq_opt_info else None,
+        "eq_gain_eye_mv": eq_opt_info["eq_gain_eye_mv"] if eq_opt_info else None,
         "ami_metadata": ami_meta,
         "prbs_bits": cfg.prbs_bits,
         "seed": cfg.seed,

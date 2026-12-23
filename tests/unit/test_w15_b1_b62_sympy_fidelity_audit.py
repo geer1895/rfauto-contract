@@ -38,7 +38,7 @@ def test_b1_b62_sympy_audit_full_coverage() -> None:
 
 def test_fidelity_md_covers_all_b1_b62_without_stale_header() -> None:
     fidelity_txt = (_REPO_ROOT / "docs" / "FIDELITY.md").read_text(encoding="utf-8")
-    assert "v2.3.0" in fidelity_txt
+    assert f"v{__version__}" in fidelity_txt
     assert "62 条" in fidelity_txt
     assert "v1.6.0" not in fidelity_txt
     assert "40 条" not in fidelity_txt
@@ -122,7 +122,7 @@ def test_w15_mcp_12_readonly_tools_and_enriched_catalog(tmp_path: Path) -> None:
     assert pdn_missing["exit_code"] == 3 and pdn_missing["is_error"] is True
 
     # Version & SKILL.md byte-identity
-    assert __version__ == "2.3.0"
+    assert __version__ == "2.4.0"
     s1 = (_REPO_ROOT / "skills" / "rfauto-contract" / "SKILL.md").read_bytes()
     s2 = (_REPO_ROOT / ".agents" / "skills" / "rfauto-contract" / "SKILL.md").read_bytes()
     assert s1 == s2 and hashlib.sha256(s1).hexdigest()

@@ -138,7 +138,7 @@ print(report.overall_status.value, report.exit_code)
 
 ---
 
-## Visual Web Workbench (`v2.3.0`, Offline & Bilingual)
+## Visual Web Workbench (`v2.4.0`, Offline & Bilingual)
 
 Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers) with two themes (**Bench Dark** / **Lab Paper**), instant `ZH` / `EN` switching, and a 6-step interactive guide.
 
@@ -198,7 +198,7 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {2.3.0},
+  version = {2.4.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 
 ## Release Notes
 
-Release Notes: This Q3 milestone release (`v2.3.0`) delivers a full machine-auditable 62/62 SymPy symbolic proof suite across B1–B62 (`bounds/sympy_audit.py`), expands the optional read-only MCP server from 10 to 12 tools (`rf_audit_si_pi_channel`, `rf_audit_pdn_signoff`, plus `b_code`/`fidelity_tier`/`sympy_verified` in `catalog/bounds`), overhauls `docs/FIDELITY.md` to cover all B1–B62 rules with regex anti-drift tests, and syncs Agent skills, CI templates, docs, and version metadata (keeping 62 bounds, 26 metrics, 27 Pareto curves, optional `[smt]` extra, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v2.3.0`.
+Release Notes: This Q4 kickoff release (`v2.4.0`) enhances `checks/si_pi_channel.py` with deterministic joint CTLE + 3-tap Tx-FFE + clamped Rx-DFE equalizer optimization (`optimize_channel_equalizer`) and multi-aggressor uncorrelated power-sum FEXT/NEXT crosstalk signoff (`evaluate_multi_aggressor_crosstalk`, enforcing `HARD_VIOLATION exit_code == 2` on non-passive aggressors, exposed on `rf_audit_si_pi_channel`), and syncs Agent skills, CI templates, docs, and version metadata (keeping 62 SymPy-verified bounds, 26 metrics, 27 Pareto curves, 12 read-only MCP tools, optional `[smt]` extra, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v2.4.0`.

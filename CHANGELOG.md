@@ -2,6 +2,14 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [2.4.0] - 2026-12-23
+
+### Added
+- **Joint CTLE + 3-Tap Tx-FFE + Clamped Rx-DFE Equalizer Optimizer (`checks/si_pi_channel.py`, `C-240CT-1`)**:
+  - Added deterministic `optimize_channel_equalizer(...)` and optional `optimize_eq`, `ctle_grid_db`, `ffe_pre1_grid`, `ffe_post1_grid`, `dfe_tap_limits_v` fields enforcing $\sum |c_k| \le 1$ ($c_0 > 0$) and per-tap $|b_j| \le b_{\max,j}$.
+- **Multi-Aggressor FEXT / NEXT Crosstalk Signoff (`checks/si_pi_channel.py`, `integrations/mcp_server.py`)**:
+  - Added `evaluate_multi_aggressor_crosstalk(...)` computing uncorrelated power-sum `icn_fext_mv`, `icn_next_mv`, `icn_total_mv`, `ps_fext_nyq_db`, `ps_next_nyq_db`, and `icr_nyq_db`, injected directly into COM/eye denominators, with strict aggressor passivity enforcement (`HARD_VIOLATION` `exit_code == 2`).
+
 ## [2.3.0] - 2026-12-23
 
 ### Added

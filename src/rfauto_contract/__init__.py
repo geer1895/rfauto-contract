@@ -1,6 +1,6 @@
 """rfauto-contract: Standalone RF physical contract & bounds oracle for the rfauto family."""
 
-__version__ = "2.3.0"
+__version__ = "2.4.0"
 
 from rfauto_contract.core.enums import CheckStatus, DeviceTopology, VerdictTier  # noqa: E402
 from rfauto_contract.core.models import (  # noqa: E402

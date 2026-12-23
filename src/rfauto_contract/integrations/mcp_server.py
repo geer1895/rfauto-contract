@@ -278,8 +278,11 @@ def rf_audit_si_pi_channel(
     min_eye_width_ui: float = 0.20,
     min_com_db: float = 3.0,
     min_erl_db: float = 10.0,
+    optimize_eq: bool = False,
+    fext_paths: list[str] | None = None,
+    next_paths: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Read-only IEEE 802.3ck/dj SI/PI channel signoff (COM + ERL + eye height/width)."""
+    """Read-only IEEE 802.3ck/dj SI/PI channel signoff (COM + ERL + EQ + FEXT/NEXT)."""
     from rfauto_contract.checks.si_pi_channel import SiPiChannelSpec, evaluate_si_pi_channel
 
     try:
@@ -292,10 +295,16 @@ def rf_audit_si_pi_channel(
             min_eye_width_ui=min_eye_width_ui,
             min_com_db=min_com_db,
             min_erl_db=min_erl_db,
+            optimize_eq=optimize_eq,
         )
     except (TouchstoneLoadError, ValueError) as exc:
         return {"error": str(exc), "exit_code": 3, "is_error": True}
-    res = evaluate_si_pi_channel(net, spec)
+    res = evaluate_si_pi_channel(
+        net,
+        spec,
+        fext_aggressors=fext_paths,
+        next_aggressors=next_paths,
+    )
     out = res.model_dump(mode="json")
     out["exit_code"] = (
         2
@@ -406,7 +415,7 @@ def create_mcp_server() -> Any:
             "Optional MCP dependency is not installed. "
             'Install it with: pip install -e ".[mcp]" '
             "(or from GitHub Release / "
-            "git+https://github.com/geer1895/rfauto-contract.git@v2.3.0#egg=rfauto-contract[mcp])"
+            "git+https://github.com/geer1895/rfauto-contract.git@v2.4.0#egg=rfauto-contract[mcp])"
         ) from exc
 
     server = FastMCP("rfauto-contract")
