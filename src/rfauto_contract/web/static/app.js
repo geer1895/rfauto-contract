@@ -1,4 +1,4 @@
-/* rfauto · Contract v2.0.0a1 — Modular Loop Bench Orchestrator */
+/* rfauto · Contract v2.0.0 — Modular Loop Bench v5.0 Orchestrator */
 
 import { getJson, postJson } from "./api.js";
 import { exportSvgStandalone } from "./bench_tools.js";
@@ -49,6 +49,7 @@ import {
   setDatasetHandlers,
 } from "./view_contract.js";
 import { renderShowcase, updateHomeKpis } from "./view_home.js";
+import { bindV5Events } from "./view_v5.js";
 import {
   renderInspectChecks,
   renderInspectPlots,
@@ -101,7 +102,7 @@ function applyQuickGuideState() {
 }
 
 function goWs(ws, pushUrl = true) {
-  const valid = ["home", "inspect", "bounds", "compare", "contract"];
+  const valid = ["home", "inspect", "bounds", "compare", "contract", "v5"];
   const target = valid.includes(ws) ? ws : "home";
   state.ws = target;
   document.body.setAttribute("data-ws", target);
@@ -855,6 +856,7 @@ async function boot() {
     exportSvgStandalone($("batchCloudHost")?.querySelector("svg"), "rfauto_corners.svg")
   );
   $("selfTestBtn").addEventListener("click", runSelfTest);
+  bindV5Events();
 
   // Dataset Explorer facets & pagination
   let qTimer = null;

@@ -305,7 +305,7 @@ def create_mcp_server() -> Any:
             "Optional MCP dependency is not installed. "
             'Install it with: pip install -e ".[mcp]" '
             "(or from GitHub Release / "
-            "git+https://github.com/geer1895/rfauto-contract.git@v2.0.0a1#egg=rfauto-contract[mcp])"
+            "git+https://github.com/geer1895/rfauto-contract.git@v2.0.0#egg=rfauto-contract[mcp])"
         ) from exc
 
     server = FastMCP("rfauto-contract")

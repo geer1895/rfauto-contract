@@ -2,6 +2,16 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [2.0.0] - 2026-12-23
+
+### Added
+- **Zero-CDN `<3 MB` Offline WebAssembly 1.0 Health-Check Bundle (`scripts/build_offline_wasm_demo.py`, `docs/web-demo/`, `C-200CT-1`)**:
+  - Pure-Python stdlib emitter producing standalone `rfcontract_core.wasm` (646 bytes, zero imports) and single-file base64-embedded `index.html` (`10.7 KB` total `< 3 MB`, strict CSP `default-src 'none'`, `Bench Dark`/`Lab Paper`, `ZH`/`EN`, drag-and-drop `.s1p`/`.s2p` offline audit, Node.js `WebAssembly.instantiate` parity `<= 1e-12`).
+- **Loop Bench v5.0 Suite (`web/routes/v5_routes.py`, `web/static/view_v5.js`)**:
+  - Added 5 read-only API routes & UI tabs: `/api/sipi` (112G PAM4), `/api/pdn` (target impedance & anti-resonance), `/api/xparam` (Load-Pull/X-param with `exit_code == 2` violation demo), `/api/fleet` (joint corner + GUM MC Clopper–Pearson yield), and `/api/formal-proof` (witness & minimal UNSAT core).
+- **Enterprise CI Delivery Pack (strictly ZERO PyPI)**:
+  - Added `ci/gitlab/.gitlab-ci.yml`, `ci/jenkins/Jenkinsfile`, and `ci/bazel/rules_rfcontract/` preserving exit codes `0/1/2/3`.
+
 ## [2.0.0a1] - 2026-12-23
 
 ### Added

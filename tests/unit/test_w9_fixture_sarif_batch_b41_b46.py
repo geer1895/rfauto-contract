@@ -328,11 +328,11 @@ def test_w9_bounds_b41_to_b46_sympy_and_hard_violations() -> None:
 
 
 def test_w9_ui_polish_version_and_hygiene() -> None:
-    assert __version__ == "2.0.0a1"
+    assert __version__ == "2.0.0"
     idx_html = (REPO_ROOT / "src/rfauto_contract/web/static/index.html").read_text(encoding="utf-8")
-    assert "v2.0.0 ·" not in idx_html and '?v=2.0.0"' not in idx_html
+    assert f"v{__version__}" in idx_html and f'?v={__version__}"' in idx_html
+    assert "v2.0.0a1" not in idx_html
     assert 'id="footVer"' in idx_html
-    assert "v2.0.0a1" in idx_html
 
     css = (REPO_ROOT / "src/rfauto_contract/web/static/components.css").read_text(encoding="utf-8")
     assert ".is-theme-switching" in css

@@ -35,7 +35,7 @@ inputs:
   version:
     description: "Git ref (tag/branch/commit) of geer1895/rfauto-contract to install from GitHub"
     required: false
-    default: "v2.0.0a1"
+    default: "v2.0.0"
   install-method:
     description: "GitHub-only install method: git | wheel | skip"
     required: false

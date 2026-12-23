@@ -198,7 +198,7 @@ print(report.overall_status.value, report.exit_code)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {2.0.0a1},
+  version = {2.0.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ print(report.overall_status.value, report.exit_code)
 
 ## 更新日志
 
-更新日志：本次更新了 SymPy/Z3 SMT UNSAT Core 形式化不可行性证明器（`services/broadband_synthesis.py`，可选 `[smt]` `z3-solver` [MIT] 扩展并在缺 Z3 时无缝回退 SymPy/HiGHS MUS，产出防篡改 §15.1 `formal_proof.json` 并接入 `ContractRunner.run_rfpack` 自动验签）、宽带 SRFT / Brune–Darlington 无耗网络综合（全频段核验 $|S_{11}|^2+|S_{21}|^2 \le 1+10^{-10}$），以及 JCGM 101/102 复数蒙特卡洛、EURAMET cg-12 VNA 漂移、OTA 暗室不确定度预算与联合角点+GUM MC Clopper–Pearson 良率签核（`checks/uncertainty.py`、`services/budget.py`）；以及对于版本号、Agent 技能卡与双语文档实现了同步更改（保持 52 条规则、26 项指标、10 个 MCP 工具、零 CDN 与零 PyPI 铁律不变）。目前版本 v2.0.0a1。
+更新日志：本次 Q2 里程碑正式版（`v2.0.0`）新增了纯 Python stdlib 构建的 `10.7 KB` 零 CDN 离线 WebAssembly 1.0 体检包（`scripts/build_offline_wasm_demo.py`，`docs/web-demo/rfcontract_core.wasm` 646 B + 单文件 `index.html`，Node.js 对拍误差 `<= 1e-12`）、Loop Bench v5.0 五大只读签核视图与 API（`/api/sipi`、`/api/pdn`、`/api/xparam`、`/api/fleet`、`/api/formal-proof`）以及企业 CI 模板包（GitLab CI / Jenkinsfile / Bazel `rules_rfcontract`，严格零 PyPI）；以及对于版本号、Agent 技能卡与双语文档实现了同步更改（保持 52 条规则、26 项指标、10 个 MCP 工具、可选 `[smt]` 扩展、零 CDN 与零 PyPI 铁律不变）。目前版本 v2.0.0。

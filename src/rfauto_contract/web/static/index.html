@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="data:,">
   <title>rfauto · Contract — 射频物理契约检验台</title>
-  <link rel="stylesheet" href="/static/tokens.css?v=2.0.0a1">
-  <link rel="stylesheet" href="/static/components.css?v=2.0.0a1">
-  <link rel="stylesheet" href="/static/layout.css?v=2.0.0a1">
+  <link rel="stylesheet" href="/static/tokens.css?v=2.0.0">
+  <link rel="stylesheet" href="/static/components.css?v=2.0.0">
+  <link rel="stylesheet" href="/static/layout.css?v=2.0.0">
 </head>
 <body class="rf-root" data-ws="home">
   <!-- ══ Two-Row rfauto /next/ Sticky Header ══ -->
@@ -42,6 +42,10 @@
         <button type="button" class="nx-rail__item" data-ws-btn="contract">
           <span class="nx-rail__step">4</span>
           <span data-i18n="nav_contract">契约</span>
+        </button>
+        <button type="button" class="nx-rail__item" data-ws-btn="v5">
+          <span class="nx-rail__step">5</span>
+          <span data-i18n="nav_v5">签核</span>
         </button>
       </nav>
 
@@ -835,6 +839,60 @@
           </div>
         </section>
       </section>
+
+      <!-- ── Workspace 5: Loop Bench v5.0 Suite ── -->
+      <section class="nx-stack" id="view-v5" hidden>
+        <div class="rf-card">
+          <div class="rf-card__head">
+            <h2 class="rf-card__title" data-i18n="v5_title">Loop Bench v5.0 专项签核</h2>
+            <span class="rf-card__sub" data-i18n="v5_sub">只读 · SI/PI · PDN · X-Param · Fleet · 形式化证明</span>
+          </div>
+          <div class="rf-card__body">
+            <div class="nx-tabs" id="v5Tabs" role="tablist">
+              <button type="button" class="nx-tab" role="tab" data-v5tab="sipi" aria-selected="true" data-i18n="v5_tab_sipi">SI/PI PAM4</button>
+              <button type="button" class="nx-tab" role="tab" data-v5tab="pdn" aria-selected="false" data-i18n="v5_tab_pdn">PDN</button>
+              <button type="button" class="nx-tab" role="tab" data-v5tab="xparam" aria-selected="false" data-i18n="v5_tab_xparam">Load-Pull / X-Param</button>
+              <button type="button" class="nx-tab" role="tab" data-v5tab="fleet" aria-selected="false" data-i18n="v5_tab_fleet">Fleet 联合良率</button>
+              <button type="button" class="nx-tab" role="tab" data-v5tab="formal" aria-selected="false" data-i18n="v5_tab_formal">formal_proof</button>
+            </div>
+            <div id="v5Panel-sipi" class="nx-stack" style="margin-top:12px">
+              <div class="nx-row" style="gap:8px">
+                <button type="button" class="rf-btn rf-btn--primary" id="v5SipiRunBtn" data-i18n="v5_btn_sipi">运行 112G PAM4 演示</button>
+                <span class="rf-badge rf-badge--muted" data-i18n="v5_tip_sipi">COM / ERL / 三眼图高度</span>
+              </div>
+              <div id="v5SipiOut"></div>
+            </div>
+            <div id="v5Panel-pdn" class="nx-stack" style="margin-top:12px" hidden>
+              <div class="nx-row" style="gap:8px">
+                <button type="button" class="rf-btn rf-btn--primary" id="v5PdnRunBtn" data-i18n="v5_btn_pdn">运行 PDN 阻抗签核演示</button>
+                <span class="rf-badge rf-badge--muted" data-i18n="v5_tip_pdn">目标阻抗与反谐振峰</span>
+              </div>
+              <div id="v5PdnOut"></div>
+            </div>
+            <div id="v5Panel-xparam" class="nx-stack" style="margin-top:12px" hidden>
+              <div class="nx-row" style="gap:8px">
+                <button type="button" class="rf-btn rf-btn--primary" id="v5XpOkBtn" data-i18n="v5_btn_xp_ok">合法 X 参数样例</button>
+                <button type="button" class="rf-btn" id="v5XpBadBtn" data-i18n="v5_btn_xp_bad">能量违约样例 (exit 2)</button>
+              </div>
+              <div id="v5XpOut"></div>
+            </div>
+            <div id="v5Panel-fleet" class="nx-stack" style="margin-top:12px" hidden>
+              <div class="nx-row" style="gap:8px">
+                <button type="button" class="rf-btn rf-btn--primary" id="v5FleetRunBtn" data-i18n="v5_btn_fleet">计算联合角点 + MC 良率</button>
+                <span class="rf-badge rf-badge--muted" data-i18n="v5_tip_fleet">Clopper-Pearson 下置信界</span>
+              </div>
+              <div id="v5FleetOut"></div>
+            </div>
+            <div id="v5Panel-formal" class="nx-stack" style="margin-top:12px" hidden>
+              <div class="nx-row" style="gap:8px">
+                <button type="button" class="rf-btn rf-btn--primary" id="v5FpFeasBtn" data-i18n="v5_btn_fp_ok">可行见证证明</button>
+                <button type="button" class="rf-btn" id="v5FpInfeasBtn" data-i18n="v5_btn_fp_bad">不可行 UNSAT Core</button>
+              </div>
+              <div id="v5FpOut"></div>
+            </div>
+          </div>
+        </div>
+      </section>
     </main>
 
     <!-- ══ Right Telemetry Inspector (collapsed by default -> 44px slim rail) ══ -->
@@ -884,7 +942,7 @@
   <footer class="nx-foot">
     <span class="nx-foot__brand" data-i18n="foot_brand">rfauto · Contract</span>
     <span>·</span>
-    <span id="footVer" data-i18n="foot_ver">v2.0.0a1 · Bench Dark / Lab Paper</span>
+    <span id="footVer" data-i18n="foot_ver">v2.0.0 · Bench Dark / Lab Paper</span>
     <span class="nx-foot__note" data-i18n="foot_note">零求解器耦合 · 零外网依赖 · 只读安全 · Ctrl+K 搜索</span>
   </footer>
 
@@ -944,6 +1002,6 @@
   </div>
 
   <div class="nx-toast" id="toast" role="status" aria-live="polite"></div>
-  <script type="module" src="/static/app.js?v=2.0.0a1"></script>
+  <script type="module" src="/static/app.js?v=2.0.0"></script>
 </body>
 </html>

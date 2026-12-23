@@ -1,0 +1,40 @@
+// Jenkins declarative pipeline for rfauto-contract v2.0.0 (GitHub-only install; ZERO PyPI)
+pipeline {
+  agent any
+  environment {
+    PYTHONDONTWRITEBYTECODE = '1'
+    RFCONTRACT_REF = 'v2.0.0'
+  }
+  stages {
+    stage('Install from GitHub') {
+      steps {
+        sh 'python3 -m venv .venv_rf'
+        sh '.venv_rf/bin/pip install --no-cache-dir "rfauto-contract @ git+https://github.com/geer1895/rfauto-contract.git@${RFCONTRACT_REF}"'
+        sh '.venv_rf/bin/rfauto-contract self-test'
+      }
+    }
+    stage('Verify RF Contract') {
+      steps {
+        script {
+          def rc = sh(
+            script: '.venv_rf/bin/rfauto-contract check rf-contract.yaml --format cli,json,junit,sarif --out-dir rf_reports/',
+            returnStatus: true
+          )
+          if (rc == 2) {
+            error("HARD_VIOLATION (exit 2): Tier-1 physics axiom violated or tamper seal mismatch.")
+          } else if (rc == 1) {
+            error("FAIL (exit 1): Spec mask or conditional bound violated.")
+          } else if (rc != 0) {
+            error("ERROR (exit ${rc}): Schema/IO/parse failure.")
+          }
+        }
+      }
+    }
+  }
+  post {
+    always {
+      archiveArtifacts artifacts: 'rf_reports/**', allowEmptyArchive: true
+      junit allowEmptyResults: true, testResults: 'rf_reports/junit.xml'
+    }
+  }
+}

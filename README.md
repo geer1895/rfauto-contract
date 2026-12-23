@@ -198,7 +198,7 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {2.0.0a1},
+  version = {2.0.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 
 ## Release Notes
 
-Release Notes: This release adds the formal SymPy/Z3 SMT UNSAT-Core infeasibility prover (`services/broadband_synthesis.py`, optional `[smt]` `z3-solver` [MIT] extra with seamless SymPy/HiGHS MUS fallback, tamper-evident §15.1 `formal_proof.json` verified inside `ContractRunner.run_rfpack`), broadband SRFT / Brune–Darlington lossless synthesis (`|S11|^2+|S21|^2 <= 1 + 1e-10`), and JCGM 101/102 complex Monte Carlo, EURAMET cg-12 VNA drift, OTA chamber uncertainty budgets, and joint corner + GUM MC Clopper–Pearson yield signoff (`checks/uncertainty.py`, `services/budget.py`); and syncs Agent skills, docs, and version metadata (keeping 52 bounds, 26 metrics, 10 MCP tools, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v2.0.0a1`.
+Release Notes: This Q2 milestone release (`v2.0.0`) delivers a genuine 10.7 KB zero-CDN offline WebAssembly 1.0 health-check bundle (`scripts/build_offline_wasm_demo.py`, `docs/web-demo/rfcontract_core.wasm` 646 B + self-contained `index.html`, `<= 1e-12` parity verified in Node.js), Loop Bench v5.0 (`web/routes/v5_routes.py`, `view_v5.js` adding read-only SI/PI PAM4, PDN, Load-Pull/X-Param, Fleet joint yield, and `formal_proof` views), and enterprise CI templates (GitLab CI, Jenkinsfile, Bazel `rules_rfcontract`, strictly zero PyPI); and syncs Agent skills, docs, and version metadata (keeping 52 bounds, 26 metrics, 10 MCP tools, optional `[smt]` extra, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v2.0.0`.

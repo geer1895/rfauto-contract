@@ -12,6 +12,20 @@
   transition: none !important;
 }
 
+.rf-code-pre {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--rd-sm);
+  background: var(--plot);
+  color: var(--t1);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow: auto;
+  max-height: 360px;
+}
+
 .rf-root {
   font-family: var(--font-ui);
   font-size: var(--fs-md);

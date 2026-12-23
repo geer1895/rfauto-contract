@@ -368,8 +368,8 @@ I18N: dict[str, dict[str, str]] = {
     "glossary_ph": {"zh": "筛选术语…", "en": "Filter terms…"},
     "foot_brand": {"zh": "rfauto · Contract", "en": "rfauto · Contract"},
     "foot_ver": {
-        "zh": "v2.0.0a1 · Bench Dark / Lab Paper",
-        "en": "v2.0.0a1 · Bench Dark / Lab Paper",
+        "zh": "v2.0.0 · Bench Dark / Lab Paper",
+        "en": "v2.0.0 · Bench Dark / Lab Paper",
     },
     "foot_note": {
         "zh": "零求解器耦合 · 零外网依赖 · 只读安全 · Ctrl+K 搜索",
@@ -683,6 +683,28 @@ I18N: dict[str, dict[str, str]] = {
             "contract report, accuracy certificate, and optional v2 payloads."
         ),
     },
+    # Loop Bench v5.0 Suite keys
+    "nav_v5": {"zh": "签核", "en": "Signoff"},
+    "v5_title": {"zh": "Loop Bench v5.0 专项签核", "en": "Loop Bench v5.0 Signoff Suite"},
+    "v5_sub": {
+        "zh": "只读 · SI/PI · PDN · X-Param · Fleet · 形式化证明",
+        "en": "Read-only · SI/PI · PDN · X-Param · Fleet · Formal Proof",
+    },
+    "v5_tab_sipi": {"zh": "SI/PI PAM4", "en": "SI/PI PAM4"},
+    "v5_tab_pdn": {"zh": "PDN", "en": "PDN"},
+    "v5_tab_xparam": {"zh": "Load-Pull / X-Param", "en": "Load-Pull / X-Param"},
+    "v5_tab_fleet": {"zh": "Fleet 联合良率", "en": "Fleet Yield"},
+    "v5_tab_formal": {"zh": "formal_proof", "en": "formal_proof"},
+    "v5_btn_sipi": {"zh": "运行 112G PAM4 演示", "en": "Run 112G PAM4 Demo"},
+    "v5_tip_sipi": {"zh": "COM / ERL / 三眼图高度", "en": "COM / ERL / 3-Eye Height"},
+    "v5_btn_pdn": {"zh": "运行 PDN 阻抗签核演示", "en": "Run PDN Signoff Demo"},
+    "v5_tip_pdn": {"zh": "目标阻抗与反谐振峰", "en": "Target Z & Anti-Resonance"},
+    "v5_btn_xp_ok": {"zh": "合法 X 参数样例", "en": "Valid X-Param Demo"},
+    "v5_btn_xp_bad": {"zh": "能量违约样例 (exit 2)", "en": "Energy Violation (exit 2)"},
+    "v5_btn_fleet": {"zh": "计算联合角点 + MC 良率", "en": "Run Joint Corner+MC Yield"},
+    "v5_tip_fleet": {"zh": "Clopper-Pearson 下置信界", "en": "Clopper-Pearson Lower Bound"},
+    "v5_btn_fp_ok": {"zh": "可行见证证明", "en": "Feasible Witness Proof"},
+    "v5_btn_fp_bad": {"zh": "不可行 UNSAT Core", "en": "Infeasible UNSAT Core"},
 }
 
 CHECK_LABELS: dict[str, dict[str, str]] = {
@@ -827,6 +849,20 @@ GLOSSARY: list[dict[str, str]] = [
         "term_en": "Out of Scope",
         "desc_zh": "当数据缺少必要前提或带宽不足时主动弃权，宁可不判也不制造误杀。",
         "desc_en": "Honest abstention when required physical assumptions or bandwidth are missing.",
+    },
+    {
+        "term_zh": "形式化不可行核（UNSAT Core）",
+        "term_en": "UNSAT Core (Formal Proof)",
+        "desc_zh": "当多条物理与规格约束同时无法满足时，由证明器提取的最小冲突约束子集。",
+        "desc_en": (
+            "Minimal conflicting constraint subset extracted when a spec is provably infeasible."
+        ),
+    },
+    {
+        "term_zh": "X 参数（非线性谐波散射）",
+        "term_en": "X-Parameters",
+        "desc_zh": "表征器件在大信号谐波激励下的入射/散射波关系，需满足能量守恒。",
+        "desc_en": "Large-signal harmonic wave scattering model subject to energy conservation.",
     },
 ]
 
