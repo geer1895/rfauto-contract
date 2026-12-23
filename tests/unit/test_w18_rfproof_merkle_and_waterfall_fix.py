@@ -336,7 +336,7 @@ def test_w18_com_waterfall_svg_x_axis_clearance_fix() -> None:
 
 
 def test_w18_v260_invariants_and_hygiene() -> None:
-    assert __version__ == "2.6.0"
+    assert __version__ == "2.7.0"
     cat = RuleCatalogService().summary()
     assert cat["bounds_count"] == 62
     assert cat["core_rf_count"] == 52

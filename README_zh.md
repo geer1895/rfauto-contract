@@ -138,7 +138,7 @@ print(report.overall_status.value, report.exit_code)
 
 ---
 
-## 可视化 Web 工作台（`v2.6.0`，零外网、中英双语）
+## 可视化 Web 工作台（`v2.7.0`，零外网、中英双语）
 
 纯原生 HTML/CSS/Canvas JS 构建（零外部 CDN 请求、严格离线 CSP 头），提供**深色仪器台（Bench Dark）**与**浅色工程纸（Lab Paper）**双主题、`ZH` / `EN` 实时切换和 6 步交互式新手引导。
 
@@ -198,7 +198,7 @@ print(report.overall_status.value, report.exit_code)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {2.6.0},
+  version = {2.7.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ print(report.overall_status.value, report.exit_code)
 
 ## 更新日志
 
-更新日志：本次 Q4 里程碑版本（`v2.6.0`）升级了 `rfpack-inspect --html`，生成零 CDN 双签单文件 `.rfproof` HTML 证明报告（`reporters/rfproof_html.py`，完整展示 §15.1 全 10 键 SHA-256 与判决、`bundle_manifest_sha256` + `proof_envelope_sha256` 双签摘要与不可折叠 `HARD_VIOLATION` 横幅），新增跨包 `merkle_lineage` 二叉 Merkle 根与 DAG 连续性审计（`checks/merkle_lineage.py`，挂接 `--lineage` CLI 与 `rf_inspect_rfpack` 的 `lineage_paths`，篡改/断链/环路硬返 `exit_code == 2`），优化了 COM 脉冲响应瀑布图 SVG x 轴标题排版（`viz.js`，消除与 `+7`/`+8` 刻度重叠，垂直净距 `22 px`）；以及对于 Agent 技能卡、CI 模板、版本号与双语文档实现了同步更改（保持 62 条 SymPy 已证规则、26 项指标、27 条 Pareto 曲线、12 个只读 MCP 工具、可选 `[smt]` 扩展、零 CDN 与零 PyPI 铁律不变）。目前版本 v2.6.0。
+更新日志：本次 Q5 开篇版本（`v2.7.0`）新增流片/投板前终审签核门规则引擎（`checks/tapeout_gate.py`），聚合 8 大工程支柱（B1–B62、GUM 蒙特卡洛/良率、PDN、热弹 Ruze、微放电、IPC-2581/Gerber X3 DRC、非篡改锁、`merkle_lineage`）签发防篡改 §15.1 `tapeout_certificate.json`（任何公理违约、缺锁/锁失配、血缘篡改或伪造签发硬返 `exit_code == 2`），将防伪造校验挂接至 `ContractRunner.run_rfpack` 与零 CDN `.rfproof` HTML 报告并新增 `rfauto-contract tapeout-signoff` CLI；以及对于 Agent 技能卡、CI 模板、版本号与双语文档实现了同步更改（保持 62 条 SymPy 已证规则、26 项指标、27 条 Pareto 曲线、12 个只读 MCP 工具、可选 `[smt]` 扩展、零 CDN 与零 PyPI 铁律不变）。目前版本 v2.7.0。

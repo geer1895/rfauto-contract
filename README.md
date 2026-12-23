@@ -138,7 +138,7 @@ print(report.overall_status.value, report.exit_code)
 
 ---
 
-## Visual Web Workbench (`v2.6.0`, Offline & Bilingual)
+## Visual Web Workbench (`v2.7.0`, Offline & Bilingual)
 
 Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers) with two themes (**Bench Dark** / **Lab Paper**), instant `ZH` / `EN` switching, and a 6-step interactive guide.
 
@@ -198,7 +198,7 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {2.6.0},
+  version = {2.7.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 
 ## Release Notes
 
-Release Notes: This Q4 milestone release (`v2.6.0`) upgrades `rfpack-inspect --html` to render a zero-CDN dual-signed single-file `.rfproof` HTML report across all 10 `.rfpack.zip v3` §15.1 keys (`reporters/rfproof_html.py`, `bundle_manifest_sha256` + `proof_envelope_sha256`, non-collapsible `HARD_VIOLATION` banner), adds cross-bundle `merkle_lineage` binary Merkle root & DAG consistency auditing (`checks/merkle_lineage.py`, `--lineage` CLI flag and `lineage_paths` on `rf_inspect_rfpack`, enforcing `exit_code == 2` on tampering/broken links/cycles), fixes the W17 COM pulse-response waterfall SVG x-axis label overlap (`viz.js`, `22 px` vertical clearance below `+7`/`+8` ticks), and syncs Agent skills, CI templates, docs, and version metadata (keeping 62 SymPy-verified bounds, 26 metrics, 27 Pareto curves, 12 read-only MCP tools, optional `[smt]` extra, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v2.6.0`.
+Release Notes: This Q5 kickoff release (`v2.7.0`) adds the Pre-Tapeout Final Signoff Gate rule engine (`checks/tapeout_gate.py`) aggregating 8 engineering pillars (B1–B62, GUM MC, PDN, thermo-elastic Ruze, multipactor, IPC-2581/Gerber X3 DRC, tamper lock, and `merkle_lineage`) to issue tamper-evident §15.1 `tapeout_certificate.json` (`HARD_VIOLATION exit_code == 2` on axiom breaches, missing required locks, lineage tampering, or forged approvals), wires anti-forgery verification into `ContractRunner.run_rfpack` and zero-CDN `.rfproof` HTML reports, adds the `rfauto-contract tapeout-signoff` CLI, and syncs Agent skills, CI templates, docs, and version metadata (keeping 62 SymPy-verified bounds, 26 metrics, 27 Pareto curves, 12 read-only MCP tools, optional `[smt]` extra, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v2.7.0`.

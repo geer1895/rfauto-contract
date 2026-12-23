@@ -82,7 +82,11 @@ def _compact_metric(key: str, blk: dict[str, Any]) -> str:
         r = str(blk.get("bundle_merkle_root") or blk.get("root_hash") or "—")
         return f"root={r[:12]}…, stage={blk.get('stage', '—')}"
     if key == "tapeout_certificate":
-        return f"id={blk.get('certificate_id', '—')}, signed={blk.get('all_checks_signed', '—')}"
+        verdict = blk.get("verdict") or blk.get("status") or "—"
+        return (
+            f"id={blk.get('certificate_id', '—')}, verdict={verdict}, "
+            f"signed={blk.get('all_checks_signed', '—')}"
+        )
     return "—"
 
 
@@ -263,6 +267,7 @@ def render_rfproof_html(
     report: ContractReport,
     loaded: dict[str, Any] | None = None,
     lineage_audit: dict[str, Any] | None = None,
+    tapeout_certificate: dict[str, Any] | None = None,
     svg_plot: str = "",
     smith_svg: str = "",
     tdr_svg: str = "",
@@ -284,8 +289,20 @@ def render_rfproof_html(
         expected_signature_hex=expected_signature_hex,
     )
     present_count = sum(1 for r in key_rows if r["present"])
-    overall_exit = int(dual["overall_exit_code"])
-    overall_status = str(dual["overall_status"])
+    tc_eff = (
+        tapeout_certificate
+        if tapeout_certificate is not None
+        else (
+            bundle_loaded["payloads"].get("tapeout_certificate")
+            if isinstance(bundle_loaded["payloads"].get("tapeout_certificate"), dict)
+            else None
+        )
+    )
+    tc_exit = int(tc_eff.get("exit_code", 0)) if isinstance(tc_eff, dict) else 0
+    overall_exit = max(int(dual["overall_exit_code"]), tc_exit)
+    overall_status = (
+        "HARD_VIOLATION" if overall_exit == 2 else str(dual["overall_status"])
+    )
     hard_violation = overall_exit == 2
 
     banner_html = ""
@@ -324,6 +341,31 @@ def render_rfproof_html(
             "</tr>"
         )
     rows_html = "\n".join(rows_html_parts)
+
+    tc_html = ""
+    if isinstance(tc_eff, dict):
+        tc_verdict = str(tc_eff.get("verdict") or tc_eff.get("status") or "—")
+        tc_cls = _badge_class(
+            "HARD_VIOLATION"
+            if tc_exit == 2
+            else ("FAIL" if tc_exit == 1 else tc_verdict)
+        )
+        tc_sha = _esc(tc_eff.get("certificate_sha256") or "—")
+        tc_html = (
+            '<section class="card">'
+            '<h2><span data-en="Pre-Tapeout Signoff Certificate" '
+            'data-zh="流片前终审签核证书">Pre-Tapeout Signoff Certificate</span></h2>'
+            '<div class="meta-grid">'
+            f'<div class="kv"><span class="lbl">verdict</span>'
+            f'<span class="badge badge--{tc_cls}">{_esc(tc_verdict)} · exit={tc_exit}</span></div>'
+            f'<div class="kv"><span class="lbl">certificate_id</span>'
+            f'<span class="mono">{_esc(tc_eff.get("certificate_id", "—"))}</span></div>'
+            f'<div class="kv"><span class="lbl">all_checks_signed</span>'
+            f'<span class="mono">{_esc(tc_eff.get("all_checks_signed", "—"))}</span></div>'
+            f'<div class="kv"><span class="lbl">certificate_sha256</span>'
+            f'<span class="mono sha">{tc_sha}</span></div>'
+            "</div></section>"
+        )
 
     lineage_html = ""
     if lineage_audit is not None:
@@ -518,6 +560,8 @@ footer {{
       </div>
     </div>
   </section>
+
+  {tc_html}
 
   {lineage_html}
 

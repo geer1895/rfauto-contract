@@ -389,6 +389,7 @@ class ContractRunner:
         base_dir: Path | None = None,
         artifact_origin: str = "em_simulation",
         measured_mask: np.ndarray | None = None,
+        verify_tapeout_cert: bool = True,
     ) -> ContractReport:
         """Verify a neutral ``.rfpack.zip`` bundle (SHA-256 + forensics + optional contract)."""
         from rfauto_contract.io.rfpack import load_rfpack
@@ -792,6 +793,25 @@ class ContractRunner:
                         details=fp_blk,
                     )
                 )
+
+        tc_blk = payloads.get("tapeout_certificate")
+        if verify_tapeout_cert and isinstance(tc_blk, dict):
+            from rfauto_contract.checks.tapeout_gate import verify_tapeout_certificate_payload
+
+            report.metadata["tapeout_certificate"] = tc_blk
+            all_prior = [*report.results, *payload_checks]
+            other_hard = any(
+                r.tier == VerdictTier.HARD_VIOLATION and r.status == CheckStatus.FAIL
+                for r in all_prior
+            )
+            other_fail = any(r.status == CheckStatus.FAIL for r in all_prior)
+            payload_checks.append(
+                verify_tapeout_certificate_payload(
+                    tc_blk,
+                    other_hard_violation=other_hard,
+                    other_failed=other_fail,
+                )
+            )
 
         if payload_checks:
             merged_results = [*report.results, *payload_checks]

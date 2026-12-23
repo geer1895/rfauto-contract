@@ -1,4 +1,4 @@
-# 验证保真度、适用域与已知盲区说明书（FIDELITY, v2.6.0 / Loop Bench v5.x）
+# 验证保真度、适用域与已知盲区说明书（FIDELITY, v2.7.0 / Loop Bench v5.x）
 
 借鉴开源硬件 CI 标杆项目的透明工程哲学，本文档如实披露 `rfauto-contract` 中全部 **62 条 `RF-Bounds` 规则（`52 core_rf` + `10 rf_system`）+ 27 条动态 Pareto 权衡曲线 + 26 项插件指标 + 取证/TDR/仲裁/统计良率/多物理场/量子签核模块**的验证等级、裁决层级、SymPy 符号证明覆盖、强制前置假设与已知盲区。核心信条：**宁可诚实返回 `OUT_OF_SCOPE`，绝不制造一起冤假错案。**
 

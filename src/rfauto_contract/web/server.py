@@ -152,7 +152,7 @@ def serve_workbench(
     srv = create_workbench_server(host=host, port=port, datasets_dir=datasets_dir)
     actual_port = srv.server_address[1]
     print(
-        f"rfauto · Contract v2.6.0 (Loop Bench v5.x · Bench Dark / Lab Paper) at http://{host}:{actual_port}"
+        f"rfauto · Contract v2.7.0 (Loop Bench v5.x · Bench Dark / Lab Paper) at http://{host}:{actual_port}"
     )
     try:
         srv.serve_forever()

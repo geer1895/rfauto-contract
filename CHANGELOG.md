@@ -2,6 +2,14 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [2.7.0] - 2026-12-23
+
+### Added
+- **Pre-Tapeout Final Signoff Gate Rule Engine (`checks/tapeout_gate.py`, `C-270CT-1`)**:
+  - Added `evaluate_tapeout_signoff_gate(...)` aggregating all 8 signoff pillars (`physics_bounds_b1_b62`, `uncertainty_gum_mc`, `pdn_signoff`, `multiphysics_thermo_ruze`, `multipactor_margin`, `fab_drc_ipc2581_gerber`, `tamper_lock`, `merkle_lineage`) and issuing tamper-evident §15.1 `tapeout_certificate.json` (`verdict`, `exit_code`, `all_checks_signed`, `certificate_sha256`, `passivity_enforced_silently=False`, `allow_nan=False`).
+  - Added `verify_tapeout_certificate_payload(...)` integrated into `ContractRunner.run_rfpack` (`rfpack.tapeout_certificate`), hard-blocking forged approvals, digest tampering, missing required locks, or broken lineage with `HARD_VIOLATION (exit_code == 2)`.
+  - Added CLI command `rfauto-contract tapeout-signoff` (`--topology`, `--lineage`, `--lock-sha256`, `--expected-lock-sha256`, `--drc-json`, `--out`, `--html`, `--json`) and pre-tapeout certificate summary card inside zero-CDN `.rfproof` HTML reports.
+
 ## [2.6.0] - 2026-12-23
 
 ### Added

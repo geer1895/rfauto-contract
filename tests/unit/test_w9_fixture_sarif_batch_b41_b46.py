@@ -328,7 +328,7 @@ def test_w9_bounds_b41_to_b46_sympy_and_hard_violations() -> None:
 
 
 def test_w9_ui_polish_version_and_hygiene() -> None:
-    assert __version__ == "2.6.0"
+    assert __version__ == "2.7.0"
     idx_html = (REPO_ROOT / "src/rfauto_contract/web/static/index.html").read_text(encoding="utf-8")
     assert f"v{__version__}" in idx_html and f'?v={__version__}"' in idx_html
     assert "v2.0.0a1" not in idx_html

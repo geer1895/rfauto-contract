@@ -273,7 +273,7 @@ def test_b53_to_b57_oos_and_hard_violations_and_version_sync() -> None:
         compute_emc_radiated_e_dbuv_m("loop", 1e8, 1e-3, 0.0, loop_area_m2=1e-4)
 
     # Version, rule counts, and byte-identical SKILL.md mirrors
-    assert __version__ == "2.6.0"
+    assert __version__ == "2.7.0"
     cat = RuleCatalogService().summary()
     assert cat["bounds_count"] == 62
     assert cat["core_rf_count"] == 52

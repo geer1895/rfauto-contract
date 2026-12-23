@@ -894,6 +894,100 @@ def rfpack_inspect(
         raise typer.Exit(code=overall_exit)
 
 
+@app.command("tapeout-signoff")
+def tapeout_signoff(
+    bundle: Annotated[Path, typer.Argument(help="Path to .rfpack.zip v3 bundle.")],
+    topology: Annotated[str, typer.Option("--topology", help="Target RF topology label.")] = (
+        "generic"
+    ),
+    lineage: Annotated[
+        list[Path] | None,
+        typer.Option("--lineage", help="Parent .rfpack.zip bundle(s) for Merkle lineage audit."),
+    ] = None,
+    lock_sha256: Annotated[
+        str | None,
+        typer.Option("--lock-sha256", help="64-hex tamper lock SHA-256."),
+    ] = None,
+    expected_lock_sha256: Annotated[
+        str | None,
+        typer.Option("--expected-lock-sha256", help="Expected 64-hex lock SHA-256 to match."),
+    ] = None,
+    require_lock: Annotated[
+        bool,
+        typer.Option("--require-lock/--no-require-lock", help="Require tamper lock_sha256."),
+    ] = True,
+    drc_json: Annotated[
+        Path | None,
+        typer.Option("--drc-json", help="Optional IPC-2581 / Gerber X3 fab_drc JSON file."),
+    ] = None,
+    out_cert: Annotated[
+        Path | None,
+        typer.Option("--out", help="Output path for tapeout_certificate.json."),
+    ] = None,
+    html_out: Annotated[
+        Path | None,
+        typer.Option("--html", help="Optional .rfproof HTML output path."),
+    ] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit certificate JSON.")] = False,
+) -> None:
+    """Evaluate all 8 pre-tapeout signoff pillars and issue tapeout_certificate.json."""
+    from rfauto_contract.checks.merkle_lineage import audit_merkle_lineage_chain
+    from rfauto_contract.checks.tapeout_gate import evaluate_tapeout_signoff_gate
+    from rfauto_contract.reporters.rfproof_html import render_rfproof_html
+
+    try:
+        drc_data = _load_json_dict(drc_json, "drc-json") if drc_json is not None else None
+        cert = evaluate_tapeout_signoff_gate(
+            bundle,
+            topology=topology,
+            lineage_paths=lineage,
+            lock_sha256=lock_sha256,
+            expected_lock_sha256=expected_lock_sha256,
+            require_lock=require_lock,
+            fab_drc=drc_data,
+        )
+    except (FileNotFoundError, OSError, ValueError, zipfile.BadZipFile, json.JSONDecodeError) as e:
+        typer.echo(f"Tapeout signoff error: {e}", err=True)
+        raise typer.Exit(code=3) from e
+
+    if out_cert is not None:
+        out_cert.parent.mkdir(parents=True, exist_ok=True)
+        out_cert.write_text(
+            json.dumps(cert, indent=2, ensure_ascii=False, allow_nan=False) + "\n",
+            encoding="utf-8",
+        )
+    if html_out is not None:
+        loaded = load_rfpack(bundle)
+        rep = ContractRunner().run_rfpack(bundle, verify_tapeout_cert=False)
+        lineage_audit = (
+            audit_merkle_lineage_chain([*(lineage or ()), bundle])
+            if lineage or isinstance(loaded["payloads"].get("merkle_lineage"), dict)
+            else None
+        )
+        html_out.parent.mkdir(parents=True, exist_ok=True)
+        html_out.write_text(
+            render_rfproof_html(
+                bundle,
+                report=rep,
+                loaded=loaded,
+                lineage_audit=lineage_audit,
+                tapeout_certificate=cert,
+            ),
+            encoding="utf-8",
+        )
+
+    if as_json:
+        typer.echo(json.dumps(cert, indent=2, ensure_ascii=False, allow_nan=False))
+    else:
+        typer.echo(
+            f"Tapeout {cert['verdict']}: {cert['certificate_id']} "
+            f"(exit={cert['exit_code']}, hard={cert['hard_violation_pillars']}, "
+            f"fail={cert['failed_pillars']})"
+        )
+    if int(cert["exit_code"]) != 0:
+        raise typer.Exit(code=int(cert["exit_code"]))
+
+
 @app.command()
 def budget(
     link_yaml: Annotated[Path, typer.Argument(help="Path to cascaded link budget YAML.")],
