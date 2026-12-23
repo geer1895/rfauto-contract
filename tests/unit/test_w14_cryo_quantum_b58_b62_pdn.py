@@ -55,10 +55,23 @@ def test_b58_to_b62_sympy_symbolic_parity() -> None:
     t1_num = compute_purcell_t1_us(1500.0, 50.0, 2.0, filter_factor=10.0)
     assert math.isclose(t1_num, t1_sym, rel_tol=1e-12)
 
-    # B59 Koch dispersive shift chi
-    chi_sym = float((-(g_s**2) * a_s / (d_s * (d_s + a_s))).subs(subs).evalf())
+    # B59 Koch dispersive shift: chi = g^2/Delta - g^2/(Delta+alpha) = +g^2*alpha/(Delta*(Delta+a))
+    chi_sym = float(((g_s**2) * a_s / (d_s * (d_s + a_s))).subs(subs).evalf())
     chi_num = compute_transmon_dispersive_chi_mhz(50.0, 1500.0, -250.0)
     assert math.isclose(chi_num, chi_sym, rel_tol=1e-12)
+    # Typical transmon (f_q < f_r => Delta < 0) gives negative chi; alpha -> -inf -> g^2/Delta.
+    assert math.isclose(
+        compute_transmon_dispersive_chi_mhz(50.0, -1500.0, -250.0),
+        -0.23809523809523808,
+        rel_tol=1e-12,
+    )
+    assert math.isclose(
+        compute_transmon_dispersive_chi_mhz(50.0, -1500.0, -1.0e12),
+        (50.0**2) / (-1500.0),
+        rel_tol=1e-8,
+    )
+    # Straddling regime (0 < Delta < |alpha|) flips sign to positive chi.
+    assert compute_transmon_dispersive_chi_mhz(50.0, 100.0, -250.0) > 0.0
 
     # B60 Critical photon number
     nc_sym = float(((d_s**2) / (4 * g_s**2)).subs(subs).evalf())
@@ -160,7 +173,7 @@ def test_b58_to_b62_oos_and_caves_hard_violation() -> None:
                 "delta_mhz": 100.0,
                 "g_mhz": 30.0,
                 "alpha_mhz": -250.0,
-                "claimed_chi_mhz": -1.5,
+                "claimed_chi_mhz": 15.0,
             }
         },
     )

@@ -40,7 +40,7 @@ def compute_transmon_dispersive_chi_mhz(
     """Exact Koch et al. (2007) transmon dispersive shift chi (MHz)."""
     if g_mhz <= 0.0 or delta_mhz == 0.0 or alpha_mhz == 0.0 or (delta_mhz + alpha_mhz) == 0.0:
         raise ValueError("Require g_mhz>0, delta_mhz!=0, alpha_mhz!=0, delta+alpha!=0.")
-    return float(-(g_mhz**2) * alpha_mhz / (delta_mhz * (delta_mhz + alpha_mhz)))
+    return float((g_mhz**2) * alpha_mhz / (delta_mhz * (delta_mhz + alpha_mhz)))
 
 
 def compute_critical_photon_ncrit(delta_mhz: float, g_mhz: float) -> float:
@@ -160,7 +160,7 @@ class QuantumDispersiveChiRule:
 
     rule_id = "bounds.quantum_dispersive_chi_bound"
     provenance = (
-        "Koch et al., Phys. Rev. A 76, 042319 (2007): chi = -g^2*alpha/(Delta*(Delta+alpha))."
+        "Koch et al., Phys. Rev. A 76, 042319 (2007): chi = g^2*alpha/(Delta*(Delta+alpha))."
     )
 
     def check_preconditions(

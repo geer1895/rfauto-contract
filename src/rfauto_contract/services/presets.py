@@ -556,7 +556,7 @@ BOUND_PRESETS: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
             "f_r_ghz": 6.5,
             "g_mhz": 50.0,
             "alpha_mhz": -250.0,
-            "claimed_chi_mhz": 0.238,
+            "claimed_chi_mhz": -0.238,
         },
     ),
     "quantum_critical_photon_ncrit": (
