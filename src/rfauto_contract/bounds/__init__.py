@@ -1,4 +1,4 @@
-"""Pre-flight RF-Bounds theoretical feasibility oracle (52 rules, Assumptions-as-Code)."""
+"""Pre-flight RF-Bounds theoretical feasibility oracle (57 rules, Assumptions-as-Code)."""
 
 from rfauto_contract.bounds.active_two_port import ActiveTwoPortRule, compute_two_port_invariants
 from rfauto_contract.bounds.adc_enob import AdcEnobJitterRule, compute_adc_enob_ceiling
@@ -58,6 +58,18 @@ from rfauto_contract.bounds.doherty_backoff import (
     DohertyBackoffEfficiencyRule,
     compute_class_b_backoff_efficiency,
     compute_doherty_efficiency,
+)
+from rfauto_contract.bounds.emc_esd import (
+    EmcApertureSlotShieldingRule,
+    EmcCommonModeCurrentRule,
+    EmcConductedLisnRule,
+    EmcRadiatedEmissionRule,
+    EsdMetallicEnclosureSeRule,
+    compute_aperture_slot_se_db,
+    compute_emc_radiated_e_dbuv_m,
+    compute_lisn_conducted_dbuv,
+    compute_max_common_mode_current_a,
+    compute_schelkunoff_se_db,
 )
 from rfauto_contract.bounds.evm_floor import EvmSnrPhaseNoiseRule, compute_evm_floor_pct
 from rfauto_contract.bounds.far_field import (
@@ -304,5 +316,15 @@ __all__ = [
     "MimoMegTrpConservationRule",
     "RuzeSurfaceErrorLossRule",
     "WheelerGratingLobeRule",
+    "EmcApertureSlotShieldingRule",
+    "EmcCommonModeCurrentRule",
+    "EmcConductedLisnRule",
+    "EmcRadiatedEmissionRule",
+    "EsdMetallicEnclosureSeRule",
+    "compute_aperture_slot_se_db",
+    "compute_emc_radiated_e_dbuv_m",
+    "compute_lisn_conducted_dbuv",
+    "compute_max_common_mode_current_a",
+    "compute_schelkunoff_se_db",
     "solve_pick_min_rho",
 ]

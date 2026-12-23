@@ -1,4 +1,4 @@
-"""Registry and dispatcher for all 52 pre-flight RF-Bounds theoretical feasibility rules."""
+"""Registry and dispatcher for all 57 pre-flight RF-Bounds theoretical feasibility rules."""
 
 from __future__ import annotations
 
@@ -26,6 +26,13 @@ from rfauto_contract.bounds.cohn_loss import CohnFilterLossRule
 from rfauto_contract.bounds.coupler_conservation import CouplerConservationRule
 from rfauto_contract.bounds.diff_skew import DiffSkewModeConversionRule
 from rfauto_contract.bounds.doherty_backoff import DohertyBackoffEfficiencyRule
+from rfauto_contract.bounds.emc_esd import (
+    EmcApertureSlotShieldingRule,
+    EmcCommonModeCurrentRule,
+    EmcConductedLisnRule,
+    EmcRadiatedEmissionRule,
+    EsdMetallicEnclosureSeRule,
+)
 from rfauto_contract.bounds.evm_floor import EvmSnrPhaseNoiseRule
 from rfauto_contract.bounds.far_field import AntennaFarFieldDistanceRule
 from rfauto_contract.bounds.filter_order import HarmonicFilterOrderRule
@@ -141,7 +148,7 @@ class BoundRegistry:
 
 
 def create_default_bound_registry() -> BoundRegistry:
-    """Create a BoundRegistry pre-populated with all 52 built-in RF-Bounds rules."""
+    """Create a BoundRegistry pre-populated with all 57 built-in RF-Bounds rules."""
     registry = BoundRegistry()
     registry.register(LosslessReciprocal3PortRule(), "lossless_3port", "three_port_axiom")
     registry.register(BodeFanoCanonicalRule(), "bode_fano")
@@ -198,4 +205,10 @@ def create_default_bound_registry() -> BoundRegistry:
     registry.register(PllIntegratedJitterRule(), "pll_jitter", "jitter_fom")
     registry.register(RadarIsacRangeDopplerCrlbRule(), "isac_crlb", "range_doppler_crlb")
     registry.register(IsacAngleSensingCommRule(), "isac_angle", "sensing_comm_pareto")
+    # v2.1.0 (W13) additions (B53-B57)
+    registry.register(EmcRadiatedEmissionRule(), "emc_radiated", "radiated_emission")
+    registry.register(EmcConductedLisnRule(), "emc_conducted", "lisn_emission")
+    registry.register(EmcCommonModeCurrentRule(), "emc_cm_current", "cm_cable_current")
+    registry.register(EmcApertureSlotShieldingRule(), "emc_slot_se", "aperture_se")
+    registry.register(EsdMetallicEnclosureSeRule(), "esd_shielding", "schelkunoff_se")
     return registry

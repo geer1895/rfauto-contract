@@ -71,7 +71,7 @@ bounds:
 
     b_cat = json.loads(rf_resource_bounds_catalog())
     m_cat = json.loads(rf_resource_metrics_catalog())
-    assert b_cat["bounds_count"] == 52 and b_cat["core_rf_count"] == 42
+    assert b_cat["bounds_count"] == 57 and b_cat["core_rf_count"] == 47
     assert m_cat["metrics_count"] == 26
 
     diff_out = rf_diff_sparams(str(p1), str(p2))

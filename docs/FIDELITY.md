@@ -81,3 +81,9 @@
 | `feasibility.formal_unsat_core` (`formal_proof.json`) | `HARD_VIOLATION` / `SPEC_ASSERTION` | `Tier-1/2` | 可选 `[smt]` `z3-solver` (MIT) 或 SymPy/HiGHS 回退 | `certificate_sha256` 篡改硬返 `exit_code == 2`；当前回退覆盖线性实算术约束 |
 | `services.broadband_synthesis` (SRFT / Brune–Darlington) | `AXIOM_VERIFIED` | `Derived` | Hurwitz 稳定 + 正实性 + Feldtkeller 分解 | 全频段核验 $|S_{11}|^2 + |S_{21}|^2 \le 1 + 10^{-10}$；未包含寄生与版图损耗 |
 | `checks.uncertainty` (JCGM 102 / cg-12 / OTA / Joint MC) | `CONDITIONAL_BOUND` | `Tier-2` | 确定性种子与完整误差分量 | 缺关键项诚实报 `OUT_OF_SCOPE`；强非线性边界下以 MC 覆盖区间为准 |
+| `bounds.emc_radiated_emission_dipole` (B53) | `CONDITIONAL_BOUND` | `Tier-1/2` | 电小环/短偶极远场条件与用户限值 `limit_dbuv_m` | 不含受版权限值表；近场与复杂机箱谐振需全波复核 |
+| `bounds.emc_conducted_lisn_emission` (B54) | `CONDITIONAL_BOUND` | `Tier-1/2` | 已知 LISN 阻抗与用户限值 `limit_dbuv` | 被动滤波器负插损硬报 `exit_code == 2`；未含共/差模耦合转换 |
+| `bounds.emc_common_mode_cable_current` (B55) | `CONDITIONAL_BOUND` | `Tier-1/2` | 线缆长度、测试距离与用户辐射限值 | 假设电短/最坏相干辐射；长线驻波包络以实测扫描为准 |
+| `bounds.emc_aperture_slot_shielding` (B56) | `CONDITIONAL_BOUND` | `Tier-1/2` | 单面开孔最大尺寸与可选板厚/孔数 | $l_{\max} \ge \lambda/2$ 诚实判 `SE = 0 dB`；不覆盖垫片接触老化 |
+| `bounds.esd_metallic_enclosure_se` (B57) | `HARD_VIOLATION` / `CONDITIONAL_BOUND` | `Tier-1/2` | 良导体平面波 Schelkunoff `R + A + B` | 非物理负电导/厚度/磁导率硬报 `exit_code == 2`；未计接缝与开孔泄漏 |
+| `rfpack.multiphysics_stress` / `rfpack.multipactor_margin` | `HARD_VIOLATION` / `SPEC_ASSERTION` | `Tier-1/2` | §15.1 `multiphysics_stress.json` / `multipactor_margin.json` | 击穿（`margin_db < 0`）、非有限数或绝对零度以下硬返 `exit_code == 2`；超屈服/超 Ruze/`< 6 dB` 返 `FAIL` |

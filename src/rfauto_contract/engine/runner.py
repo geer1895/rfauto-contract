@@ -717,6 +717,24 @@ class ContractRunner:
             report.metadata["xparam_nonlinear"] = xp_blk
             payload_checks.append(check_xparam_rfpack_payload(xp_blk))
 
+        ms_blk = payloads.get("multiphysics_stress")
+        if isinstance(ms_blk, dict):
+            from rfauto_contract.checks.multiphysics_signoff import (
+                check_multiphysics_stress_payload,
+            )
+
+            report.metadata["multiphysics_stress"] = ms_blk
+            payload_checks.append(check_multiphysics_stress_payload(ms_blk))
+
+        mp_blk = payloads.get("multipactor_margin")
+        if isinstance(mp_blk, dict):
+            from rfauto_contract.checks.multiphysics_signoff import (
+                check_multipactor_margin_payload,
+            )
+
+            report.metadata["multipactor_margin"] = mp_blk
+            payload_checks.append(check_multipactor_margin_payload(mp_blk))
+
         fp_blk = payloads.get("formal_proof")
         if isinstance(fp_blk, dict):
             from rfauto_contract.services.broadband_synthesis import (

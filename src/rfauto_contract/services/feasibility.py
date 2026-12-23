@@ -213,7 +213,7 @@ def compute_feasibility_polytope(
     prior_points: list[dict[str, Any]] | None = None,
     spec_targets: dict[str, Any] | list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Synthesize a certified inner feasibility polytope & Chebyshev ball across all 52 bounds."""
+    """Synthesize a certified inner feasibility polytope & Chebyshev ball across all 57 bounds."""
     if not math.isfinite(f_ghz) or f_ghz <= 0.0:
         raise ValueError(f"f_ghz must be finite and > 0, got {f_ghz!r}")
     if not math.isfinite(bw_frac) or not (0.0 < bw_frac < 1.5):
@@ -428,7 +428,7 @@ def compute_feasibility_polytope(
             "vertices": verified_verts,
         }
 
-    # Evaluate all 52 catalog RF-Bounds honestly (preserving OUT_OF_SCOPE abstentions).
+    # Evaluate all 57 catalog RF-Bounds honestly (preserving OUT_OF_SCOPE abstentions).
     reg = create_default_bound_registry()
     status_counts = {"PASS": 0, "WARN": 0, "FAIL": 0, "OUT_OF_SCOPE": 0}
     evaluated_ids: list[str] = []
@@ -905,7 +905,7 @@ def render_feasibility_html(data: dict[str, Any]) -> str:
         poly_card = (
             '<div class="card"><div class="head">'
             '<h2 data-i18n="poly_t">认证可行域多胞体切片与 Chebyshev 球</h2>'
-            f'<span class="prov">52-bound FP={esc(str(bv.get("false_positive_count", 0)))} '
+            f'<span class="prov">57-bound FP={esc(str(bv.get("false_positive_count", 0)))} '
             f'· r_norm={esc(str(cb.get("radius_normalized", 0)))}</span></div>'
             '<div class="body" style="display:grid;grid-template-columns:'
             'repeat(auto-fit,minmax(260px,1fr));gap:12px">'

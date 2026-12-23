@@ -486,4 +486,55 @@ BOUND_PRESETS: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
             "target_angle_std_deg": 2.0,
         },
     ),
+    # v2.1.0 (W13) additions (B53-B57)
+    "emc_radiated_emission_dipole": (
+        {"passive": True, "reciprocal": True, "num_ports": 1},
+        {
+            "mode": "loop",
+            "freq": "100 MHz",
+            "current_a": 1.0e-3,
+            "loop_area_m2": 1.0e-4,
+            "distance": "3 m",
+            "limit_dbuv_m": 40.0,
+        },
+    ),
+    "emc_conducted_lisn_emission": (
+        {"passive": True, "reciprocal": True, "num_ports": 1},
+        {
+            "noise_current_a": 1.0e-4,
+            "z_lisn_ohm": 50.0,
+            "filter_il_db": 20.0,
+            "limit_dbuv": 60.0,
+        },
+    ),
+    "emc_common_mode_cable_current": (
+        {"passive": True, "reciprocal": True, "num_ports": 1},
+        {
+            "freq": "100 MHz",
+            "cable_length": "1 m",
+            "distance": "3 m",
+            "limit_dbuv_m": 40.0,
+            "measured_i_cm_a": 2.0e-6,
+        },
+    ),
+    "emc_aperture_slot_shielding": (
+        {"passive": True, "reciprocal": True, "num_ports": 1},
+        {
+            "freq": "1 GHz",
+            "max_dim": "15 mm",
+            "thickness": "2 mm",
+            "n_apertures": 1,
+            "claimed_se_db": 20.0,
+        },
+    ),
+    "esd_metallic_enclosure_se": (
+        {"passive": True, "reciprocal": True, "num_ports": 1},
+        {
+            "freq": "100 MHz",
+            "thickness": "1 mm",
+            "sigma_s_per_m": 3.5e7,
+            "mu_r": 1.0,
+            "claimed_se_db": 60.0,
+        },
+    ),
 }

@@ -205,8 +205,8 @@ def test_w9_bounds_b41_to_b46_sympy_and_hard_violations() -> None:
     base = Path.cwd()
     # Catalog invariants: 46 total = 36 core_rf + 10 rf_system, 26 metrics.
     cat = RuleCatalogService().summary()
-    assert cat["bounds_count"] == 52
-    assert cat["core_rf_count"] == 42
+    assert cat["bounds_count"] == 57
+    assert cat["core_rf_count"] == 47
     assert cat["rf_system_count"] == 10
     assert cat["metrics_count"] == 26
 
@@ -328,7 +328,7 @@ def test_w9_bounds_b41_to_b46_sympy_and_hard_violations() -> None:
 
 
 def test_w9_ui_polish_version_and_hygiene() -> None:
-    assert __version__ == "2.0.0"
+    assert __version__ == "2.1.0"
     idx_html = (REPO_ROOT / "src/rfauto_contract/web/static/index.html").read_text(encoding="utf-8")
     assert f"v{__version__}" in idx_html and f'?v={__version__}"' in idx_html
     assert "v2.0.0a1" not in idx_html

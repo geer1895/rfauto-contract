@@ -2,6 +2,14 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [2.1.0] - 2026-12-23
+
+### Added
+- **3D Thermo-Elastic Ruze & Multipactor/Corona RFPack Signoff (`checks/multiphysics_signoff.py`, `engine/runner.py`, `C-210CT-1`)**:
+  - Wired `check_multiphysics_stress_payload` (exact Ruze gain loss + scatter sidelobe rise estimate, yield/thermal checks; non-finite / `< -273.15 C` / negative stress → `HARD_VIOLATION` `exit_code == 2`) and `check_multipactor_margin_payload` (`margin_db < 0` or `HARD_VIOLATION` → `exit_code == 2`, `0..6 dB` → `FAIL` `exit_code == 1`) into `ContractRunner.run_rfpack`.
+- **5 New SymPy-Verified EMC/ESD Bounds B53–B57 (`bounds/emc_esd.py`, `52 → 57`: `47 core_rf + 10 rf_system`, `26 metrics`)**:
+  - First-principles formulas only (zero copyrighted regulatory limit tables): `emc_radiated_emission_dipole`, `emc_conducted_lisn_emission`, `emc_common_mode_cable_current`, `emc_aperture_slot_shielding` ($l_{\max} \ge \lambda/2 \to 0\text{ dB}$), and `esd_metallic_enclosure_se` (Schelkunoff `R + A + B`).
+
 ## [2.0.0] - 2026-12-23
 
 ### Added

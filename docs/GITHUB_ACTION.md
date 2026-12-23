@@ -36,17 +36,17 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Check RF Device Contract
-        uses: geer1895/rfauto-contract@v2.0.0
+        uses: geer1895/rfauto-contract@v2.1.0
         with:
           mode: check
           target: rf-contract.yaml
           out-dir: rf_reports
-          version: v2.0.0
+          version: v2.1.0
           install-method: git
           upload-sarif: "true"
 
       - name: Evaluate RX Cascaded Link Budget
-        uses: geer1895/rfauto-contract@v2.0.0
+        uses: geer1895/rfauto-contract@v2.1.0
         with:
           mode: budget
           target: rx-link-budget.yaml
@@ -66,12 +66,12 @@ jobs:
 To avoid cloning via git during CI, pass a GitHub Release `.whl` URL:
 
 ```yaml
-- uses: geer1895/rfauto-contract@v2.0.0
+- uses: geer1895/rfauto-contract@v2.1.0
   with:
     mode: check
     target: rf-contract.yaml
     install-method: wheel
-    wheel-url: https://github.com/geer1895/rfauto-contract/releases/download/v2.0.0/rfauto_contract-2.0.0-py3-none-any.whl
+    wheel-url: https://github.com/geer1895/rfauto-contract/releases/download/v2.1.0/rfauto_contract-2.1.0-py3-none-any.whl
 ```
 
 > Never use a directory named `contract/` for `out-dir`. Use `rf_reports/`.

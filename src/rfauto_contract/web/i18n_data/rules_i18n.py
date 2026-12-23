@@ -1,4 +1,4 @@
-"""Bilingual rule labels & typed interactive form schemas for all 52 RF-Bounds rules."""
+"""Bilingual rule labels & typed interactive form schemas for all 57 RF-Bounds rules."""
 
 from __future__ import annotations
 
@@ -213,6 +213,26 @@ RULE_LABELS: dict[str, dict[str, str]] = {
     "isac_angle_sensing_comm_tradeoff": {
         "zh": "ISAC 角度 CRLB 与通感帕累托界",
         "en": "ISAC Angle CRLB & Comm Tradeoff",
+    },
+    "emc_radiated_emission_dipole": {
+        "zh": "EMC 辐射骚扰远场界（小环/偶极子）",
+        "en": "EMC Radiated Emission (Loop/Dipole)",
+    },
+    "emc_conducted_lisn_emission": {
+        "zh": "EMC LISN 传导骚扰电压界",
+        "en": "EMC Conducted LISN Emission",
+    },
+    "emc_common_mode_cable_current": {
+        "zh": "EMC 共模线缆辐射电流上限",
+        "en": "EMC Common-Mode Cable Current",
+    },
+    "emc_aperture_slot_shielding": {
+        "zh": "EMC 开孔缝隙与截止波导屏蔽效能",
+        "en": "EMC Aperture/Slot Shielding (SE)",
+    },
+    "esd_metallic_enclosure_se": {
+        "zh": "ESD 金属外壳 Schelkunoff 屏蔽效能",
+        "en": "ESD Metallic Shielding (Schelkunoff)",
     },
 }
 
@@ -795,6 +815,63 @@ RULE_FORMS: dict[str, list[dict[str, Any]]] = {
             "type": "number",
             "zh": "目标测角精度 (°)",
             "en": "Angle Std (°)",
+        },
+    ],
+    "emc_radiated_emission_dipole": [
+        {
+            "key": "mode",
+            "type": "select",
+            "zh": "辐射模式",
+            "en": "Mode",
+            "options": ["loop", "dipole"],
+        },
+        {"key": "freq", "type": "text", "zh": "频率", "en": "Frequency"},
+        {"key": "current_a", "type": "number", "zh": "电流 (A)", "en": "Current (A)"},
+        {"key": "distance", "type": "text", "zh": "测试距离", "en": "Distance"},
+        {
+            "key": "limit_dbuv_m",
+            "type": "number",
+            "zh": "用户限值 (dBµV/m)",
+            "en": "Limit (dBuV/m)",
+        },
+    ],
+    "emc_conducted_lisn_emission": [
+        {"key": "noise_current_a", "type": "number", "zh": "噪声电流 (A)", "en": "Noise I (A)"},
+        {"key": "z_lisn_ohm", "type": "number", "zh": "LISN 阻抗 (Ω)", "en": "LISN Z (Ohm)"},
+        {"key": "filter_il_db", "type": "number", "zh": "滤波器插损 (dB)", "en": "Filter IL (dB)"},
+        {"key": "limit_dbuv", "type": "number", "zh": "用户限值 (dBµV)", "en": "Limit (dBuV)"},
+    ],
+    "emc_common_mode_cable_current": [
+        {"key": "freq", "type": "text", "zh": "频率", "en": "Frequency"},
+        {"key": "cable_length", "type": "text", "zh": "线缆长度", "en": "Cable Length"},
+        {
+            "key": "limit_dbuv_m",
+            "type": "number",
+            "zh": "辐射限值 (dBµV/m)",
+            "en": "Limit (dBuV/m)",
+        },
+        {"key": "measured_i_cm_a", "type": "number", "zh": "共模电流 (A)", "en": "CM Current (A)"},
+    ],
+    "emc_aperture_slot_shielding": [
+        {"key": "freq", "type": "text", "zh": "频率", "en": "Frequency"},
+        {"key": "max_dim", "type": "text", "zh": "最大开孔尺寸", "en": "Max Aperture"},
+        {"key": "thickness", "type": "text", "zh": "壁厚", "en": "Wall Thickness"},
+        {
+            "key": "claimed_se_db",
+            "type": "number",
+            "zh": "声称屏蔽效能 (dB)",
+            "en": "Claimed SE (dB)",
+        },
+    ],
+    "esd_metallic_enclosure_se": [
+        {"key": "freq", "type": "text", "zh": "频率", "en": "Frequency"},
+        {"key": "thickness", "type": "text", "zh": "壳体厚度", "en": "Thickness"},
+        {"key": "sigma_s_per_m", "type": "number", "zh": "电导率 σ (S/m)", "en": "Sigma (S/m)"},
+        {
+            "key": "claimed_se_db",
+            "type": "number",
+            "zh": "声称屏蔽效能 (dB)",
+            "en": "Claimed SE (dB)",
         },
     ],
 }
