@@ -138,7 +138,7 @@ print(report.overall_status.value, report.exit_code)
 
 ---
 
-## Visual Web Workbench (`v2.8.0`, Offline & Bilingual)
+## Visual Web Workbench (`v2.9.0`, Offline & Bilingual)
 
 Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers) with two themes (**Bench Dark** / **Lab Paper**), instant `ZH` / `EN` switching, and a 6-step interactive guide.
 
@@ -198,7 +198,7 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {2.8.0},
+  version = {2.9.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 
 ## Release Notes
 
-Release Notes: This Q5 red-team hardening release (`v2.8.0`) closes 3 `ContractRunner.run_rfpack()` validation gaps—adding `rfpack.hil_measurement` passivity/integrity enforcement, single-bundle `rfpack.merkle_lineage` root recomputation and self-loop rejection, and deep `rfpack.si_pi_com` aggressor/non-finite/silent-clamping interception (all non-bypassable `HARD_VIOLATION exit_code == 2`)—tightens `formal_proof` contradiction checking, aligns built-in Loop Bench v5.x demo bundles with authentic Merkle roots, adds the 10 super-loops red-team penetration suite (`tests/unit/test_w20_superloops_redteam.py`), and syncs Agent skills, CI templates, docs, and version metadata (keeping 62 SymPy-verified bounds, 26 metrics, 27 Pareto curves, 12 read-only MCP tools + 2 resources, optional `[smt]` extra, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v2.8.0`.
+Release Notes: This Q5 milestone release (`v2.9.0`) completes WCAG 2.1 AA accessibility calibration across Loop Bench v5.x (`tokens.css`/`components.css`/`layout.css`/`index.html` — verified `>= 5.60:1` Bench Dark and `>= 4.86:1` Lab Paper text contrast, high-contrast `::selection`, bilingual `.rf-skip-link` to `#main-content`, global `:focus-visible` rings, `role="tabpanel"` & ARIA labels), polishes full-stack zero-PyPI CI templates and documentation (GitHub Actions, GitLab CI, Jenkins, Bazel `rules_rfcontract`, and `< 3 MB` offline WASM demo), adds `tests/unit/test_w21_wcag_and_ci_docs.py`, and syncs Agent skills and version metadata (keeping 62 SymPy-verified bounds, 26 metrics, 27 Pareto curves, 12 read-only MCP tools + 2 resources, optional `[smt]` extra, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v2.9.0`.

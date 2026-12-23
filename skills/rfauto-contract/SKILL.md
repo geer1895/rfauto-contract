@@ -1,9 +1,9 @@
 ---
 name: rfauto-contract
-description: Standalone RF/microwave physical contract verifier and zero-coupling rfauto family plugin for Touchstone (.s1p/.s2p/.s4p/.sNp/.ts) S-parameters & noise data, 62 SymPy-verified RF-Bounds rules (52 core_rf + 10 rf_system) with 27 live Pareto curves, 26 plugin metrics, 2,581-file tiered Touchstone corpus, zero-skrf fast loading, Triverio-FDR causality, AAA undersampling, TDR & root-cause forensics, Cpk/Clopper-Pearson corners, 6-control referee self-test, HTML Dashboard v3, modular Loop Bench v5.x Web Workbench (v2.8.0), 12 read-only MCP tools, and dual-solver arbitration.
+description: Standalone RF/microwave physical contract verifier and zero-coupling rfauto family plugin for Touchstone (.s1p/.s2p/.s4p/.sNp/.ts) S-parameters & noise data, 62 SymPy-verified RF-Bounds rules (52 core_rf + 10 rf_system) with 27 live Pareto curves, 26 plugin metrics, 2,581-file tiered Touchstone corpus, zero-skrf fast loading, Triverio-FDR causality, AAA undersampling, TDR & root-cause forensics, Cpk/Clopper-Pearson corners, 6-control referee self-test, HTML Dashboard v3, modular Loop Bench v5.x Web Workbench (v2.9.0), 12 read-only MCP tools, and dual-solver arbitration.
 ---
 
-# `rfauto-contract` Agent Skill (`v2.8.0` / Loop Bench `v5.x`)
+# `rfauto-contract` Agent Skill (`v2.9.0` / Loop Bench `v5.x`)
 
 Use `rfauto-contract` as a read-only, deterministic physics compiler when planning, auditing, or comparing RF/microwave designs. It runs standalone with zero EM solver coupling, zero LLM dependency, and zero `rfauto` imports, and auto-mounts into `rfauto` via Python `entry_points` (`rfauto.hooks`, `rfauto.exporters`, `rfauto.candidate_gates`).
 
@@ -14,7 +14,7 @@ Use `rfauto-contract` as a read-only, deterministic physics compiler when planni
    rfauto-contract diagnose <file.sNp|.ts> --origin em_simulation|vna_measurement --json --html rf_reports/xray.html
    rfauto-contract batch-diagnose datasets/real_world --workers 4
    ```
-2. **Rule taxonomy, JSON Schema export, and local zero-CDN Web Workbench (`v2.8.0`)**:
+2. **Rule taxonomy, JSON Schema export, and local zero-CDN Web Workbench (`v2.9.0`)**:
    ```bash
    rfauto-contract rules --json
    rfauto-contract schema --out schemas/rfauto_contract.schema.json
@@ -51,4 +51,4 @@ Use `rfauto-contract` as a read-only, deterministic physics compiler when planni
 ## Progressive References
 
 - [`references/bounds-assumptions.md`](references/bounds-assumptions.md) — All 40 `RF-Bounds` rules (B1–B40), aliases, tiers, and preconditions.
-- [`references/schema-reference.md`](references/schema-reference.md) — `rf-contract.yaml` fields, all 26 metrics, Web Workbench `v2.8.0` API, and 12 MCP tools + 2 resources.
+- [`references/schema-reference.md`](references/schema-reference.md) — `rf-contract.yaml` fields, all 26 metrics, Web Workbench `v2.9.0` API, and 12 MCP tools + 2 resources.

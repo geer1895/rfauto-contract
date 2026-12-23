@@ -368,8 +368,12 @@ I18N: dict[str, dict[str, str]] = {
     "glossary_ph": {"zh": "筛选术语…", "en": "Filter terms…"},
     "foot_brand": {"zh": "rfauto · Contract", "en": "rfauto · Contract"},
     "foot_ver": {
-        "zh": "v2.8.0 · Bench Dark / Lab Paper",
-        "en": "v2.8.0 · Bench Dark / Lab Paper",
+        "zh": "v2.9.0 · Bench Dark / Lab Paper",
+        "en": "v2.9.0 · Bench Dark / Lab Paper",
+    },
+    "skip_main": {
+        "zh": "跳至主内容",
+        "en": "Skip to main content",
     },
     "foot_note": {
         "zh": "零求解器耦合 · 零外网依赖 · 只读安全 · Ctrl+K 搜索",

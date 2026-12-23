@@ -2,6 +2,19 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [2.9.0] - 2026-12-23
+
+### Improved
+- **WCAG 2.1 AA Accessibility Calibration (`web/static/tokens.css`, `components.css`, `layout.css`, `index.html`, `i18n_data/ui_strings.py`, `C-290CT-1`)**:
+  - Updated stale `v0.9.0` CSS headers to `v2.9.0`, reserved `--copper-dim` strictly for non-text decorative borders/fills, and upgraded `::selection` to high-contrast `--int`/`--int-ink` (`6.93:1` Bench Dark, `5.41:1` Lab Paper).
+  - Added bilingual `.rf-skip-link` (`#main-content`, `tabindex="-1"`), global `:focus-visible` keyboard outline ring (`>= 4.86:1`), `role="tabpanel"` on all `#v5Panel-*` views, `aria-label` on `#v5Tabs` and `#glossaryClose`, and `skip_main` `I18N` entry.
+- **Full-Stack CI Templates & Offline WASM Documentation**:
+  - Synced `action.yml`, `ci/gitlab/.gitlab-ci.yml`, `ci/jenkins/Jenkinsfile`, `ci/bazel/rules_rfcontract/MODULE.bazel`, and `docs/GITHUB_ACTION.md` to `v2.9.0` (GitHub-only install, strictly zero PyPI) with end-to-end GitLab/Jenkins/Bazel and `< 3 MB` offline WASM verification guidance.
+
+### Added
+- **WCAG AA & CI Docs Automated Gate (`tests/unit/test_w21_wcag_and_ci_docs.py`)**:
+  - Exact WCAG 2.1 relative-luminance contrast checks across both themes (`>= 4.5:1` text, `>= 3.0:1` focus ring), skip-link / ARIA / `:focus-visible` assertions, zero stale CSS headers, full-stack CI template checks (zero bare PyPI), and `< 3 MB` WASM verification.
+
 ## [2.8.0] - 2026-12-23
 
 ### Security & Hardening

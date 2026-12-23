@@ -1,6 +1,6 @@
-"""Bazel module for rules_rfcontract (rfauto-contract v2.0.0, GitHub-only, ZERO PyPI)."""
+"""Bazel module for rules_rfcontract (rfauto-contract v2.9.0, GitHub-only, ZERO PyPI)."""
 
 module(
     name = "rules_rfcontract",
-    version = "2.0.0",
+    version = "2.9.0",
 )

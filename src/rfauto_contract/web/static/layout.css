@@ -12,7 +12,7 @@
 html { scrollbar-gutter: stable; }
 body { margin: 0; background: var(--canvas); color: var(--t1); }
 * { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
-::selection { background: var(--copper-dim); color: var(--t1); }
+::selection { background: var(--int); color: var(--int-ink); }
 
 /* ── Two-Row rfauto /next/ Sticky Header ────────────────────────────── */
 .nx-head {

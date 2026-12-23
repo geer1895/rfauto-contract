@@ -292,7 +292,7 @@ def test_w19_anti_forgery_run_rfpack_and_cli(tmp_path: Path) -> None:
 
 
 def test_w19_v270_invariants_and_hygiene() -> None:
-    assert __version__ == "2.8.0"
+    assert __version__ == "2.9.0"
     cat = RuleCatalogService().summary()
     assert cat["bounds_count"] == 62
     assert cat["core_rf_count"] == 52
