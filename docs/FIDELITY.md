@@ -64,3 +64,10 @@
 | `checks.tdr` | `PROXY_HEURISTIC` | `WARN` | `>= 8` 个有限递增频点 | Kaiser(β=6) 加窗厄米 IRFFT；提供阻抗极值与负时间前驱能量比 |
 | `checks.arbitration` | `AXIOM_VERIFIED` | `FAIL` | 主/次求解器存在重叠频段 | 功率波重归一化 → ±10 ps 微移与 180° 翻转标定 → 误差与频偏裁决 |
 | `services.self_test` (6 Controls) | `AXIOM_VERIFIED` | `Gate` | 无需外部样本 | 覆盖无源虚增、反对称非互易、合法直通、三端口幻想、隐蔽陷波与因果 RC |
+| `bounds.hannan_element_gain_limit` (B41) | `CONDITIONAL_BOUND` | `Tier-2` | 大型均匀周期阵列、无栅瓣、$|\theta| < 90^\circ$ | 有限小阵列边缘绕射单元可略超无限阵列极限 |
+| `bounds.wheeler_grating_lobe_scan_limit` (B42) | `CONDITIONAL_BOUND` | `Tier-2` | 均匀矩形/三角周期晶格、指定 $f_{\max}, \theta_{\max}$ | 非周期/稀疏阵列可打破规则晶格栅瓣约束 |
+| `bounds.array_scan_blindness_floquet` (B43) | `CONDITIONAL_BOUND` | `Tier-2` | 接地均匀介质基板 ($\varepsilon_r > 1$) $\text{TM}_0$ 表面波 | 未覆盖多层介质、金属围墙或 EBG 抑制结构 |
+| `bounds.mimo_ecc_3d_pattern` (B44) | `HARD_VIOLATION` / `CONDITIONAL_BOUND` | `Tier-1/2` | 3D 远场方向图积分或标量 ECC | Cauchy-Schwarz $\rho_e \notin [0,1]$ 硬拦截；仅由 S 参数近似不含损耗与方向图相位 |
+| `bounds.mimo_meg_trp_conservation` (B45) | `HARD_VIOLATION` | `Tier-1` | 无源天线 $\text{TRP} \le P_{\text{in}}$ ($\eta_{\text{rad}} \le 1$) | 有源集成阵列须关闭无源前提；MEG 假设均匀各向同性散射场 |
+| `bounds.ruze_surface_error_loss` (B46) | `CONDITIONAL_BOUND` | `Tier-2` | 不相关高斯随机表面 RMS 误差 | 相关系统性变形（如重力下垂）不满足 Ruze 指数衰减假设 |
+| `checks.fixture.*` (1x-Reflect / 4N / 12-term) | `HARD_VIOLATION` / `CONDITIONAL_BOUND` | `Tier-1/2` | 源数据只读，严格 $\ge 8$ 升序频点 | TRL 线长相移接近 $0^\circ/180^\circ$ 时诚实告警奇异频点，永不静默钳制无源性 |

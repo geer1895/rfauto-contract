@@ -198,7 +198,7 @@ print(report.overall_status.value, report.exit_code)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {1.6.0},
+  version = {1.8.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ print(report.overall_status.value, report.exit_code)
 
 ## 更新日志
 
-更新日志：本次更新了三大只读高级射频格式解析器（`io/touchstone21.py` 含精确混合模酉变换、`io/citifile.py`、`io/mdif.py` 多参数扫参 `MdifDataset`）、基于无奇点 Redheffer 星乘的宽带复数失配纹波预算（`services/budget.py`，非无源级硬阻断 `exit_code == 2`），以及区间算术混频器杂散规划器（`services/spurious_plan.py` 与 CLI `spurious`）；以及对于 `io` 导出、版本号、Agent 技能卡与双语文档实现了同步更改（保持 40 条规则、26 项指标、10 个 MCP 工具、零 CDN 与零 PyPI 铁律不变）。目前版本 v1.6.0。
+更新日志：本次更新了 IEEE Std 370 1x-Reflect / 4N 与 TRL/SOLT/ECal 12 项误差盒只读取证（`checks/fixture_forensics.py`）、SARIF 2.1.0 相对 POSIX `locations` 与确定性 SHA-256 `partialFingerprints`（`reporters/sarif_reporter.py`）、进程池去 GIL 批量诊断（`engine/batch.py`）以及 6 条 SymPy 核验物理极限 B41–B46（`bounds/array_mimo_ruze.py`，`40 → 46`：`36 core_rf + 10 rf_system`，B45 无源 `TRP > P_in` 硬阻断 `exit_code == 2`）；优化了 Web 工作台深浅主题切换（新增 `.is-theme-switching` 原子无闪烁切换）并清除页脚 `v2.0.0` 残留改用 `/api/health` 动态绑定；以及对于双语规则表单、Agent 技能卡、版本号与文档实现了同步更改（保持 26 项指标、10 个 MCP 工具、零 CDN 与零 PyPI 铁律不变）。目前版本 v1.8.0。

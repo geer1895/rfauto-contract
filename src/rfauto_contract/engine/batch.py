@@ -1,16 +1,17 @@
-"""Parallel content-cached batch diagnosis engine for large Touchstone directories."""
+"""Parallel content-cached batch diagnosis engine (ProcessPoolExecutor / ThreadPoolExecutor)."""
 
 from __future__ import annotations
 
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
-from rfauto_contract.engine.cache import ResultCache
+from rfauto_contract.engine.cache import ResultCache, hash_file_sha256
 from rfauto_contract.io.touchstone import TouchstoneLoadError
 
 _EXTS = {".s1p", ".s2p", ".s3p", ".s4p", ".s5p", ".s6p", ".s8p", ".s12p", ".s16p", ".ts"}
+_VALID_EXECUTORS = frozenset({"process", "thread", "auto"})
 
 
 def _infer_origin(path: Path) -> str:
@@ -30,6 +31,35 @@ def discover_touchstone_files(root_dir: str | Path) -> list[Path]:
     )
 
 
+def _diagnose_one_worker(args: tuple[str, str]) -> dict[str, Any]:
+    """Top-level pickleable worker for Windows spawn ProcessPoolExecutor (read-only stateless)."""
+    from rfauto_contract.services.diagnosis import diagnose_file
+
+    path_str, eff_origin = args
+    path = Path(path_str)
+    try:
+        rep = diagnose_file(path, origin=eff_origin, cache=None)
+    except TouchstoneLoadError as exc:
+        return {"file": path.name, "status": "PARSE_ERROR", "error": str(exc)}
+    except Exception as exc:  # noqa: BLE001
+        return {"file": path.name, "status": "RUNTIME_ERROR", "error": str(exc)}
+    by_id = {r.rule_id: r.status.value for r in rep.results}
+    return {
+        "file": path.name,
+        "origin": eff_origin,
+        "status": rep.overall_status.value,
+        "n_ports": rep.metadata.get("n_ports"),
+        "n_freqs": rep.metadata.get("n_freqs"),
+        "has_noise": rep.metadata.get("has_noise", False),
+        "integrity": by_id.get("checks.forensics.integrity"),
+        "passivity": by_id.get("checks.forensics.passivity"),
+        "reciprocity": by_id.get("checks.forensics.reciprocity"),
+        "causality": by_id.get("checks.causality"),
+        "undersampling": by_id.get("checks.undersampling"),
+        "tdr": by_id.get("checks.tdr"),
+    }
+
+
 def batch_diagnose_dir(
     root_dir: str | Path,
     *,
@@ -37,47 +67,80 @@ def batch_diagnose_dir(
     workers: int = 4,
     use_cache: bool = True,
     cache_dir: str | Path = Path(".rfauto_contract_cache"),
+    executor: str = "process",
 ) -> dict[str, Any]:
-    """Run parallel X-Ray diagnosis across all Touchstone files in a directory."""
+    """Run parallel X-Ray diagnosis across all Touchstone files in a directory.
+
+    The parent process owns all ResultCache reads/writes while worker processes perform
+    pure stateless read-only diagnosis (eliminating lock contention on Windows spawn).
+    """
+    exec_mode = executor.strip().lower()
+    if exec_mode not in _VALID_EXECUTORS:
+        raise ValueError(
+            f"Unsupported executor {executor!r}; expected one of: process, thread, auto."
+        )
+
     t0 = time.perf_counter()
     files = discover_touchstone_files(root_dir)
     cache = ResultCache(cache_dir) if use_cache else None
 
-    def _run_one(path: Path) -> dict[str, Any]:
-        from rfauto_contract.services.diagnosis import diagnose_file
-
-        eff_origin = _infer_origin(path) if origin == "auto" else origin
-        try:
-            rep = diagnose_file(path, origin=eff_origin, cache=cache)
-        except TouchstoneLoadError as exc:
-            return {"file": path.name, "status": "PARSE_ERROR", "error": str(exc)}
-        except Exception as exc:  # noqa: BLE001
-            return {"file": path.name, "status": "RUNTIME_ERROR", "error": str(exc)}
-        by_id = {r.rule_id: r.status.value for r in rep.results}
-        return {
-            "file": path.name,
-            "origin": eff_origin,
-            "status": rep.overall_status.value,
-            "n_ports": rep.metadata.get("n_ports"),
-            "n_freqs": rep.metadata.get("n_freqs"),
-            "has_noise": rep.metadata.get("has_noise", False),
-            "integrity": by_id.get("checks.forensics.integrity"),
-            "passivity": by_id.get("checks.forensics.passivity"),
-            "reciprocity": by_id.get("checks.forensics.reciprocity"),
-            "causality": by_id.get("checks.causality"),
-            "undersampling": by_id.get("checks.undersampling"),
-            "tdr": by_id.get("checks.tdr"),
-        }
-
     items: list[dict[str, Any]] = []
-    if workers <= 1:
-        for p in files:
-            items.append(_run_one(p))
+    uncached_tasks: list[tuple[str, str, str | None]] = []
+    for p in files:
+        eff_origin = _infer_origin(p) if origin == "auto" else origin
+        cache_key: str | None = None
+        if cache is not None:
+            try:
+                sha = hash_file_sha256(p)
+                cache_key = cache.make_key(sha, {"batch_item": True, "origin": eff_origin})
+                cached = cache.get(cache_key)
+                if cached is not None:
+                    entry = dict(cached)
+                    entry["file"] = p.name
+                    items.append(entry)
+                    continue
+            except OSError:
+                cache_key = None
+        uncached_tasks.append((str(p), eff_origin, cache_key))
+
+    executor_used = "serial"
+    fresh_results: list[tuple[str | None, dict[str, Any]]] = []
+    if workers <= 1 or len(uncached_tasks) <= 1:
+        for path_str, eff_origin, ckey in uncached_tasks:
+            fresh_results.append((ckey, _diagnose_one_worker((path_str, eff_origin))))
+    elif exec_mode in ("process", "auto"):
+        try:
+            with ProcessPoolExecutor(max_workers=workers) as proc_pool:
+                fut_map = {
+                    proc_pool.submit(_diagnose_one_worker, (ps, org)): ckey
+                    for ps, org, ckey in uncached_tasks
+                }
+                for fut in as_completed(fut_map):
+                    fresh_results.append((fut_map[fut], fut.result()))
+            executor_used = "process"
+        except (OSError, PermissionError):
+            with ThreadPoolExecutor(max_workers=workers) as thr_pool:
+                fut_map = {
+                    thr_pool.submit(_diagnose_one_worker, (ps, org)): ckey
+                    for ps, org, ckey in uncached_tasks
+                }
+                for fut in as_completed(fut_map):
+                    fresh_results.append((fut_map[fut], fut.result()))
+            executor_used = "thread"
     else:
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futs = [pool.submit(_run_one, p) for p in files]
-            for fut in as_completed(futs):
-                items.append(fut.result())
+        with ThreadPoolExecutor(max_workers=workers) as thr_pool:
+            fut_map = {
+                thr_pool.submit(_diagnose_one_worker, (ps, org)): ckey
+                for ps, org, ckey in uncached_tasks
+            }
+            for fut in as_completed(fut_map):
+                fresh_results.append((fut_map[fut], fut.result()))
+        executor_used = "thread"
+
+    for ckey, res in fresh_results:
+        items.append(res)
+        if cache is not None and ckey is not None and res.get("status") != "RUNTIME_ERROR":
+            cache.put(ckey, res)
 
     items.sort(key=lambda d: str(d["file"]))
     elapsed = time.perf_counter() - t0
@@ -95,6 +158,7 @@ def batch_diagnose_dir(
         "causality_oos": sum(1 for d in items if d.get("causality") == "OUT_OF_SCOPE"),
         "causality_fail": sum(1 for d in items if d.get("causality") == "FAIL"),
         "with_noise": sum(1 for d in items if d.get("has_noise")),
+        "executor_used": executor_used,
         "elapsed_s": round(elapsed, 3),
         "used_cache": use_cache,
         "items": items,

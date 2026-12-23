@@ -1,4 +1,4 @@
-"""Bilingual rule labels & typed interactive form schemas for all 40 RF-Bounds rules."""
+"""Bilingual rule labels & typed interactive form schemas for all 46 RF-Bounds rules."""
 
 from __future__ import annotations
 
@@ -165,6 +165,30 @@ RULE_LABELS: dict[str, dict[str, str]] = {
     "p1db_iip3_cubic_relation": {
         "zh": "三次非线性 IIP3–IP1dB 关系",
         "en": "Cubic IIP3–IP1dB (9.636 dB)",
+    },
+    "hannan_element_gain_limit": {
+        "zh": "Hannan 阵列有源单元增益极限",
+        "en": "Hannan Embedded Element Gain Limit",
+    },
+    "wheeler_grating_lobe_scan_limit": {
+        "zh": "Wheeler 无栅瓣扫描间距极限",
+        "en": "Wheeler Grating-Lobe Scan Spacing",
+    },
+    "array_scan_blindness_floquet": {
+        "zh": "相控阵 Floquet 表面波扫描盲区",
+        "en": "Array Scan Blindness (Floquet-TM0)",
+    },
+    "mimo_ecc_3d_pattern": {
+        "zh": "3D 远场 MIMO ECC 极限",
+        "en": "3D Far-Field MIMO ECC Bound",
+    },
+    "mimo_meg_trp_conservation": {
+        "zh": "MIMO MEG 平衡与 TRP 能量守恒",
+        "en": "MIMO MEG & TRP Conservation",
+    },
+    "ruze_surface_error_loss": {
+        "zh": "Ruze 反射面误差增益损耗界",
+        "en": "Ruze Surface-Error Gain Loss",
     },
 }
 
@@ -598,5 +622,69 @@ RULE_FORMS: dict[str, list[dict[str, Any]]] = {
             "zh": "要求无条件稳定",
             "en": "Require Unconditional",
         },
+    ],
+    "hannan_element_gain_limit": [
+        {"key": "cell_area_m2", "type": "number", "zh": "单元面积 (m²)", "en": "Cell Area (m²)"},
+        {"key": "freq", "type": "text", "zh": "工作频率", "en": "Frequency"},
+        {"key": "scan_angle_deg", "type": "number", "zh": "扫描角 (°)", "en": "Scan Angle (°)"},
+        {
+            "key": "element_efficiency",
+            "type": "number",
+            "zh": "单元效率",
+            "en": "Element Efficiency",
+        },
+        {
+            "key": "claimed_element_gain_dbi",
+            "type": "number",
+            "zh": "声称单元增益 (dBi)",
+            "en": "Claimed Gain (dBi)",
+        },
+    ],
+    "wheeler_grating_lobe_scan_limit": [
+        {"key": "element_spacing", "type": "text", "zh": "单元间距", "en": "Element Spacing"},
+        {"key": "f_max", "type": "text", "zh": "最高频率", "en": "Max Frequency"},
+        {"key": "max_scan_deg", "type": "number", "zh": "最大扫描角 (°)", "en": "Max Scan (°)"},
+        {
+            "key": "lattice",
+            "type": "select",
+            "zh": "晶格类型",
+            "en": "Lattice",
+            "options": ["rectangular", "triangular"],
+        },
+    ],
+    "array_scan_blindness_floquet": [
+        {"key": "freq", "type": "text", "zh": "工作频率", "en": "Frequency"},
+        {"key": "dx", "type": "text", "zh": "x 向间距 dx", "en": "Pitch dx"},
+        {"key": "dy", "type": "text", "zh": "y 向间距 dy", "en": "Pitch dy"},
+        {"key": "er", "type": "number", "zh": "基板介电常数 εr", "en": "Substrate εr"},
+        {
+            "key": "substrate_thickness",
+            "type": "text",
+            "zh": "基板厚度 h",
+            "en": "Thickness h",
+        },
+        {"key": "max_scan_deg", "type": "number", "zh": "最大扫描角 (°)", "en": "Max Scan (°)"},
+        {"key": "phi_deg", "type": "number", "zh": "扫描方位角 φ (°)", "en": "Azimuth φ (°)"},
+    ],
+    "mimo_ecc_3d_pattern": [
+        {"key": "ecc", "type": "number", "zh": "3D 方向图 ECC", "en": "3D Pattern ECC"},
+        {"key": "ecc_max", "type": "number", "zh": "目标 ECC 上限", "en": "ECC Limit"},
+    ],
+    "mimo_meg_trp_conservation": [
+        {"key": "trp_w", "type": "number", "zh": "总辐射功率 TRP (W)", "en": "TRP (W)"},
+        {"key": "p_in_w", "type": "number", "zh": "输入功率 Pin (W)", "en": "Pin (W)"},
+        {"key": "meg1_db", "type": "number", "zh": "通道 1 MEG (dB)", "en": "MEG1 (dB)"},
+        {"key": "meg2_db", "type": "number", "zh": "通道 2 MEG (dB)", "en": "MEG2 (dB)"},
+        {
+            "key": "max_meg_imbalance_db",
+            "type": "number",
+            "zh": "最大 MEG 差 (dB)",
+            "en": "Max MEG Diff (dB)",
+        },
+    ],
+    "ruze_surface_error_loss": [
+        {"key": "sigma_rms", "type": "text", "zh": "表面 RMS 误差", "en": "RMS Surface Error"},
+        {"key": "freq", "type": "text", "zh": "工作频率", "en": "Frequency"},
+        {"key": "max_loss_db", "type": "number", "zh": "允许损耗 (dB)", "en": "Max Loss (dB)"},
     ],
 }

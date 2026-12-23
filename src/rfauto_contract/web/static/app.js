@@ -1,4 +1,4 @@
-/* rfauto · Contract v2.0.0 — Modular Loop Bench v3.1 Orchestrator */
+/* rfauto · Contract v1.8.0 — Modular Loop Bench Orchestrator */
 
 import { getJson, postJson } from "./api.js";
 import { exportSvgStandalone } from "./bench_tools.js";
@@ -61,8 +61,12 @@ import {
 let guide = null;
 
 function applyTheme(theme) {
+  const root = document.documentElement;
+  root.classList.add("is-theme-switching");
   state.theme = theme === "light" || theme === "paper" ? "light" : "dark";
-  document.documentElement.setAttribute("data-theme", state.theme);
+  root.setAttribute("data-theme", state.theme);
+  void root.offsetHeight;
+  requestAnimationFrame(() => root.classList.remove("is-theme-switching"));
   try {
     localStorage.setItem("rfauto_theme", state.theme);
   } catch {
@@ -431,10 +435,11 @@ async function boot() {
   applyInspectorState();
   applyQuickGuideState();
 
-  const [bundle, catalog, showcase] = await Promise.all([
+  const [bundle, catalog, showcase, health] = await Promise.all([
     getJson("/api/i18n"),
     getJson("/api/catalog"),
     getJson("/api/showcase"),
+    getJson("/api/health").catch(() => null),
   ]);
   state.bundle = bundle;
   state.catalog = catalog;
@@ -442,6 +447,10 @@ async function boot() {
 
   await fetchDatasetsPage();
   applyI18n();
+  if (health && health.version) {
+    const verEl = $("footVer");
+    if (verEl) verEl.textContent = `v${health.version} · Bench Dark / Lab Paper`;
+  }
   $("yamlInput").value = MASK_YAML;
   $("yamlDataset").value = "data_ring_slot.s2p";
   selectBound(state.activeBoundKey);

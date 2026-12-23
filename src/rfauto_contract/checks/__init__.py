@@ -17,7 +17,10 @@ from rfauto_contract.checks.corners import (
 )
 from rfauto_contract.checks.fixture_forensics import (
     check_deembed_quality,
+    check_fixture_1x_reflect,
     check_fixture_2x_thru,
+    check_fixture_4n,
+    check_vna_12term_error_box,
 )
 from rfauto_contract.checks.forensics import (
     ForensicsCheck,
@@ -75,12 +78,15 @@ __all__ = [
     "arbitrate_solvers",
     "check_causality",
     "check_deembed_quality",
+    "check_fixture_1x_reflect",
     "check_fixture_2x_thru",
+    "check_fixture_4n",
     "check_integrity",
     "check_passivity",
     "check_reciprocity",
     "check_tdr_profile",
     "check_undersampling",
+    "check_vna_12term_error_box",
     "compute_2x2_sigma_max",
     "compute_effective_return_loss_db",
     "compute_fsv_metrics",

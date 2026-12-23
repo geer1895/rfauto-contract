@@ -269,7 +269,7 @@ def rf_synthesize_l_match(
 
 
 def rf_resource_bounds_catalog() -> str:
-    """Return JSON catalog of all 40 RF-Bounds rules (30 core_rf + 10 rf_system) and presets."""
+    """Return JSON catalog of all 46 RF-Bounds rules (36 core_rf + 10 rf_system) and presets."""
     summary = RuleCatalogService().summary()
     return json.dumps(
         {
@@ -305,7 +305,7 @@ def create_mcp_server() -> Any:
             "Optional MCP dependency is not installed. "
             'Install it with: pip install -e ".[mcp]" '
             "(or from GitHub Release / "
-            "git+https://github.com/geer1895/rfauto-contract.git@v1.6.0#egg=rfauto-contract[mcp])"
+            "git+https://github.com/geer1895/rfauto-contract.git@v1.8.0#egg=rfauto-contract[mcp])"
         ) from exc
 
     server = FastMCP("rfauto-contract")

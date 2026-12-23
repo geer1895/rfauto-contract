@@ -1,4 +1,4 @@
-"""Pre-flight RF-Bounds theoretical feasibility oracle (40 rules, Assumptions-as-Code)."""
+"""Pre-flight RF-Bounds theoretical feasibility oracle (46 rules, Assumptions-as-Code)."""
 
 from rfauto_contract.bounds.active_two_port import ActiveTwoPortRule, compute_two_port_invariants
 from rfauto_contract.bounds.adc_enob import AdcEnobJitterRule, compute_adc_enob_ceiling
@@ -6,6 +6,20 @@ from rfauto_contract.bounds.aperture_array import (
     ApertureArrayRule,
     compute_max_aperture_gain_dbi,
     compute_max_grating_free_spacing_m,
+)
+from rfauto_contract.bounds.array_mimo_ruze import (
+    ArrayScanBlindnessFloquetRule,
+    HannanElementGainRule,
+    MimoEcc3dPatternRule,
+    MimoMegTrpConservationRule,
+    RuzeSurfaceErrorLossRule,
+    WheelerGratingLobeRule,
+    compute_hannan_element_gain_dbi,
+    compute_mimo_ecc_from_patterns,
+    compute_ruze_gain_loss_db,
+    compute_ruze_max_sigma_rms_m,
+    compute_wheeler_grating_free_spacing_m,
+    solve_tm0_surface_wave_beta_k0,
 )
 from rfauto_contract.bounds.balun_cmrr import BalunCmrrRule, compute_balun_cmrr_db
 from rfauto_contract.bounds.bode_fano import BodeFanoCanonicalRule, compute_bode_fano_min_gamma
@@ -252,5 +266,17 @@ __all__ = [
     "integrate_phase_noise_to_jitter_s",
     "pick_matrix",
     "prototype_g_sum",
+    "compute_hannan_element_gain_dbi",
+    "compute_mimo_ecc_from_patterns",
+    "compute_ruze_gain_loss_db",
+    "compute_ruze_max_sigma_rms_m",
+    "compute_wheeler_grating_free_spacing_m",
+    "solve_tm0_surface_wave_beta_k0",
+    "ArrayScanBlindnessFloquetRule",
+    "HannanElementGainRule",
+    "MimoEcc3dPatternRule",
+    "MimoMegTrpConservationRule",
+    "RuzeSurfaceErrorLossRule",
+    "WheelerGratingLobeRule",
     "solve_pick_min_rho",
 ]

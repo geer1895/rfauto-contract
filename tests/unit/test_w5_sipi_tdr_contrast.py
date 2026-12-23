@@ -69,7 +69,7 @@ def _contrast_ratio(fg: str, bg: str) -> float:
 
 
 def test_w5_sipi_touchstone_and_spice_subckt(tmp_path: Path) -> None:
-    assert __version__ == "1.6.0"
+    assert __version__ == "1.8.0"
     freqs = np.linspace(0.0, 20.0e9, 401)
     ch2 = _make_channel_2port(freqs)
     res_se = evaluate_si_pi_channel(

@@ -198,7 +198,7 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {1.6.0},
+  version = {1.8.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 
 ## Release Notes
 
-Release Notes: This release adds three read-only RF format parsers (`io/touchstone21.py` with exact mixed-mode unitary transform, `io/citifile.py`, and `io/mdif.py` multi-sweep `MdifDataset`), broadband complex mismatch ripple via singularity-free Redheffer star-product cascades (`services/budget.py`, enforcing `exit_code == 2` on non-passive stages), and interval-arithmetic mixer spurious planning (`services/spurious_plan.py`, CLI `spurious`); and syncs docs, Agent skills, and version metadata (keeping all 40 bounds, 26 metrics, 10 MCP tools, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v1.6.0`.
+Release Notes: This release adds IEEE Std 370 1x-Reflect, 4N, and TRL/SOLT/ECal 12-term error-box forensics (`checks/fixture_forensics.py`), SARIF 2.1.0 relative POSIX `locations` and deterministic SHA-256 `partialFingerprints` (`reporters/sarif_reporter.py`), GIL-free `ProcessPoolExecutor` batch diagnosis (`engine/batch.py`), and 6 SymPy-verified physical bound rules B41–B46 (`bounds/array_mimo_ruze.py`: `40 → 46`, `36 core_rf + 10 rf_system`, enforcing `exit_code == 2` on passive `TRP > P_in`); optimizes Web Workbench theme switching (atomic `.is-theme-switching` eliminating grey contrast flicker) and clears stale `v2.0.0` footer strings with live `/api/health` version binding; and syncs docs, Agent skills, and version metadata (keeping 26 metrics, 10 MCP tools, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v1.8.0`.

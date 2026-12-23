@@ -1,4 +1,4 @@
-"""Registry and dispatcher for all 40 pre-flight RF-Bounds theoretical feasibility rules."""
+"""Registry and dispatcher for all 46 pre-flight RF-Bounds theoretical feasibility rules."""
 
 from __future__ import annotations
 
@@ -8,6 +8,14 @@ from typing import Any
 from rfauto_contract.bounds.active_two_port import ActiveTwoPortRule
 from rfauto_contract.bounds.adc_enob import AdcEnobJitterRule
 from rfauto_contract.bounds.aperture_array import ApertureArrayRule
+from rfauto_contract.bounds.array_mimo_ruze import (
+    ArrayScanBlindnessFloquetRule,
+    HannanElementGainRule,
+    MimoEcc3dPatternRule,
+    MimoMegTrpConservationRule,
+    RuzeSurfaceErrorLossRule,
+    WheelerGratingLobeRule,
+)
 from rfauto_contract.bounds.balun_cmrr import BalunCmrrRule
 from rfauto_contract.bounds.bode_fano import BodeFanoCanonicalRule
 from rfauto_contract.bounds.bondwire_via import BondwireViaInductanceRule
@@ -125,7 +133,7 @@ class BoundRegistry:
 
 
 def create_default_bound_registry() -> BoundRegistry:
-    """Create a BoundRegistry pre-populated with all 40 built-in v2.0 RF-Bounds rules."""
+    """Create a BoundRegistry pre-populated with all 46 built-in RF-Bounds rules."""
     registry = BoundRegistry()
     registry.register(LosslessReciprocal3PortRule(), "lossless_3port", "three_port_axiom")
     registry.register(BodeFanoCanonicalRule(), "bode_fano")
@@ -168,4 +176,11 @@ def create_default_bound_registry() -> BoundRegistry:
     registry.register(ThermalMdsSensitivityRule(), "mds", "rx_sensitivity")
     registry.register(EvmSnrPhaseNoiseRule(), "evm_floor", "evm_snr")
     registry.register(P1dbIip3CubicRule(), "p1db_iip3", "cubic_ip3")
+    # v1.8.0 (W9) additions (B41-B46)
+    registry.register(HannanElementGainRule(), "hannan_gain", "hannan_element_gain")
+    registry.register(WheelerGratingLobeRule(), "wheeler_scan", "grating_lobe_scan")
+    registry.register(ArrayScanBlindnessFloquetRule(), "scan_blindness", "floquet_blindness")
+    registry.register(MimoEcc3dPatternRule(), "mimo_ecc_3d", "ecc_3d")
+    registry.register(MimoMegTrpConservationRule(), "mimo_meg_trp", "trp_conservation")
+    registry.register(RuzeSurfaceErrorLossRule(), "ruze_loss", "ruze_surface_error")
     return registry

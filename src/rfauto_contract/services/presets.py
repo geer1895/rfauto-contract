@@ -366,4 +366,55 @@ BOUND_PRESETS: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
             "tol_db": 1.5,
         },
     ),
+    # v1.8.0 (W9) additions (B41-B46)
+    "hannan_element_gain_limit": (
+        {"passive": True, "reciprocal": True, "num_ports": 1, "topology_class": "antenna"},
+        {
+            "cell_area_m2": 2.25e-4,
+            "freq": "10 GHz",
+            "scan_angle_deg": 30.0,
+            "element_efficiency": 0.9,
+            "claimed_element_gain_dbi": 3.5,
+        },
+    ),
+    "wheeler_grating_lobe_scan_limit": (
+        {"passive": True, "reciprocal": True, "num_ports": 1, "topology_class": "antenna"},
+        {
+            "element_spacing": "15 mm",
+            "f_max": "10 GHz",
+            "max_scan_deg": 60.0,
+            "lattice": "rectangular",
+        },
+    ),
+    "array_scan_blindness_floquet": (
+        {"passive": True, "reciprocal": True, "num_ports": 1, "topology_class": "antenna"},
+        {
+            "freq": "10 GHz",
+            "dx": "15 mm",
+            "dy": "15 mm",
+            "er": 2.2,
+            "substrate_thickness": "0.508 mm",
+            "max_scan_deg": 45.0,
+            "phi_deg": 0.0,
+            "blindness_tol": 0.05,
+        },
+    ),
+    "mimo_ecc_3d_pattern": (
+        {"passive": True, "reciprocal": True, "num_ports": 2, "topology_class": "antenna"},
+        {"ecc": 0.12, "ecc_max": 0.5},
+    ),
+    "mimo_meg_trp_conservation": (
+        {"passive": True, "reciprocal": True, "num_ports": 2, "topology_class": "antenna"},
+        {
+            "trp_w": 0.85,
+            "p_in_w": 1.0,
+            "meg1_db": -3.1,
+            "meg2_db": -3.4,
+            "max_meg_imbalance_db": 3.0,
+        },
+    ),
+    "ruze_surface_error_loss": (
+        {"passive": True, "reciprocal": True, "num_ports": 1, "topology_class": "antenna"},
+        {"sigma_rms": "0.25 mm", "freq": "10 GHz", "max_loss_db": 0.5},
+    ),
 }

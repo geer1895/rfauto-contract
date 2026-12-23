@@ -6,6 +6,12 @@
  *   - Verdict colors strictly for pass/fail/warn/oos telemetry
  */
 
+/* Atomic theme switch: suppress async transitions to prevent grey contrast flicker. */
+.is-theme-switching,
+.is-theme-switching * {
+  transition: none !important;
+}
+
 .rf-root {
   font-family: var(--font-ui);
   font-size: var(--fs-md);

@@ -2,6 +2,23 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [1.8.0] - 2026-12-23
+
+### Added
+- **IEEE Std 370 1x-Reflect / 4N & TRL/SOLT/ECal 12-Term Error-Box Forensics (`checks/fixture_forensics.py`, `C-180CT-1`)**:
+  - `check_fixture_1x_reflect`: Open/Short `.s1p` one-way loss, TDR delay, de-embedded phase sign consistency, precursor check, and non-bypassable passivity `HARD_VIOLATION`.
+  - `check_fixture_4n`: 4-port differential mixed-mode (`SDD`/`SCC`/`SCD`/`SDC`) conversion anomaly & intra-pair skew audit.
+  - `check_vna_12term_error_box`: forward/reverse 12-term error-box passivity, directivity, isolation, tracking ripple, and TRL `0°/180°` phase-singularity warnings.
+- **SARIF 2.1.0 `locations` & `partialFingerprints` (`reporters/sarif_reporter.py`)**:
+  - Normalized relative POSIX `artifactLocation.uri` (zero Windows drive letters), logical rule/frequency locations, and deterministic SHA-256 `partialFingerprints`.
+- **GIL-Free Multiprocess Batch Diagnosis (`engine/batch.py`)**:
+  - Added `executor="process"` (`ProcessPoolExecutor` with top-level pickleable worker for Windows `spawn`), parent-owned `ResultCache`, and `executor_used` reporting.
+- **6 New SymPy-Verified RF Bounds B41–B46 (`bounds/array_mimo_ruze.py`, `40 → 46`: `36 core_rf + 10 rf_system`)**:
+  - `hannan_element_gain_limit`, `wheeler_grating_lobe_scan_limit`, `array_scan_blindness_floquet`, `mimo_ecc_3d_pattern`, `mimo_meg_trp_conservation` (passive `TRP > P_in` → `HARD_VIOLATION` `exit_code == 2`), and `ruze_surface_error_loss`.
+
+### Fixed
+- **Web Workbench UI Polish**: cleared stale `v2.0.0` footer & asset query strings (live-bound to `/api/health` version `v1.8.0`), updated `40 → 46` bound strings, and added atomic `.is-theme-switching` class preventing Bench Dark ↔ Lab Paper transition contrast flicker.
+
 ## [1.6.0] - 2026-12-23
 
 ### Added

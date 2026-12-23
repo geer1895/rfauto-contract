@@ -6,6 +6,8 @@ genuine DUT defects without modifying source Touchstone files or enforcing passi
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 
 from rfauto_contract.checks.causality import check_causality
@@ -212,6 +214,396 @@ def check_deembed_quality(
             "z_min_ohm": round(z_min_all, 4),
             "z_max_ohm": round(z_max_all, 4),
             "passivity_status": r_pas.status.value,
+            "issues": issues,
+        },
+    )
+
+
+def check_fixture_1x_reflect(
+    net: NetworkData,
+    *,
+    port: int = 1,
+    fixture_kind: str = "auto",
+    passivity_tol: float = 1e-2,
+    max_one_way_loss_db: float = 6.0,
+    precursor_limit: float = 0.05,
+    phase_tol_deg: float = 35.0,
+    z_ref_ohm: float = 50.0,
+) -> CheckResult:
+    """Audit an IEEE Std 370 1x-Reflect (Open / Short) fixture without mutating source data."""
+    if net.n_ports < 1 or not (1 <= port <= net.n_ports):
+        return CheckResult(
+            rule_id="checks.fixture.1x_reflect",
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message=(
+                f"Abstained: IEEE Std 370 1x-Reflect requires valid port in [1, {net.n_ports}]."
+            ),
+        )
+    if not net.is_finite or not net.is_freq_strictly_ascending or net.n_freqs < 8:
+        return CheckResult(
+            rule_id="checks.fixture.1x_reflect",
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message="Abstained: requires >= 8 finite strictly ascending frequency points.",
+        )
+
+    ren_full = renormalize_network(net, z_ref=z_ref_ohm)
+    s11 = ren_full.s[:, port - 1, port - 1]
+    net_1p = NetworkData(
+        freq_hz=ren_full.freq_hz,
+        s=s11[:, None, None],
+        z0=np.array([z_ref_ohm + 0j], dtype=np.complex128),
+        name=f"{net.name}_p{port}",
+    )
+
+    sigma_max = float(np.max(np.abs(s11)))
+    if sigma_max > 1.0 + passivity_tol:
+        worst_idx = int(np.argmax(np.abs(s11)))
+        return CheckResult(
+            rule_id="checks.fixture.1x_reflect",
+            category="forensics",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.FAIL,
+            measured=round(sigma_max, 6),
+            limit=1.0 + passivity_tol,
+            margin=round((1.0 + passivity_tol) - sigma_max, 6),
+            units="|S11|",
+            worst_freq_hz=float(ren_full.freq_hz[worst_idx]),
+            provenance="IEEE Std 370-2020 1x-Reflect fixture forensics (read-only).",
+            message=(
+                f"HARD_VIOLATION: 1x-Reflect fixture violates passivity "
+                f"(max|S{port}{port}|={sigma_max:.6f} > {1.0 + passivity_tol:.4f}); "
+                "refusing silent passivity enforcement."
+            ),
+            details={"classification": "FIXTURE_NON_PASSIVE", "sigma_max": round(sigma_max, 6)},
+        )
+
+    one_way_loss_db = -0.5 * 20.0 * np.log10(np.maximum(np.abs(s11), 1e-12))
+    med_one_way_loss = float(np.median(one_way_loss_db))
+    tdr = compute_tdr_profile(net_1p, port=1, z_ref=z_ref_ohm)
+
+    # Estimate round-trip delay from unwrapped phase slope (tau_rt = -d(phi)/d(omega)).
+    phase = np.unwrap(np.angle(s11))
+    omega = 2.0 * np.pi * ren_full.freq_hz
+    if omega.size >= 2 and float(omega[-1] - omega[0]) > 0.0:
+        slope, intercept = np.polyfit(omega, phase, 1)
+        tau_rt = max(0.0, float(-slope))
+    else:
+        tau_rt = 0.0
+        intercept = float(phase[0])
+
+    # Wrap de-embedded DC phase into (-180, 180] deg.
+    dc_phase_deg = float((np.degrees(intercept) + 180.0) % 360.0 - 180.0)
+    dev_open = abs((dc_phase_deg + 180.0) % 360.0 - 180.0)
+    dev_short = abs((dc_phase_deg - 180.0 + 180.0) % 360.0 - 180.0)
+    kind_norm = fixture_kind.strip().lower()
+    if kind_norm == "auto":
+        detected_kind = "open" if dev_open <= dev_short else "short"
+        phase_dev_deg = min(dev_open, dev_short)
+    elif kind_norm == "open":
+        detected_kind = "open"
+        phase_dev_deg = dev_open
+    elif kind_norm == "short":
+        detected_kind = "short"
+        phase_dev_deg = dev_short
+    else:
+        raise ValueError(f"Unsupported fixture_kind: {fixture_kind!r} (auto | open | short).")
+
+    issues: list[str] = []
+    classification = "CLEAN"
+    if tdr.precursor_energy_ratio > precursor_limit:
+        classification = "FIXTURE_NON_CAUSAL"
+        issues.append(
+            f"causal precursor energy={tdr.precursor_energy_ratio * 100:.2f}% "
+            f"> {precursor_limit * 100:.2f}%"
+        )
+    if phase_dev_deg > phase_tol_deg:
+        if classification == "CLEAN":
+            classification = "FIXTURE_PHASE_SIGN_MISMATCH"
+        issues.append(
+            f"de-embedded phase {dc_phase_deg:.1f} deg deviates from {detected_kind} "
+            f"by {phase_dev_deg:.1f} deg > {phase_tol_deg:.1f} deg"
+        )
+    if med_one_way_loss > max_one_way_loss_db:
+        classification = "FIXTURE_EXCESS_LOSS" if classification == "CLEAN" else classification
+        issues.append(
+            f"median one-way loss {med_one_way_loss:.2f} dB > {max_one_way_loss_db:.2f} dB"
+        )
+
+    is_clean = classification == "CLEAN"
+    return CheckResult(
+        rule_id="checks.fixture.1x_reflect",
+        category="forensics",
+        tier=VerdictTier.CONDITIONAL_BOUND,
+        status=CheckStatus.PASS if is_clean else CheckStatus.WARN,
+        measured=round(med_one_way_loss, 4),
+        limit=max_one_way_loss_db,
+        margin=round(max_one_way_loss_db - med_one_way_loss, 4),
+        units="dB",
+        provenance="IEEE Std 370-2020 1x-Reflect fixture forensics (read-only).",
+        message=(
+            f"IEEE 370 1x-Reflect [{classification}] ({detected_kind}): "
+            f"one-way loss={med_one_way_loss:.2f} dB, tau_rt={tau_rt * 1e12:.2f} ps, "
+            f"DC phase={dc_phase_deg:.1f} deg, precursor={tdr.precursor_energy_ratio * 100:.2f}%."
+            + (f" Issues: {'; '.join(issues)}." if issues else "")
+        ),
+        details={
+            "classification": classification,
+            "detected_kind": detected_kind,
+            "sigma_max": round(sigma_max, 6),
+            "median_one_way_loss_db": round(med_one_way_loss, 4),
+            "round_trip_delay_ps": round(tau_rt * 1e12, 3),
+            "tdr_delay_ps": round(tdr.est_delay_s * 1e12, 3),
+            "dc_phase_deg": round(dc_phase_deg, 3),
+            "phase_deviation_deg": round(phase_dev_deg, 3),
+            "precursor_ratio": round(tdr.precursor_energy_ratio, 6),
+            "issues": issues,
+        },
+    )
+
+
+def check_fixture_4n(
+    net: NetworkData,
+    *,
+    passivity_tol: float = 1e-2,
+    reciprocity_tol: float = 2e-2,
+    scd21_limit_db: float = -20.0,
+    skew_limit_ps: float = 10.0,
+    z_ref_ohm: float = 50.0,
+) -> CheckResult:
+    """Audit an IEEE Std 370 4N (4-port differential) fixture via mixed-mode conversion & skew."""
+    from rfauto_contract.io.touchstone21 import build_mixed_mode_transform
+
+    if net.n_ports != 4:
+        return CheckResult(
+            rule_id="checks.fixture.4n",
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message=f"Abstained: IEEE Std 370 4N requires a 4-port network (got {net.n_ports}).",
+        )
+    if not net.is_finite or not net.is_freq_strictly_ascending or net.n_freqs < 8:
+        return CheckResult(
+            rule_id="checks.fixture.4n",
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message="Abstained: requires >= 8 finite strictly ascending frequency points.",
+        )
+
+    ren = renormalize_network(net, z_ref=z_ref_ohm)
+    r_pas = check_passivity(ren, tol=passivity_tol, artifact_origin="vna_measurement")
+    r_rec = check_reciprocity(ren, tol=reciprocity_tol, artifact_origin="vna_measurement")
+
+    m_mat = build_mixed_mode_transform(["D1,2", "D3,4", "C1,2", "C3,4"], 4)
+    s_mm = m_mat[None, :, :] @ ren.s @ m_mat.conj().T[None, :, :]
+
+    sdd21_db = 20.0 * np.log10(np.maximum(np.abs(s_mm[:, 1, 0]), 1e-12))
+    scc21_db = 20.0 * np.log10(np.maximum(np.abs(s_mm[:, 3, 2]), 1e-12))
+    scd21_arr = np.abs(s_mm[:, 3, 0])
+    scd21_db = 20.0 * np.log10(np.maximum(scd21_arr, 1e-12))
+    sdc21_db = 20.0 * np.log10(np.maximum(np.abs(s_mm[:, 1, 2]), 1e-12))
+    worst_scd_idx = int(np.argmax(scd21_db))
+    max_scd21_db = float(scd21_db[worst_scd_idx])
+
+    # Estimate intra-pair skew (ps) between single-ended thru paths (1->3 vs 2->4).
+    omega = 2.0 * np.pi * ren.freq_hz
+    span = float(omega[-1] - omega[0])
+    if span > 0.0:
+        sl_13 = float(np.polyfit(omega, np.unwrap(np.angle(ren.s[:, 2, 0])), 1)[0])
+        sl_24 = float(np.polyfit(omega, np.unwrap(np.angle(ren.s[:, 3, 1])), 1)[0])
+        skew_ps = abs(-sl_13 - (-sl_24)) * 1e12
+    else:
+        skew_ps = 0.0
+
+    issues: list[str] = []
+    tier = VerdictTier.CONDITIONAL_BOUND
+    classification = "CLEAN"
+    if r_pas.status == CheckStatus.FAIL:
+        classification = "FIXTURE_NON_PASSIVE"
+        tier = VerdictTier.HARD_VIOLATION
+        issues.append(f"4-port passivity violation (sigma_max={r_pas.measured})")
+    elif r_rec.status == CheckStatus.FAIL:
+        classification = "FIXTURE_NON_RECIPROCAL"
+        tier = VerdictTier.HARD_VIOLATION
+        issues.append(f"4-port reciprocity violation (max|S-S^T|={r_rec.measured})")
+    else:
+        if max_scd21_db > scd21_limit_db:
+            classification = "FIXTURE_MODE_CONVERSION_EXCESS"
+            issues.append(f"max|SCD21|={max_scd21_db:.2f} dB > {scd21_limit_db:.2f} dB")
+        if skew_ps > skew_limit_ps:
+            if classification == "CLEAN":
+                classification = "FIXTURE_INTRA_PAIR_SKEW"
+            issues.append(f"intra-pair skew={skew_ps:.2f} ps > {skew_limit_ps:.2f} ps")
+
+    is_clean = classification == "CLEAN"
+    status = (
+        CheckStatus.PASS
+        if is_clean
+        else (CheckStatus.FAIL if tier == VerdictTier.HARD_VIOLATION else CheckStatus.WARN)
+    )
+    return CheckResult(
+        rule_id="checks.fixture.4n",
+        category="forensics",
+        tier=tier,
+        status=status,
+        measured=round(max_scd21_db, 4),
+        limit=scd21_limit_db,
+        margin=round(scd21_limit_db - max_scd21_db, 4),
+        units="dB",
+        worst_freq_hz=float(ren.freq_hz[worst_scd_idx]),
+        provenance="IEEE Std 370-2020 4N differential fixture forensics (read-only).",
+        message=(
+            f"IEEE 370 4N [{classification}]: max|SCD21|={max_scd21_db:.2f} dB, "
+            f"skew={skew_ps:.2f} ps, passivity={r_pas.status.value}, "
+            f"reciprocity={r_rec.status.value}."
+            + (f" Issues: {'; '.join(issues)}." if issues else "")
+        ),
+        details={
+            "classification": classification,
+            "max_scd21_db": round(max_scd21_db, 4),
+            "max_sdc21_db": round(float(np.max(sdc21_db)), 4),
+            "min_sdd21_db": round(float(np.min(sdd21_db)), 4),
+            "min_scc21_db": round(float(np.min(scc21_db)), 4),
+            "intra_pair_skew_ps": round(skew_ps, 4),
+            "passivity_status": r_pas.status.value,
+            "reciprocity_status": r_rec.status.value,
+            "issues": issues,
+        },
+    )
+
+
+def check_vna_12term_error_box(
+    error_terms: dict[str, Any],
+    *,
+    freqs_hz: np.ndarray | None = None,
+    max_directivity_db: float = -30.0,
+    max_isolation_db: float = -50.0,
+    max_tracking_ripple_db: float = 1.5,
+    passivity_tol: float = 1e-3,
+    trl_line_phase_deg: np.ndarray | list[float] | None = None,
+    trl_singularity_margin_deg: float = 20.0,
+) -> CheckResult:
+    """Audit TRL / SOLT / ECal 12-term VNA error box coefficients (read-only)."""
+    required = ("e00", "e11", "e22")
+    missing = [k for k in required if k not in error_terms or error_terms[k] is None]
+    if missing:
+        return CheckResult(
+            rule_id="checks.fixture.vna_12term",
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message=f"Abstained: missing required 12-term error terms: {', '.join(missing)}.",
+        )
+
+    def _to_mag(val: Any) -> np.ndarray:
+        arr = np.atleast_1d(np.asarray(val, dtype=np.complex128))
+        return np.asarray(np.abs(arr), dtype=np.float64)
+
+    e00 = _to_mag(error_terms["e00"])
+    e11 = _to_mag(error_terms["e11"])
+    e22 = _to_mag(error_terms["e22"])
+    max_match = float(max(np.max(e11), np.max(e22)))
+    if not (np.all(np.isfinite(e00)) and np.all(np.isfinite(e11)) and np.all(np.isfinite(e22))):
+        return CheckResult(
+            rule_id="checks.fixture.vna_12term",
+            category="forensics",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.FAIL,
+            provenance="12-Term VNA Error-Box Forensics (Engen & Hoer / SOLT / ECal).",
+            message="HARD_VIOLATION: non-finite values detected in VNA error-box terms.",
+            details={"classification": "ERROR_BOX_NON_FINITE"},
+        )
+
+    if max_match >= 1.0 + passivity_tol:
+        return CheckResult(
+            rule_id="checks.fixture.vna_12term",
+            category="forensics",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.FAIL,
+            measured=round(max_match, 6),
+            limit=1.0,
+            margin=round(1.0 - max_match, 6),
+            units="|e_match|",
+            provenance="12-Term VNA Error-Box Forensics (Engen & Hoer / SOLT / ECal).",
+            message=(
+                f"HARD_VIOLATION: source/load match term violates passivity "
+                f"(max(|e11|,|e22|)={max_match:.6f} >= {1.0 + passivity_tol:.4f})."
+            ),
+            details={"classification": "ERROR_BOX_NON_PASSIVE", "max_match": round(max_match, 6)},
+        )
+
+    max_dir_db = float(20.0 * np.log10(max(float(np.max(e00)), 1e-12)))
+    issues: list[str] = []
+    if max_dir_db > max_directivity_db:
+        issues.append(f"directivity e00={max_dir_db:.2f} dB > {max_directivity_db:.2f} dB")
+
+    max_iso_db: float | None = None
+    if error_terms.get("e30") is not None:
+        e30 = _to_mag(error_terms["e30"])
+        max_iso_db = float(20.0 * np.log10(max(float(np.max(e30)), 1e-12)))
+        if max_iso_db > max_isolation_db:
+            issues.append(f"isolation e30={max_iso_db:.2f} dB > {max_isolation_db:.2f} dB")
+
+    tracking_ripples: dict[str, float] = {}
+    for tk in ("e10e01", "e10e32", "e23e32", "e23e01"):
+        if error_terms.get(tk) is not None:
+            mag = np.maximum(_to_mag(error_terms[tk]), 1e-12)
+            db = 20.0 * np.log10(mag)
+            rip = float(np.max(db) - np.min(db))
+            tracking_ripples[tk] = round(rip, 4)
+            if rip > max_tracking_ripple_db:
+                issues.append(
+                    f"tracking {tk} ripple={rip:.2f} dB > {max_tracking_ripple_db:.2f} dB"
+                )
+
+    trl_singular_count = 0
+    if trl_line_phase_deg is not None:
+        ph = np.asarray(trl_line_phase_deg, dtype=np.float64) % 180.0
+        dist_sing = np.minimum(ph, 180.0 - ph)
+        trl_singular_count = int(np.sum(dist_sing < trl_singularity_margin_deg))
+        if trl_singular_count > 0:
+            issues.append(
+                f"TRL line phase near 0/180 deg at {trl_singular_count} point(s) "
+                f"(margin={trl_singularity_margin_deg:.1f} deg)"
+            )
+
+    classification = "CLEAN" if not issues else (
+        "TRL_PHASE_SINGULARITY"
+        if trl_singular_count > 0 and len(issues) == 1
+        else "ERROR_BOX_DEGRADED"
+    )
+    worst_freq: float | None = None
+    if freqs_hz is not None and len(freqs_hz) == e00.size:
+        worst_freq = float(np.asarray(freqs_hz, dtype=np.float64)[int(np.argmax(e00))])
+
+    return CheckResult(
+        rule_id="checks.fixture.vna_12term",
+        category="forensics",
+        tier=VerdictTier.CONDITIONAL_BOUND,
+        status=CheckStatus.PASS if not issues else CheckStatus.WARN,
+        measured=round(max_dir_db, 4),
+        limit=max_directivity_db,
+        margin=round(max_directivity_db - max_dir_db, 4),
+        units="dB",
+        worst_freq_hz=worst_freq,
+        provenance="12-Term VNA Error-Box Forensics (Engen & Hoer / TRL / SOLT / ECal).",
+        message=(
+            f"VNA 12-term error box [{classification}]: max|e00|={max_dir_db:.2f} dB, "
+            f"max|e11/e22|={max_match:.4f}, trl_singular={trl_singular_count}."
+            + (f" Issues: {'; '.join(issues)}." if issues else "")
+        ),
+        details={
+            "classification": classification,
+            "max_directivity_db": round(max_dir_db, 4),
+            "max_isolation_db": round(max_iso_db, 4) if max_iso_db is not None else None,
+            "max_match": round(max_match, 6),
+            "tracking_ripples_db": tracking_ripples,
+            "trl_singular_count": trl_singular_count,
+            "terms_present": sorted(str(k) for k in error_terms if error_terms[k] is not None),
             "issues": issues,
         },
     )
