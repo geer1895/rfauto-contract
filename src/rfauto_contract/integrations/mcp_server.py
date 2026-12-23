@@ -1,4 +1,4 @@
-"""Optional read-only MCP server exposing 10 atomic tools + 2 catalog resources.
+"""Optional read-only MCP server exposing 12 atomic tools + 2 catalog resources.
 
 The tool & resource functions require zero MCP SDK dependency and can be imported directly.
 Installing ``pip install -e ".[mcp]"`` enables ``create_mcp_server()`` and
@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 
@@ -268,16 +268,117 @@ def rf_synthesize_l_match(
     return out
 
 
+def rf_audit_si_pi_channel(
+    touchstone_path: str,
+    *,
+    bit_rate_gbps: float = 112.0,
+    modulation: Literal["nrz", "pam4"] = "pam4",
+    v_swing_v: float = 0.8,
+    min_eye_height_mv: float = 15.0,
+    min_eye_width_ui: float = 0.20,
+    min_com_db: float = 3.0,
+    min_erl_db: float = 10.0,
+) -> dict[str, Any]:
+    """Read-only IEEE 802.3ck/dj SI/PI channel signoff (COM + ERL + eye height/width)."""
+    from rfauto_contract.checks.si_pi_channel import SiPiChannelSpec, evaluate_si_pi_channel
+
+    try:
+        net = load_touchstone(touchstone_path)
+        spec = SiPiChannelSpec(
+            bit_rate_gbps=bit_rate_gbps,
+            modulation=modulation,
+            v_swing_v=v_swing_v,
+            min_eye_height_mv=min_eye_height_mv,
+            min_eye_width_ui=min_eye_width_ui,
+            min_com_db=min_com_db,
+            min_erl_db=min_erl_db,
+        )
+    except (TouchstoneLoadError, ValueError) as exc:
+        return {"error": str(exc), "exit_code": 3, "is_error": True}
+    res = evaluate_si_pi_channel(net, spec)
+    out = res.model_dump(mode="json")
+    out["exit_code"] = (
+        2
+        if res.status == CheckStatus.FAIL and res.tier.value == "HARD_VIOLATION"
+        else 1
+        if res.status == CheckStatus.FAIL
+        else 0
+    )
+    out["is_error"] = out["exit_code"] != 0
+    json.dumps(out, allow_nan=False)
+    return out
+
+
+def rf_audit_pdn_signoff(
+    touchstone_path: str | None = None,
+    *,
+    vdd_v: float = 1.0,
+    delta_i_max_a: float = 10.0,
+    ripple_frac: float = 0.05,
+    pdn_payload: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Read-only PDN target-impedance, anti-resonance & optional 3D Q3D/IR-Drop signoff."""
+    from rfauto_contract.checks.pdn_signoff import (
+        PdnSignoffSpec,
+        check_pdn_signoff_payload,
+        evaluate_pdn_signoff,
+    )
+
+    if pdn_payload is not None:
+        res = check_pdn_signoff_payload(dict(pdn_payload))
+    elif touchstone_path is not None:
+        try:
+            net = load_touchstone(touchstone_path)
+            spec = PdnSignoffSpec(
+                vdd_v=vdd_v,
+                delta_i_max_a=delta_i_max_a,
+                ripple_frac=ripple_frac,
+            )
+        except (TouchstoneLoadError, ValueError) as exc:
+            return {"error": str(exc), "exit_code": 3, "is_error": True}
+        res = evaluate_pdn_signoff(net, spec)
+    else:
+        return {
+            "error": "Provide either touchstone_path or pdn_payload.",
+            "exit_code": 3,
+            "is_error": True,
+        }
+    out = res.model_dump(mode="json")
+    out["exit_code"] = (
+        2
+        if res.status == CheckStatus.FAIL and res.tier.value == "HARD_VIOLATION"
+        else 1
+        if res.status == CheckStatus.FAIL
+        else 0
+    )
+    out["is_error"] = out["exit_code"] != 0
+    json.dumps(out, allow_nan=False)
+    return out
+
+
 def rf_resource_bounds_catalog() -> str:
     """Return JSON catalog of all 62 RF-Bounds rules (52 core_rf + 10 rf_system) and presets."""
+    from rfauto_contract.bounds.sympy_audit import BOUNDS_AUDIT_BY_RULE_ID
+
     summary = RuleCatalogService().summary()
+    enriched: list[dict[str, Any]] = []
+    for item in summary["bounds"]:
+        meta = BOUNDS_AUDIT_BY_RULE_ID.get(item["rule_id"], {})
+        enriched.append(
+            {
+                **item,
+                "b_code": meta.get("b_code"),
+                "fidelity_tier": meta.get("fidelity_tier"),
+                "sympy_verified": bool(meta),
+            }
+        )
     return json.dumps(
         {
             "version": summary["version"],
             "bounds_count": summary["bounds_count"],
             "core_rf_count": summary["core_rf_count"],
             "rf_system_count": summary["rf_system_count"],
-            "bounds": summary["bounds"],
+            "bounds": enriched,
         },
         indent=2,
     )
@@ -297,7 +398,7 @@ def rf_resource_metrics_catalog() -> str:
 
 
 def create_mcp_server() -> Any:
-    """Instantiate a FastMCP server exposing 10 atomic tools + 2 read-only catalog resources."""
+    """Instantiate a FastMCP server exposing 12 atomic tools + 2 read-only catalog resources."""
     try:
         from mcp.server.fastmcp import FastMCP
     except ImportError as exc:
@@ -305,7 +406,7 @@ def create_mcp_server() -> Any:
             "Optional MCP dependency is not installed. "
             'Install it with: pip install -e ".[mcp]" '
             "(or from GitHub Release / "
-            "git+https://github.com/geer1895/rfauto-contract.git@v2.2.0#egg=rfauto-contract[mcp])"
+            "git+https://github.com/geer1895/rfauto-contract.git@v2.3.0#egg=rfauto-contract[mcp])"
         ) from exc
 
     server = FastMCP("rfauto-contract")
@@ -319,6 +420,8 @@ def create_mcp_server() -> Any:
     server.tool()(rf_batch_diagnose)
     server.tool()(rf_check_corners)
     server.tool()(rf_synthesize_l_match)
+    server.tool()(rf_audit_si_pi_channel)
+    server.tool()(rf_audit_pdn_signoff)
     server.resource("rfauto-contract://catalog/bounds")(rf_resource_bounds_catalog)
     server.resource("rfauto-contract://catalog/metrics")(rf_resource_metrics_catalog)
     return server

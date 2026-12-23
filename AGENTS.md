@@ -1,6 +1,6 @@
 # `AGENTS.md` — Rapid-Start Handbook for AI Coding Agents
 
-Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` forensic judge (`rfauto-contract`, CLI alias `rf-contract`, `v2.2.0`). Part of the decoupled **RFAuto** ecosystem; 100% standalone.
+Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` forensic judge (`rfauto-contract`, CLI alias `rf-contract`, `v2.3.0`). Part of the decoupled **RFAuto** ecosystem; 100% standalone.
 
 ## Task → Command Decision Table
 
@@ -50,15 +50,15 @@ from rfauto_contract.integrations.mcp_server import (
 )
 ```
 
-## Optional Read-Only MCP Server (10 Tools + 2 Resources)
+## Optional Read-Only MCP Server (12 Tools + 2 Resources)
 
-Install with `pip install -e ".[mcp]"` (GitHub-only, no PyPI; or `git+https://github.com/geer1895/rfauto-contract.git@v2.2.0`), then run via stdio:
+Install with `pip install -e ".[mcp]"` (GitHub-only, no PyPI; or `git+https://github.com/geer1895/rfauto-contract.git@v2.3.0`), then run via stdio:
 
 ```bash
 python -c "from rfauto_contract.integrations.mcp_server import run_stdio_server; run_stdio_server()"
 ```
 
-Tools: `rf_check_bounds`, `rf_check_contract`, `rf_audit_sparam`, `rf_diff_sparams`, `rf_calc_link_budget`, `rf_check_feasibility`, `rf_inspect_rfpack`, `rf_batch_diagnose`, `rf_check_corners`, `rf_synthesize_l_match`.
+Tools: `rf_check_bounds`, `rf_check_contract`, `rf_audit_sparam`, `rf_diff_sparams`, `rf_calc_link_budget`, `rf_check_feasibility`, `rf_inspect_rfpack`, `rf_batch_diagnose`, `rf_check_corners`, `rf_synthesize_l_match`, `rf_audit_si_pi_channel`, `rf_audit_pdn_signoff`.
 Resources: `rfauto-contract://catalog/bounds`, `rfauto-contract://catalog/metrics`.
 
 ## 5 Non-Negotiable Rules
@@ -74,7 +74,7 @@ Resources: `rfauto-contract://catalog/bounds`, `rfauto-contract://catalog/metric
 - Machine-readable repo index for LLMs/Agents: [`llms.txt`](llms.txt)
 - Illustrated high-level architecture overview: [`docs/TECHNICAL_OVERVIEW.md`](docs/TECHNICAL_OVERVIEW.md) · [`docs/TECHNICAL_OVERVIEW_zh.md`](docs/TECHNICAL_OVERVIEW_zh.md)
 - Deep skill instructions & rule tables: [`skills/rfauto-contract/SKILL.md`](skills/rfauto-contract/SKILL.md) (mirrored at `.agents/skills/rfauto-contract/`)
-- Exact physics tiers, assumptions & blind spots (B1–B40): [`docs/FIDELITY.md`](docs/FIDELITY.md)
+- Exact physics tiers, assumptions & blind spots (B1–B62): [`docs/FIDELITY.md`](docs/FIDELITY.md)
 - Hands-on walkthroughs: [`docs/TUTORIAL.md`](docs/TUTORIAL.md) · [`docs/TUTORIAL_zh.md`](docs/TUTORIAL_zh.md)
 - Composite GitHub Action guide: [`docs/GITHUB_ACTION.md`](docs/GITHUB_ACTION.md)
 - Ecosystem documentation standard: [`docs/DOCS_SPEC.md`](docs/DOCS_SPEC.md)

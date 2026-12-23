@@ -138,7 +138,7 @@ print(report.overall_status.value, report.exit_code)
 
 ---
 
-## Visual Web Workbench (`v2.2.0`, Offline & Bilingual)
+## Visual Web Workbench (`v2.3.0`, Offline & Bilingual)
 
 Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers) with two themes (**Bench Dark** / **Lab Paper**), instant `ZH` / `EN` switching, and a 6-step interactive guide.
 
@@ -198,7 +198,7 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {2.2.0},
+  version = {2.3.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 
 ## Release Notes
 
-Release Notes: This Q3 release (`v2.2.0`) adds 5 SymPy-verified cryogenic quantum bounds B58–B62 (`bounds/cryo_quantum.py`, completing B1–B62: `52 core_rf + 10 rf_system`, incl. Caves quantum noise axiom `exit_code == 2`), wires §15.1 `quantum_epr.json` (`checks/quantum_signoff.py`) and 3D Q3D/IR-Drop `pdn_signoff.json` (`checks/pdn_signoff.py`) into `ContractRunner.run_rfpack`; fixes the Loop Bench v5.0 `⑤ Signoff` CSS horizontal overflow (`layout.css` `.nx-stack > *` + `components.css` `.rf-code-pre`); and syncs Agent skills, CI templates, docs, and version metadata (keeping 26 metrics, 10 MCP tools, optional `[smt]` extra, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v2.2.0`.
+Release Notes: This Q3 milestone release (`v2.3.0`) delivers a full machine-auditable 62/62 SymPy symbolic proof suite across B1–B62 (`bounds/sympy_audit.py`), expands the optional read-only MCP server from 10 to 12 tools (`rf_audit_si_pi_channel`, `rf_audit_pdn_signoff`, plus `b_code`/`fidelity_tier`/`sympy_verified` in `catalog/bounds`), overhauls `docs/FIDELITY.md` to cover all B1–B62 rules with regex anti-drift tests, and syncs Agent skills, CI templates, docs, and version metadata (keeping 62 bounds, 26 metrics, 27 Pareto curves, optional `[smt]` extra, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v2.3.0`.

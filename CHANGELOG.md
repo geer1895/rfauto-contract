@@ -2,6 +2,18 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [2.3.0] - 2026-12-23
+
+### Added
+- **Full B1–B62 SymPy Symbolic Proof Audit (`bounds/sympy_audit.py`, `C-230CT-1`)**:
+  - Added canonical 1:1 `BOUNDS_AUDIT_CATALOG` (`62 = 52 core_rf + 10 rf_system`) and lazy-SymPy `run_b1_b62_sympy_audit()` proving **62/62** rules (filling previously unbundled B3–B18 & B24 and pinning B59 Koch 2007 positive sign, B61 Caves limit, B43 Floquet TM0, B45 TRP conservation).
+- **Expanded Read-Only MCP Server (`10 → 12` tools + `2` resources)**:
+  - Added `rf_audit_si_pi_channel` and `rf_audit_pdn_signoff` (strictly read-only, `allow_nan=False`, zero silent clamping); enriched `rfauto-contract://catalog/bounds` entries with `b_code`, `fidelity_tier`, and `sympy_verified`.
+
+### Changed
+- **Comprehensive `docs/FIDELITY.md` Overhaul (`v2.3.0 / Loop Bench v5.0`)**:
+  - Replaced stale `v1.6.0 / 40 / B1–B40` header with exact ordered B1–B62 main table + standardized forensics/signoff/RFPack v3 module matrix, protected by automated regex anti-drift tests.
+
 ## [2.2.0] - 2026-12-23
 
 ### Added

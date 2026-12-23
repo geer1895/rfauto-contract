@@ -1,9 +1,9 @@
-// Jenkins declarative pipeline for rfauto-contract v2.2.0 (GitHub-only install; ZERO PyPI)
+// Jenkins declarative pipeline for rfauto-contract v2.3.0 (GitHub-only install; ZERO PyPI)
 pipeline {
   agent any
   environment {
     PYTHONDONTWRITEBYTECODE = '1'
-    RFCONTRACT_REF = 'v2.2.0'
+    RFCONTRACT_REF = 'v2.3.0'
   }
   stages {
     stage('Install from GitHub') {
