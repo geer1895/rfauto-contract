@@ -327,3 +327,44 @@ def test_w7_rfpack_v3_10_keys_and_hard_blocks(tmp_path: Path) -> None:
         r.rule_id == "rfpack.calibration_profile" and r.status == CheckStatus.FAIL
         for r in rep_cp.results
     )
+
+    # calibration_profile negative tan_delta_nominal -> FAIL
+    z_cp_td = export_rfpack(
+        tmp_path / "cp_bad_td.rfpack.zip",
+        ts_p,
+        calibration_profile={
+            "er_nominal": 3.48,
+            "tan_delta_nominal": -0.01,
+            "profile_version": "1.0",
+        },
+    )
+    rep_cp_td = ContractRunner().run_rfpack(z_cp_td)
+    assert rep_cp_td.exit_code == 1
+
+    # calibration_profile missing profile_version when er_nominal given -> FAIL
+    z_cp_nover = export_rfpack(
+        tmp_path / "cp_nover.rfpack.zip",
+        ts_p,
+        calibration_profile={"er_nominal": 3.48},
+    )
+    rep_cp_nover = ContractRunner().run_rfpack(z_cp_nover)
+    assert rep_cp_nover.exit_code == 1
+
+    # W1 backward compat: er_nominal + profile_version without tan_delta_nominal -> PASS
+    z_cp_w1 = export_rfpack(
+        tmp_path / "cp_w1.rfpack.zip",
+        ts_p,
+        calibration_profile={
+            "schema_version": "1.0",
+            "profile_id": "ro4350b_w1",
+            "profile_version": "1.0",
+            "substrate_name": "RO4350B",
+            "er_nominal": 3.48,
+            "derived": True,
+        },
+    )
+    rep_cp_w1 = ContractRunner().run_rfpack(z_cp_w1)
+    assert rep_cp_w1.exit_code == 0
+    cp_w1_res = next(r for r in rep_cp_w1.results if r.rule_id == "rfpack.calibration_profile")
+    assert cp_w1_res.status == CheckStatus.PASS
+    assert "tan_delta_nominal not provided" in cp_w1_res.message

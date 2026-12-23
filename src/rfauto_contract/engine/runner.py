@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
@@ -590,35 +591,80 @@ class ContractRunner:
 
         cp = payloads.get("calibration_profile")
         if isinstance(cp, dict):
-            has_phys = any(
-                k in cp for k in ("er_nominal", "tan_delta_nominal", "profile_version")
-            )
-            if has_phys:
-                er_nom = cp.get("er_nominal")
-                td_nom = cp.get("tan_delta_nominal")
+            has_er = "er_nominal" in cp and cp.get("er_nominal") is not None
+            has_td = "tan_delta_nominal" in cp and cp.get("tan_delta_nominal") is not None
+            has_ver = "profile_version" in cp
+            if has_er or has_td or has_ver:
                 pver = str(cp.get("profile_version") or "").strip()
-                cp_bad = (
-                    er_nom is None
-                    or float(er_nom) <= 0.0
-                    or td_nom is None
-                    or float(td_nom) < 0.0
-                    or not pver
-                )
-                payload_checks.append(
-                    CheckResult(
-                        rule_id="rfpack.calibration_profile",
-                        category="rfpack",
-                        tier=VerdictTier.SPEC_ASSERTION,
-                        status=CheckStatus.FAIL if cp_bad else CheckStatus.PASS,
-                        message=(
-                            "calibration_profile missing/invalid er_nominal, "
-                            "tan_delta_nominal, or profile_version."
-                            if cp_bad
-                            else f"calibration_profile v{pver} validated (er={er_nom})."
-                        ),
-                        details=cp,
+                bad_reasons: list[str] = []
+                er_val: float | None = None
+                td_val: float | None = None
+                if has_er:
+                    try:
+                        er_val = float(cp["er_nominal"])
+                        if not math.isfinite(er_val) or er_val <= 0.0:
+                            bad_reasons.append(f"invalid er_nominal={cp['er_nominal']!r}")
+                    except (TypeError, ValueError):
+                        bad_reasons.append(f"non-numeric er_nominal={cp['er_nominal']!r}")
+                if has_td:
+                    try:
+                        td_val = float(cp["tan_delta_nominal"])
+                        if not math.isfinite(td_val) or td_val < 0.0:
+                            bad_reasons.append(
+                                f"invalid tan_delta_nominal={cp['tan_delta_nominal']!r}"
+                            )
+                    except (TypeError, ValueError):
+                        bad_reasons.append(
+                            f"non-numeric tan_delta_nominal={cp['tan_delta_nominal']!r}"
+                        )
+                if (has_er or has_td) and not pver:
+                    bad_reasons.append("missing profile_version")
+                if bad_reasons:
+                    payload_checks.append(
+                        CheckResult(
+                            rule_id="rfpack.calibration_profile",
+                            category="rfpack",
+                            tier=VerdictTier.SPEC_ASSERTION,
+                            status=CheckStatus.FAIL,
+                            message=(
+                                "calibration_profile invalid: " + "; ".join(bad_reasons) + "."
+                            ),
+                            details=cp,
+                        )
                     )
-                )
+                elif has_er and pver:
+                    note_td = (
+                        f", tan_delta={td_val}"
+                        if has_td
+                        else ", tan_delta_nominal not provided"
+                    )
+                    payload_checks.append(
+                        CheckResult(
+                            rule_id="rfpack.calibration_profile",
+                            category="rfpack",
+                            tier=VerdictTier.SPEC_ASSERTION,
+                            status=CheckStatus.PASS,
+                            message=(
+                                f"calibration_profile v{pver} validated "
+                                f"(er={er_val}{note_td})."
+                            ),
+                            details=cp,
+                        )
+                    )
+                else:
+                    payload_checks.append(
+                        CheckResult(
+                            rule_id="rfpack.calibration_profile",
+                            category="rfpack",
+                            tier=VerdictTier.SPEC_ASSERTION,
+                            status=CheckStatus.OUT_OF_SCOPE,
+                            message=(
+                                "calibration_profile recorded partial metadata "
+                                "(er_nominal or profile_version not provided)."
+                            ),
+                            details=cp,
+                        )
+                    )
             else:
                 payload_checks.append(
                     CheckResult(
