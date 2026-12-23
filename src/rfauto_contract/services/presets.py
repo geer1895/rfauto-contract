@@ -537,4 +537,54 @@ BOUND_PRESETS: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
             "claimed_se_db": 60.0,
         },
     ),
+    # v2.2.0 (W14) additions (B58-B62)
+    "quantum_purcell_t1_limit": (
+        {"passive": True, "reciprocal": True, "num_ports": 1},
+        {
+            "f_q_ghz": 5.0,
+            "f_r_ghz": 6.5,
+            "g_mhz": 50.0,
+            "kappa_mhz": 2.0,
+            "filter_factor": 1.0,
+            "claimed_t1_us": 40.0,
+        },
+    ),
+    "quantum_dispersive_chi_bound": (
+        {"passive": True, "reciprocal": True, "num_ports": 1},
+        {
+            "f_q_ghz": 5.0,
+            "f_r_ghz": 6.5,
+            "g_mhz": 50.0,
+            "alpha_mhz": -250.0,
+            "claimed_chi_mhz": 0.238,
+        },
+    ),
+    "quantum_critical_photon_ncrit": (
+        {"passive": True, "reciprocal": True, "num_ports": 1},
+        {
+            "f_q_ghz": 5.0,
+            "f_r_ghz": 6.5,
+            "g_mhz": 50.0,
+            "n_bar": 10.0,
+        },
+    ),
+    "quantum_caves_noise_limit": (
+        {"passive": False, "reciprocal": False, "num_ports": 2},
+        {
+            "freq": "6.5 GHz",
+            "gain_db": 20.0,
+            "claimed_noise_temp_k": 0.25,
+        },
+    ),
+    "cryo_readout_power_budget": (
+        {"passive": True, "reciprocal": True, "num_ports": 1},
+        {
+            "n_lines": 8,
+            "p_in_dbm": -30.0,
+            "atten_db": 20.0,
+            "p_passive_w": 1.0e-6,
+            "p_active_w": 0.0,
+            "cooling_power_w": 1.0e-4,
+        },
+    ),
 }

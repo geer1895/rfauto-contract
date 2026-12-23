@@ -1,4 +1,4 @@
-"""Registry and dispatcher for all 57 pre-flight RF-Bounds theoretical feasibility rules."""
+"""Registry and dispatcher for all 62 pre-flight RF-Bounds theoretical feasibility rules."""
 
 from __future__ import annotations
 
@@ -24,6 +24,13 @@ from rfauto_contract.bounds.chu_harrington import ChuHarringtonRule
 from rfauto_contract.bounds.coax_te11 import CoaxTe11CutoffRule
 from rfauto_contract.bounds.cohn_loss import CohnFilterLossRule
 from rfauto_contract.bounds.coupler_conservation import CouplerConservationRule
+from rfauto_contract.bounds.cryo_quantum import (
+    CryoReadoutPowerBudgetRule,
+    QuantumCavesNoiseLimitRule,
+    QuantumCriticalPhotonRule,
+    QuantumDispersiveChiRule,
+    QuantumPurcellT1Rule,
+)
 from rfauto_contract.bounds.diff_skew import DiffSkewModeConversionRule
 from rfauto_contract.bounds.doherty_backoff import DohertyBackoffEfficiencyRule
 from rfauto_contract.bounds.emc_esd import (
@@ -148,7 +155,7 @@ class BoundRegistry:
 
 
 def create_default_bound_registry() -> BoundRegistry:
-    """Create a BoundRegistry pre-populated with all 57 built-in RF-Bounds rules."""
+    """Create a BoundRegistry pre-populated with all 62 built-in RF-Bounds rules."""
     registry = BoundRegistry()
     registry.register(LosslessReciprocal3PortRule(), "lossless_3port", "three_port_axiom")
     registry.register(BodeFanoCanonicalRule(), "bode_fano")
@@ -211,4 +218,10 @@ def create_default_bound_registry() -> BoundRegistry:
     registry.register(EmcCommonModeCurrentRule(), "emc_cm_current", "cm_cable_current")
     registry.register(EmcApertureSlotShieldingRule(), "emc_slot_se", "aperture_se")
     registry.register(EsdMetallicEnclosureSeRule(), "esd_shielding", "schelkunoff_se")
+    # v2.2.0 (W14) additions (B58-B62)
+    registry.register(QuantumPurcellT1Rule(), "purcell_t1", "quantum_purcell")
+    registry.register(QuantumDispersiveChiRule(), "dispersive_chi", "transmon_chi")
+    registry.register(QuantumCriticalPhotonRule(), "ncrit", "critical_photon")
+    registry.register(QuantumCavesNoiseLimitRule(), "caves_limit", "quantum_noise_limit")
+    registry.register(CryoReadoutPowerBudgetRule(), "cryo_power", "readout_thermal_budget")
     return registry

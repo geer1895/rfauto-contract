@@ -680,35 +680,48 @@ class ContractRunner:
                     )
                 )
 
-        for key_name in ("si_pi_com", "pdn_signoff"):
-            blk = payloads.get(key_name)
-            if isinstance(blk, dict):
-                report.metadata[key_name] = blk
-                raw_st = str(blk.get("status") or "PASS").upper()
-                st_enum = (
-                    CheckStatus.FAIL
-                    if raw_st in ("FAIL", "HARD_VIOLATION")
-                    else CheckStatus.WARN
-                    if raw_st == "WARN"
-                    else CheckStatus.OUT_OF_SCOPE
-                    if raw_st == "OUT_OF_SCOPE"
-                    else CheckStatus.PASS
+        si_blk = payloads.get("si_pi_com")
+        if isinstance(si_blk, dict):
+            report.metadata["si_pi_com"] = si_blk
+            raw_st = str(si_blk.get("status") or "PASS").upper()
+            st_enum = (
+                CheckStatus.FAIL
+                if raw_st in ("FAIL", "HARD_VIOLATION")
+                else CheckStatus.WARN
+                if raw_st == "WARN"
+                else CheckStatus.OUT_OF_SCOPE
+                if raw_st == "OUT_OF_SCOPE"
+                else CheckStatus.PASS
+            )
+            tier_enum = (
+                VerdictTier.HARD_VIOLATION
+                if raw_st == "HARD_VIOLATION"
+                else VerdictTier.SPEC_ASSERTION
+            )
+            payload_checks.append(
+                CheckResult(
+                    rule_id="rfpack.si_pi_com",
+                    category="rfpack",
+                    tier=tier_enum,
+                    status=st_enum,
+                    message=f"Embedded si_pi_com status={raw_st}.",
+                    details=si_blk,
                 )
-                tier_enum = (
-                    VerdictTier.HARD_VIOLATION
-                    if raw_st == "HARD_VIOLATION"
-                    else VerdictTier.SPEC_ASSERTION
-                )
-                payload_checks.append(
-                    CheckResult(
-                        rule_id=f"rfpack.{key_name}",
-                        category="rfpack",
-                        tier=tier_enum,
-                        status=st_enum,
-                        message=f"Embedded {key_name} status={raw_st}.",
-                        details=blk,
-                    )
-                )
+            )
+
+        pdn_blk = payloads.get("pdn_signoff")
+        if isinstance(pdn_blk, dict):
+            from rfauto_contract.checks.pdn_signoff import check_pdn_signoff_payload
+
+            report.metadata["pdn_signoff"] = pdn_blk
+            payload_checks.append(check_pdn_signoff_payload(pdn_blk))
+
+        qe_blk = payloads.get("quantum_epr")
+        if isinstance(qe_blk, dict):
+            from rfauto_contract.checks.quantum_signoff import check_quantum_epr_payload
+
+            report.metadata["quantum_epr"] = qe_blk
+            payload_checks.append(check_quantum_epr_payload(qe_blk))
 
         xp_blk = payloads.get("xparam_nonlinear")
         if isinstance(xp_blk, dict):

@@ -1,4 +1,4 @@
-"""Bilingual rule labels & typed interactive form schemas for all 57 RF-Bounds rules."""
+"""Bilingual rule labels & typed interactive form schemas for all 62 RF-Bounds rules."""
 
 from __future__ import annotations
 
@@ -233,6 +233,26 @@ RULE_LABELS: dict[str, dict[str, str]] = {
     "esd_metallic_enclosure_se": {
         "zh": "ESD 金属外壳 Schelkunoff 屏蔽效能",
         "en": "ESD Metallic Shielding (Schelkunoff)",
+    },
+    "quantum_purcell_t1_limit": {
+        "zh": "超导量子 Purcell T1 弛豫上限",
+        "en": "Quantum Purcell T1 Limit",
+    },
+    "quantum_dispersive_chi_bound": {
+        "zh": "Transmon 色散位移 χ 界",
+        "en": "Transmon Dispersive Shift χ",
+    },
+    "quantum_critical_photon_ncrit": {
+        "zh": "色散读出临界光子数 n_crit",
+        "en": "Critical Photon Number n_crit",
+    },
+    "quantum_caves_noise_limit": {
+        "zh": "Caves 放大器量子噪声下界",
+        "en": "Caves Quantum Noise Floor",
+    },
+    "cryo_readout_power_budget": {
+        "zh": "稀释制冷机读出热负载预算",
+        "en": "Cryo Readout Power Budget",
     },
 }
 
@@ -872,6 +892,47 @@ RULE_FORMS: dict[str, list[dict[str, Any]]] = {
             "type": "number",
             "zh": "声称屏蔽效能 (dB)",
             "en": "Claimed SE (dB)",
+        },
+    ],
+    "quantum_purcell_t1_limit": [
+        {"key": "f_q_ghz", "type": "number", "zh": "比特频率 (GHz)", "en": "Qubit f_q (GHz)"},
+        {"key": "f_r_ghz", "type": "number", "zh": "读出腔频率 (GHz)", "en": "Resonator f_r (GHz)"},
+        {"key": "g_mhz", "type": "number", "zh": "耦合 g (MHz)", "en": "Coupling g (MHz)"},
+        {"key": "kappa_mhz", "type": "number", "zh": "腔线宽 κ (MHz)", "en": "Linewidth κ (MHz)"},
+        {"key": "claimed_t1_us", "type": "number", "zh": "目标 T1 (µs)", "en": "Target T1 (us)"},
+    ],
+    "quantum_dispersive_chi_bound": [
+        {"key": "f_q_ghz", "type": "number", "zh": "比特频率 (GHz)", "en": "Qubit f_q (GHz)"},
+        {"key": "f_r_ghz", "type": "number", "zh": "读出腔频率 (GHz)", "en": "Resonator f_r (GHz)"},
+        {"key": "g_mhz", "type": "number", "zh": "耦合 g (MHz)", "en": "Coupling g (MHz)"},
+        {"key": "alpha_mhz", "type": "number", "zh": "非谐性 α (MHz)", "en": "Anharm α (MHz)"},
+        {"key": "claimed_chi_mhz", "type": "number", "zh": "声称 χ (MHz)", "en": "Claimed χ (MHz)"},
+    ],
+    "quantum_critical_photon_ncrit": [
+        {"key": "f_q_ghz", "type": "number", "zh": "比特频率 (GHz)", "en": "Qubit f_q (GHz)"},
+        {"key": "f_r_ghz", "type": "number", "zh": "读出腔频率 (GHz)", "en": "Resonator f_r (GHz)"},
+        {"key": "g_mhz", "type": "number", "zh": "耦合 g (MHz)", "en": "Coupling g (MHz)"},
+        {"key": "n_bar", "type": "number", "zh": "平均光子数 n̄", "en": "Mean Photons n_bar"},
+    ],
+    "quantum_caves_noise_limit": [
+        {"key": "freq", "type": "text", "zh": "频率", "en": "Frequency"},
+        {"key": "gain_db", "type": "number", "zh": "增益 (dB)", "en": "Gain (dB)"},
+        {
+            "key": "claimed_noise_temp_k",
+            "type": "number",
+            "zh": "噪声温度 Tn (K)",
+            "en": "Noise Temp (K)",
+        },
+    ],
+    "cryo_readout_power_budget": [
+        {"key": "n_lines", "type": "number", "zh": "通道线数", "en": "Lines"},
+        {"key": "p_in_dbm", "type": "number", "zh": "输入功率 (dBm)", "en": "Pin (dBm)"},
+        {"key": "atten_db", "type": "number", "zh": "衰减 (dB)", "en": "Atten (dB)"},
+        {
+            "key": "cooling_power_w",
+            "type": "number",
+            "zh": "冷量上限 (W)",
+            "en": "Cooling Cap (W)",
         },
     ],
 }

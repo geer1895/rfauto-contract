@@ -36,7 +36,7 @@ def _make_2port_net(z0: float = 50.0, passive: bool = True) -> NetworkData:
 
 
 def test_w4_version_and_polytope_zero_false_positives() -> None:
-    assert __version__ == "2.1.0"
+    assert __version__ == "2.2.0"
 
     targets = {
         "targets": [
@@ -67,8 +67,8 @@ def test_w4_version_and_polytope_zero_false_positives() -> None:
     for sl in poly["slices"].values():
         assert len(sl["vertices"]) >= 3
     bv = poly["bounds_verification"]
-    assert bv["bounds_total"] == 57
-    assert bv["bounds_evaluated"] == 57
+    assert bv["bounds_total"] == 62
+    assert bv["bounds_evaluated"] == 62
     assert bv["false_positive_count"] == 0
     assert bv["verified_zero_false_positives"] is True
     assert poly["prior_points"][0]["label"] == "kb_bpf_ref"
@@ -175,7 +175,7 @@ forensics: {check_causality: false}
 
     # Ensure @v1.0.0 and zero bare PyPI reference
     src = (REPO_ROOT / "src/rfauto_contract/integrations/mcp_server.py").read_text(encoding="utf-8")
-    assert "@v2.1.0#egg=rfauto-contract[mcp]" in src
+    assert "@v2.2.0#egg=rfauto-contract[mcp]" in src
     assert "@v0.7.0" not in src
 
 

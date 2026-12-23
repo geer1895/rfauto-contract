@@ -317,6 +317,7 @@ body { margin: 0; background: var(--canvas); color: var(--t1); }
 .nx-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .nx-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .nx-stack { display: grid; gap: 14px; }
+.nx-stack > * { min-width: 0; }
 .nx-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
 
 /* ── Home: Collapsible 3-Step Quick Start + 3-Card Demo Showcase ────── */

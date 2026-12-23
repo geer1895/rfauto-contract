@@ -87,3 +87,9 @@
 | `bounds.emc_aperture_slot_shielding` (B56) | `CONDITIONAL_BOUND` | `Tier-1/2` | 单面开孔最大尺寸与可选板厚/孔数 | $l_{\max} \ge \lambda/2$ 诚实判 `SE = 0 dB`；不覆盖垫片接触老化 |
 | `bounds.esd_metallic_enclosure_se` (B57) | `HARD_VIOLATION` / `CONDITIONAL_BOUND` | `Tier-1/2` | 良导体平面波 Schelkunoff `R + A + B` | 非物理负电导/厚度/磁导率硬报 `exit_code == 2`；未计接缝与开孔泄漏 |
 | `rfpack.multiphysics_stress` / `rfpack.multipactor_margin` | `HARD_VIOLATION` / `SPEC_ASSERTION` | `Tier-1/2` | §15.1 `multiphysics_stress.json` / `multipactor_margin.json` | 击穿（`margin_db < 0`）、非有限数或绝对零度以下硬返 `exit_code == 2`；超屈服/超 Ruze/`< 6 dB` 返 `FAIL` |
+| `bounds.quantum_purcell_t1_limit` (B58) | `CONDITIONAL_BOUND` | `Tier-1/2` | 单模色散耦合与过滤因子 $F_P \ge 1$ | 未计多模杂散谐振与介电 TLS 并联损耗 |
+| `bounds.quantum_dispersive_chi_bound` (B59) | `CONDITIONAL_BOUND` | `Tier-1/2` | 弱非谐 Transmon $|g/\Delta| < 0.2$ | 超出色散区时诚实标 `WARN`，须采用完整 Jaynes-Cummings 对角化 |
+| `bounds.quantum_critical_photon_ncrit` (B60) | `CONDITIONAL_BOUND` | `Tier-1/2` | QND 色散读出腔平均光子数 $\bar{n}$ | $\bar{n} > n_{\text{crit}}$ 破坏色散线性近似 |
+| `bounds.quantum_caves_noise_limit` (B61) | `HARD_VIOLATION` | `Tier-1` | 相位无关线性放大器 $G \ge 1$ | 低于 Caves 量子下界硬返 `exit_code == 2`；显式 `phase_sensitive=True` 诚实 `OUT_OF_SCOPE` |
+| `bounds.cryo_readout_power_budget` (B62) | `CONDITIONAL_BOUND` | `Tier-1/2` | 稀释制冷机各级热化衰减器与冷量上限 | 负功率或非正冷量硬返 `exit_code == 2`；未计瞬态脉冲发热峰值 |
+| `rfpack.quantum_epr` / `rfpack.pdn_signoff` | `HARD_VIOLATION` / `SPEC_ASSERTION` | `Tier-1/2` | §15.1 `quantum_epr.json` / 3D Q3D-IR-Drop `pdn_signoff.json` | 负 EPR/Foster 列和 $>1$/非有限/负阻抗或压降硬返 `exit_code == 2`；超目标返 `FAIL` |

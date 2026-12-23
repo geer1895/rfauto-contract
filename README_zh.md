@@ -138,7 +138,7 @@ print(report.overall_status.value, report.exit_code)
 
 ---
 
-## 可视化 Web 工作台（`v2.1.0`，零外网、中英双语）
+## 可视化 Web 工作台（`v2.2.0`，零外网、中英双语）
 
 纯原生 HTML/CSS/Canvas JS 构建（零外部 CDN 请求、严格离线 CSP 头），提供**深色仪器台（Bench Dark）**与**浅色工程纸（Lab Paper）**双主题、`ZH` / `EN` 实时切换和 6 步交互式新手引导。
 
@@ -198,7 +198,7 @@ print(report.overall_status.value, report.exit_code)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {2.1.0},
+  version = {2.2.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ print(report.overall_status.value, report.exit_code)
 
 ## 更新日志
 
-更新日志：本次 Q3 开篇版本（`v2.1.0`）新增了接入 `ContractRunner.run_rfpack` 的 3D 热弹-Ruze-微放电/电晕联合签核规则（`checks/multiphysics_signoff.py`，诚实执行 `exit_code 0/1/2`）以及 5 条基于第一性原理且经 SymPy 验证的 EMC/ESD 物理边界规则 B53–B57（`bounds/emc_esd.py`，总计 `52 → 57`：`47 core_rf + 10 rf_system`，零版权限值表抄录）；以及对于 Loop Bench v5.0 文案、CI 模板、Agent 技能卡与双语文档实现了同步更改（保持 26 项指标、10 个 MCP 工具、可选 `[smt]` 扩展、零 CDN 与零 PyPI 铁律不变）。目前版本 v2.1.0。
+更新日志：本次 Q3 版本（`v2.2.0`）新增了 5 条经 SymPy 验证的低温超导与量子电路物理边界规则 B58–B62（`bounds/cryo_quantum.py`，补齐 B1–B62：`52 core_rf + 10 rf_system`，含违背 Caves 量子噪声下界硬返 `exit_code == 2`）并将 §15.1 `quantum_epr.json`（`checks/quantum_signoff.py`）与 3D Q3D/IR-Drop `pdn_signoff.json`（`checks/pdn_signoff.py`）接入 `ContractRunner.run_rfpack`；优化并修复了 Loop Bench v5.0 `⑤ Signoff` 页面 `<pre>` 水平溢出缺陷（`layout.css` + `components.css`）；以及对于 Agent 技能卡、CI 模板、版本号与双语文档实现了同步更改（保持 26 项指标、10 个 MCP 工具、可选 `[smt]` 扩展、零 CDN 与零 PyPI 铁律不变）。目前版本 v2.2.0。

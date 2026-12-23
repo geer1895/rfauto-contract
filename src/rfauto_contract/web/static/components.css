@@ -22,7 +22,13 @@
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.45;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   overflow: auto;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   max-height: 360px;
 }
 

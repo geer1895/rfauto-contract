@@ -2,6 +2,18 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [2.2.0] - 2026-12-23
+
+### Added
+- **5 SymPy-Verified Cryogenic Quantum Bounds B58–B62 (`bounds/cryo_quantum.py`, `57 → 62`: `52 core_rf + 10 rf_system`, `26 metrics`, `C-220CT-1`)**:
+  - `quantum_purcell_t1_limit`, `quantum_dispersive_chi_bound`, `quantum_critical_photon_ncrit`, `quantum_caves_noise_limit` (Caves quantum floor breach → `HARD_VIOLATION` `exit_code == 2`; explicit `phase_sensitive=True` → `OUT_OF_SCOPE`), and `cryo_readout_power_budget`.
+- **RFPack v3 Quantum EPR & 3D Q3D/IR-Drop PDN Signoff (`checks/quantum_signoff.py`, `checks/pdn_signoff.py`, `engine/runner.py`)**:
+  - Wired `check_quantum_epr_payload` (Foster sum rule, EPR bounds, Purcell/n_crit) and `check_pdn_signoff_payload` (broadband target impedance + 3D Q3D DC IR-Drop) into `ContractRunner.run_rfpack`.
+
+### Fixed
+- **Loop Bench v5.0 `⑤ Signoff` CSS Horizontal Overflow (`web/static/layout.css`, `web/static/components.css`)**:
+  - Added `.nx-stack > * { min-width: 0; }` and wrapped `.rf-code-pre` (`max-width: 100%; min-width: 0; box-sizing: border-box; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere;`) eliminating the `1509.2px > 1280px` overflow on SI/PI PAM4 & PDN views.
+
 ## [2.1.0] - 2026-12-23
 
 ### Added

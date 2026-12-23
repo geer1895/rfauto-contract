@@ -60,7 +60,7 @@ def test_glossary_and_rule_labels_cover_all_28_bounds() -> None:
             assert entry[field].strip()
 
     bounds = RuleCatalogService().list_bounds()
-    assert len(bounds) == 57
+    assert len(bounds) == 62
     short_keys = {b["short_key"] for b in bounds}
     assert set(RULE_LABELS.keys()) == short_keys
     for key in short_keys:
@@ -87,7 +87,7 @@ def test_family_themes_strictly_two_canonical_styles() -> None:
 
 def test_all_40_bounds_presets_evaluate_live_without_accidental_oos() -> None:
     bounds = RuleCatalogService().list_bounds()
-    assert len(bounds) == 57
+    assert len(bounds) == 62
     for b in bounds:
         key = b["short_key"]
         code, _, body = handle_api_request(
@@ -136,7 +136,7 @@ def test_workbench_and_html_report_are_bilingual_and_zero_cdn() -> None:
         "selfTestBtn",
         "guideProgressFill",
         "guideKbdHint",
-        "?v=2.1.0",
+        "?v=2.2.0",
     ):
         assert token in wb_html
     assert "oscilloscope" not in wb_html
@@ -167,3 +167,20 @@ def test_workbench_and_html_report_are_bilingual_and_zero_cdn() -> None:
     assert "oscilloscope" not in rep_html
     assert "http://" not in rep_html
     assert "https://" not in rep_html
+
+
+def test_w14_signoff_css_prevents_horizontal_overflow() -> None:
+    static_dir = Path(__file__).resolve().parents[2] / "src" / "rfauto_contract" / "web" / "static"
+    layout_css = (static_dir / "layout.css").read_text(encoding="utf-8")
+    comp_css = (static_dir / "components.css").read_text(encoding="utf-8")
+    assert ".nx-stack > * { min-width: 0; }" in layout_css
+    pre_block = comp_css.split(".rf-code-pre {", 1)[1].split("}", 1)[0]
+    for prop in (
+        "max-width: 100%;",
+        "min-width: 0;",
+        "box-sizing: border-box;",
+        "overflow-x: auto;",
+        "white-space: pre-wrap;",
+        "overflow-wrap: anywhere;",
+    ):
+        assert prop in pre_block, f"Missing {prop!r} in .rf-code-pre"

@@ -122,7 +122,7 @@ def test_sympy_derivations_and_conservation_b29_to_b40() -> None:
 def test_b29_to_b40_corpus_and_pareto_and_selftest(tmp_path: Path) -> None:
     """PASS / FAIL / OUT_OF_SCOPE corpus + 12 new Pareto curves + 6/6 referee self-test."""
     reg = create_default_bound_registry()
-    assert len(reg.list_rule_ids()) == 57
+    assert len(reg.list_rule_ids()) == 62
 
     cases = [
         (

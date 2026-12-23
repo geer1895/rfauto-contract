@@ -138,7 +138,7 @@ print(report.overall_status.value, report.exit_code)
 
 ---
 
-## Visual Web Workbench (`v2.1.0`, Offline & Bilingual)
+## Visual Web Workbench (`v2.2.0`, Offline & Bilingual)
 
 Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers) with two themes (**Bench Dark** / **Lab Paper**), instant `ZH` / `EN` switching, and a 6-step interactive guide.
 
@@ -198,7 +198,7 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {2.1.0},
+  version = {2.2.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 
 ## Release Notes
 
-Release Notes: This Q3 kickoff release (`v2.1.0`) adds 3D thermo-elastic Ruze + multipactor/corona combined signoff checks (`checks/multiphysics_signoff.py` wired into `ContractRunner.run_rfpack`, honest `exit_code` `0/1/2` enforcement) and 5 first-principles SymPy-verified EMC/ESD bounds B53–B57 (`bounds/emc_esd.py`, expanding `52 → 57`: `47 core_rf + 10 rf_system` with zero copyrighted regulatory tables); and syncs Loop Bench v5.0 strings, Agent skills, CI templates, and version metadata (keeping 26 metrics, 10 MCP tools, optional `[smt]` extra, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v2.1.0`.
+Release Notes: This Q3 release (`v2.2.0`) adds 5 SymPy-verified cryogenic quantum bounds B58–B62 (`bounds/cryo_quantum.py`, completing B1–B62: `52 core_rf + 10 rf_system`, incl. Caves quantum noise axiom `exit_code == 2`), wires §15.1 `quantum_epr.json` (`checks/quantum_signoff.py`) and 3D Q3D/IR-Drop `pdn_signoff.json` (`checks/pdn_signoff.py`) into `ContractRunner.run_rfpack`; fixes the Loop Bench v5.0 `⑤ Signoff` CSS horizontal overflow (`layout.css` `.nx-stack > *` + `components.css` `.rf-code-pre`); and syncs Agent skills, CI templates, docs, and version metadata (keeping 26 metrics, 10 MCP tools, optional `[smt]` extra, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v2.2.0`.

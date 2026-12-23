@@ -1,4 +1,4 @@
-"""Pre-flight RF-Bounds theoretical feasibility oracle (57 rules, Assumptions-as-Code)."""
+"""Pre-flight RF-Bounds theoretical feasibility oracle (62 rules, Assumptions-as-Code)."""
 
 from rfauto_contract.bounds.active_two_port import ActiveTwoPortRule, compute_two_port_invariants
 from rfauto_contract.bounds.adc_enob import AdcEnobJitterRule, compute_adc_enob_ceiling
@@ -49,6 +49,18 @@ from rfauto_contract.bounds.cohn_loss import CohnFilterLossRule, compute_cohn_il
 from rfauto_contract.bounds.coupler_conservation import (
     CouplerConservationRule,
     compute_coupler_min_thru_loss_db,
+)
+from rfauto_contract.bounds.cryo_quantum import (
+    CryoReadoutPowerBudgetRule,
+    QuantumCavesNoiseLimitRule,
+    QuantumCriticalPhotonRule,
+    QuantumDispersiveChiRule,
+    QuantumPurcellT1Rule,
+    compute_caves_noise_temp_min_k,
+    compute_critical_photon_ncrit,
+    compute_cryo_stage_power_w,
+    compute_purcell_t1_us,
+    compute_transmon_dispersive_chi_mhz,
 )
 from rfauto_contract.bounds.diff_skew import (
     DiffSkewModeConversionRule,
@@ -326,5 +338,15 @@ __all__ = [
     "compute_lisn_conducted_dbuv",
     "compute_max_common_mode_current_a",
     "compute_schelkunoff_se_db",
+    "CryoReadoutPowerBudgetRule",
+    "QuantumCavesNoiseLimitRule",
+    "QuantumCriticalPhotonRule",
+    "QuantumDispersiveChiRule",
+    "QuantumPurcellT1Rule",
+    "compute_caves_noise_temp_min_k",
+    "compute_critical_photon_ncrit",
+    "compute_cryo_stage_power_w",
+    "compute_purcell_t1_us",
+    "compute_transmon_dispersive_chi_mhz",
     "solve_pick_min_rho",
 ]

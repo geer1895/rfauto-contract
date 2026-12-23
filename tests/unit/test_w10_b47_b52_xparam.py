@@ -48,8 +48,8 @@ _WIN_DRIVE_RE = re.compile(r"[A-Za-z]:\\")
 
 def test_w10_bounds_b47_to_b52_sympy_and_hard_violations() -> None:
     cat = RuleCatalogService().summary()
-    assert cat["bounds_count"] == 57
-    assert cat["core_rf_count"] == 47
+    assert cat["bounds_count"] == 62
+    assert cat["core_rf_count"] == 52
     assert cat["rf_system_count"] == 10
     assert cat["metrics_count"] == 26
 
@@ -268,7 +268,7 @@ END
 
 
 def test_w10_version_skill_mirrors_and_hygiene() -> None:
-    assert __version__ == "2.1.0"
+    assert __version__ == "2.2.0"
     s1 = (REPO_ROOT / "skills/rfauto-contract/SKILL.md").read_bytes()
     s2 = (REPO_ROOT / ".agents/skills/rfauto-contract/SKILL.md").read_bytes()
     assert s1 == s2

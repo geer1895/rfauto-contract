@@ -263,3 +263,134 @@ def evaluate_pdn_signoff(
         remediation_hint=remediation,
         details=payload,
     )
+
+
+def _parse_pdn_finite(payload: dict[str, Any], key: str) -> tuple[float | None, str | None]:
+    raw = payload.get(key)
+    if raw is None:
+        return None, None
+    if isinstance(raw, bool):
+        return None, f"{key} must be numeric, got bool {raw!r}"
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return None, f"{key} is non-numeric: {raw!r}"
+    if not math.isfinite(val):
+        return None, f"{key} is non-finite: {raw!r}"
+    return val, None
+
+
+def check_pdn_signoff_payload(payload: dict[str, Any]) -> CheckResult:
+    """Validate §15.1 pdn_signoff.json including W14 3D Q3D / DC IR-Drop extensions."""
+    rule_id = "rfpack.pdn_signoff"
+
+    def _hv(msg: str) -> CheckResult:
+        return CheckResult(
+            rule_id=rule_id,
+            category="rfpack",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.FAIL,
+            provenance="RFPack v3 PDN impedance & 3D Q3D/IR-Drop signoff.",
+            message=f"HARD_VIOLATION: {msg}",
+            details=dict(payload),
+        )
+
+    vals: dict[str, float | None] = {}
+    for key in (
+        "z_target_ohm",
+        "worst_z_ohm",
+        "z_worst_ohm",
+        "margin_ohm",
+        "ir_drop_max_mv",
+        "ir_drop_limit_mv",
+        "ir_drop_margin_mv",
+        "r_dc_mohm",
+    ):
+        v, err = _parse_pdn_finite(payload, key)
+        if err is not None:
+            return _hv(err)
+        vals[key] = v
+
+    raw_st = str(payload.get("status") or "").strip().upper()
+    z_tgt = vals["z_target_ohm"]
+    z_worst = vals["worst_z_ohm"] if vals["worst_z_ohm"] is not None else vals["z_worst_ohm"]
+    z_margin = vals["margin_ohm"]
+    ir_max = vals["ir_drop_max_mv"]
+    ir_lim = vals["ir_drop_limit_mv"]
+    ir_margin = vals["ir_drop_margin_mv"]
+    r_dc = vals["r_dc_mohm"]
+
+    if z_tgt is not None and z_tgt <= 0.0:
+        return _hv(f"z_target_ohm={z_tgt} must be > 0.")
+    if z_worst is not None and z_worst < 0.0:
+        return _hv(f"worst_z_ohm={z_worst} cannot be negative.")
+    if ir_max is not None and ir_max < 0.0:
+        return _hv(f"ir_drop_max_mv={ir_max} cannot be negative.")
+    if ir_lim is not None and ir_lim <= 0.0:
+        return _hv(f"ir_drop_limit_mv={ir_lim} must be > 0.")
+    if r_dc is not None and r_dc < 0.0:
+        return _hv(f"r_dc_mohm={r_dc} cannot be negative.")
+    if raw_st == "HARD_VIOLATION":
+        return _hv("Embedded pdn_signoff status=HARD_VIOLATION.")
+
+    failures: list[str] = []
+    if z_margin is not None and z_margin < 0.0:
+        failures.append(f"z_margin={z_margin:.6g} Ohm < 0")
+    elif z_tgt is not None and z_worst is not None and z_worst > z_tgt:
+        failures.append(f"worst_z={z_worst:.6g} Ohm > target={z_tgt:.6g} Ohm")
+    if ir_margin is not None and ir_margin < 0.0:
+        failures.append(f"ir_drop_margin={ir_margin:.4f} mV < 0")
+    elif ir_max is not None and ir_lim is not None and ir_max > ir_lim:
+        failures.append(f"ir_drop_max={ir_max:.4f} mV > limit={ir_lim:.4f} mV")
+    if raw_st == "FAIL" and not failures:
+        failures.append("status=FAIL")
+
+    if failures:
+        return CheckResult(
+            rule_id=rule_id,
+            category="rfpack",
+            tier=VerdictTier.SPEC_ASSERTION,
+            status=CheckStatus.FAIL,
+            measured=z_worst,
+            limit=z_tgt,
+            margin=z_margin,
+            units="Ohm",
+            provenance="RFPack v3 PDN impedance & 3D Q3D/IR-Drop signoff.",
+            message="pdn_signoff FAIL: " + "; ".join(failures) + ".",
+            details=dict(payload),
+        )
+    if raw_st == "OUT_OF_SCOPE":
+        return CheckResult(
+            rule_id=rule_id,
+            category="rfpack",
+            tier=VerdictTier.SPEC_ASSERTION,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message="Embedded pdn_signoff status=OUT_OF_SCOPE.",
+            details=dict(payload),
+        )
+    if raw_st == "WARN":
+        return CheckResult(
+            rule_id=rule_id,
+            category="rfpack",
+            tier=VerdictTier.MODEL_BENCHMARK,
+            status=CheckStatus.WARN,
+            measured=z_worst,
+            limit=z_tgt,
+            margin=z_margin,
+            units="Ohm",
+            message="Embedded pdn_signoff status=WARN.",
+            details=dict(payload),
+        )
+    return CheckResult(
+        rule_id=rule_id,
+        category="rfpack",
+        tier=VerdictTier.SPEC_ASSERTION,
+        status=CheckStatus.PASS,
+        measured=z_worst,
+        limit=z_tgt,
+        margin=z_margin,
+        units="Ohm",
+        provenance="RFPack v3 PDN impedance & 3D Q3D/IR-Drop signoff.",
+        message=f"Embedded pdn_signoff status={raw_st or 'PASS'}.",
+        details=dict(payload),
+    )
