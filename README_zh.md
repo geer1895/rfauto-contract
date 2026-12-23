@@ -198,7 +198,7 @@ print(report.overall_status.value, report.exit_code)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {1.9.0},
+  version = {2.0.0a1},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ print(report.overall_status.value, report.exit_code)
 
 ## 更新日志
 
-更新日志：本次更新了 6 条 SymPy 核验物理极限 B47–B52（`bounds/pa_phase_isac.py`，`46 → 52`：`42 core_rf + 10 rf_system`，覆盖有限拐点 Class-F/F⁻¹/E/J 功放、Chireix 异相、Hajimiri-Lee ISF 相噪、PLL 抖动与雷达/ISAC CRLB）以及只读非线性 X 参数 `.xnp` / Load-Pull 解析与取证模块（`io/xparam_xnp.py`、`checks/xparam_forensics.py`，能量守恒违背及被动 $|\Gamma_L|>1$ 硬阻断 `exit_code == 2`，并接入 `.rfpack.zip v3` `xparam_nonlinear` 载荷核验）；以及对于 UI 规则文案、双语规则表单、Agent 技能卡、版本号与文档实现了同步更改（保持 26 项指标、10 个 MCP 工具、零 CDN 与零 PyPI 铁律不变）。目前版本 v1.9.0。
+更新日志：本次更新了 SymPy/Z3 SMT UNSAT Core 形式化不可行性证明器（`services/broadband_synthesis.py`，可选 `[smt]` `z3-solver` [MIT] 扩展并在缺 Z3 时无缝回退 SymPy/HiGHS MUS，产出防篡改 §15.1 `formal_proof.json` 并接入 `ContractRunner.run_rfpack` 自动验签）、宽带 SRFT / Brune–Darlington 无耗网络综合（全频段核验 $|S_{11}|^2+|S_{21}|^2 \le 1+10^{-10}$），以及 JCGM 101/102 复数蒙特卡洛、EURAMET cg-12 VNA 漂移、OTA 暗室不确定度预算与联合角点+GUM MC Clopper–Pearson 良率签核（`checks/uncertainty.py`、`services/budget.py`）；以及对于版本号、Agent 技能卡与双语文档实现了同步更改（保持 52 条规则、26 项指标、10 个 MCP 工具、零 CDN 与零 PyPI 铁律不变）。目前版本 v2.0.0a1。

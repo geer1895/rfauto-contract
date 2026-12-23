@@ -367,7 +367,10 @@ I18N: dict[str, dict[str, str]] = {
     "glossary_title": {"zh": "射频术语白话说明", "en": "Plain-Language RF Glossary"},
     "glossary_ph": {"zh": "筛选术语…", "en": "Filter terms…"},
     "foot_brand": {"zh": "rfauto · Contract", "en": "rfauto · Contract"},
-    "foot_ver": {"zh": "v1.9.0 · Bench Dark / Lab Paper", "en": "v1.9.0 · Bench Dark / Lab Paper"},
+    "foot_ver": {
+        "zh": "v2.0.0a1 · Bench Dark / Lab Paper",
+        "en": "v2.0.0a1 · Bench Dark / Lab Paper",
+    },
     "foot_note": {
         "zh": "零求解器耦合 · 零外网依赖 · 只读安全 · Ctrl+K 搜索",
         "en": "Zero-Solver · Zero-CDN · Read-Only · Ctrl+K Search",

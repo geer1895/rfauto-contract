@@ -23,6 +23,18 @@ from rfauto_contract.core.enums import CheckStatus
 from rfauto_contract.core.models import ContractSpec
 from rfauto_contract.core.units import linear_power_to_db
 from rfauto_contract.reporters.design_tokens import render_theme_css
+from rfauto_contract.services.broadband_synthesis import (
+    prove_feasibility_formal as prove_feasibility_formal,
+)
+from rfauto_contract.services.broadband_synthesis import (
+    synthesize_brune_darlington as synthesize_brune_darlington,
+)
+from rfauto_contract.services.broadband_synthesis import (
+    synthesize_srft_equalizer as synthesize_srft_equalizer,
+)
+from rfauto_contract.services.broadband_synthesis import (
+    verify_formal_proof_certificate as verify_formal_proof_certificate,
+)
 from rfauto_contract.services.presets import BOUND_PRESETS
 
 _REF_LNA_NF_DB = 1.0

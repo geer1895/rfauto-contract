@@ -35,7 +35,7 @@ runner = CliRunner()
 
 
 def test_version_160() -> None:
-    assert __version__ == "1.9.0"
+    assert __version__ == "2.0.0a1"
 
 
 def test_mask_assertions_renormalizes_non_50_ohm_consistently() -> None:

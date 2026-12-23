@@ -78,3 +78,6 @@
 | `bounds.radar_isac_range_doppler_crlb` (B51) | `CONDITIONAL_BOUND` | `Tier-2` | 平坦谱 AWGN 单目标 | 低 SNR 门限区存在模糊函数旁瓣偏离 CRLB |
 | `bounds.isac_angle_sensing_comm_tradeoff` (B52) | `CONDITIONAL_BOUND` | `Tier-2` | 窄带 ULA AWGN 与功率分配 $\alpha$ | 未计入多径相干源与互耦阵元方向图畸变 |
 | `checks.xparam.*` / `checks.loadpull.*` | `HARD_VIOLATION` | `Tier-1` | 源 `.xnp`/`.lp` 只读且计算 `source_sha256` | 多谐波能量不守恒、$\text{PAE}>100\%$ 或被动调谐器 $|\Gamma_L|>1$ 硬返 `exit_code == 2` |
+| `feasibility.formal_unsat_core` (`formal_proof.json`) | `HARD_VIOLATION` / `SPEC_ASSERTION` | `Tier-1/2` | 可选 `[smt]` `z3-solver` (MIT) 或 SymPy/HiGHS 回退 | `certificate_sha256` 篡改硬返 `exit_code == 2`；当前回退覆盖线性实算术约束 |
+| `services.broadband_synthesis` (SRFT / Brune–Darlington) | `AXIOM_VERIFIED` | `Derived` | Hurwitz 稳定 + 正实性 + Feldtkeller 分解 | 全频段核验 $|S_{11}|^2 + |S_{21}|^2 \le 1 + 10^{-10}$；未包含寄生与版图损耗 |
+| `checks.uncertainty` (JCGM 102 / cg-12 / OTA / Joint MC) | `CONDITIONAL_BOUND` | `Tier-2` | 确定性种子与完整误差分量 | 缺关键项诚实报 `OUT_OF_SCOPE`；强非线性边界下以 MC 覆盖区间为准 |

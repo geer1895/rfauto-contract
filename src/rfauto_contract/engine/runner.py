@@ -717,6 +717,51 @@ class ContractRunner:
             report.metadata["xparam_nonlinear"] = xp_blk
             payload_checks.append(check_xparam_rfpack_payload(xp_blk))
 
+        fp_blk = payloads.get("formal_proof")
+        if isinstance(fp_blk, dict):
+            from rfauto_contract.services.broadband_synthesis import (
+                verify_formal_proof_certificate,
+            )
+
+            report.metadata["formal_proof"] = fp_blk
+            ok_seal, seal_msg = verify_formal_proof_certificate(fp_blk)
+            if not ok_seal:
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.formal_proof",
+                        category="rfpack",
+                        tier=VerdictTier.HARD_VIOLATION,
+                        status=CheckStatus.FAIL,
+                        message=f"HARD_VIOLATION: invalid formal_proof seal ({seal_msg}).",
+                        details=fp_blk,
+                    )
+                )
+            elif fp_blk.get("verified") is True and fp_blk.get("feasible") is False:
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.formal_proof",
+                        category="rfpack",
+                        tier=VerdictTier.SPEC_ASSERTION,
+                        status=CheckStatus.FAIL,
+                        message=(
+                            "Embedded formal_proof verified INFEASIBLE "
+                            f"(unsat_core={fp_blk.get('unsat_core')})."
+                        ),
+                        details=fp_blk,
+                    )
+                )
+            else:
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.formal_proof",
+                        category="rfpack",
+                        tier=VerdictTier.SPEC_ASSERTION,
+                        status=CheckStatus.PASS,
+                        message=f"Embedded formal_proof verified (prover={fp_blk.get('prover')}).",
+                        details=fp_blk,
+                    )
+                )
+
         if payload_checks:
             merged_results = [*report.results, *payload_checks]
             meta_keep = dict(report.metadata)

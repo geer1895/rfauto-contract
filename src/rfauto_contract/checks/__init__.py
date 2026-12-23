@@ -53,7 +53,11 @@ from rfauto_contract.checks.time_domain import TdrProfile, check_tdr_profile, co
 from rfauto_contract.checks.uncertainty import (
     UncertaintyBudget,
     UncertaintyComponent,
+    build_euramet_cg12_vna_budget,
+    build_ota_chamber_budget,
     evaluate_guard_band,
+    evaluate_joint_corner_mc_yield,
+    propagate_complex_mc_jcgm102,
     propagate_gum_uncertainty,
 )
 from rfauto_contract.checks.undersampling import UndersamplingCheck, check_undersampling
@@ -81,6 +85,8 @@ __all__ = [
     "UndersamplingCheck",
     "arbitrate_consensus",
     "arbitrate_solvers",
+    "build_euramet_cg12_vna_budget",
+    "build_ota_chamber_budget",
     "check_causality",
     "check_deembed_quality",
     "check_fixture_1x_reflect",
@@ -106,12 +112,14 @@ __all__ = [
     "estimate_yield_subset_simulation",
     "evaluate_corners",
     "evaluate_guard_band",
+    "evaluate_joint_corner_mc_yield",
     "evaluate_pdn_signoff",
     "evaluate_si_pi_channel",
     "evaluate_spec_rule",
     "parse_ibis_ami_file",
     "parse_ibis_ami_text",
     "parse_spice_subckt_to_network",
+    "propagate_complex_mc_jcgm102",
     "propagate_gum_uncertainty",
     "screen_adjoint_wcc",
 ]

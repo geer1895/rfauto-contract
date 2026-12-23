@@ -2,6 +2,17 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [2.0.0a1] - 2026-12-23
+
+### Added
+- **Formal SMT/SymPy UNSAT-Core Prover & `formal_proof.json` (`services/broadband_synthesis.py`, `services/feasibility.py`, `engine/runner.py`, `C-200CT-A1`)**:
+  - Optional `[smt]` extra (`z3-solver>=4.12`, MIT) with seamless SymPy/HiGHS deletion-based MUS fallback (`prove_feasibility_formal`, `verify_formal_proof_certificate`).
+  - Emits tamper-evident §15.1 `formal_proof.json` (`certificate_sha256`, `allow_nan=False`), verified automatically inside `ContractRunner.run_rfpack` (`HARD_VIOLATION` `exit_code == 2` on seal tampering; `FAIL` on verified infeasibility).
+- **Broadband SRFT & Brune–Darlington Lossless Synthesis (`services/broadband_synthesis.py`)**:
+  - Hurwitz/PR verification + Darlington Cauer ladder extraction (`synthesize_brune_darlington`) and Feldtkeller-factored SRFT matching (`synthesize_srft_equalizer`) enforcing $|S_{11}|^2 + |S_{21}|^2 \le 1 + 10^{-10}$.
+- **JCGM 101/102 Complex MC, EURAMET cg-12, OTA & Joint Corner+MC Yield (`checks/uncertainty.py`, `services/budget.py`)**:
+  - `propagate_complex_mc_jcgm102`, `build_euramet_cg12_vna_budget`, `build_ota_chamber_budget`, and `evaluate_joint_corner_mc_yield` (with Clopper–Pearson lower confidence bound and hard `exit_code == 2` on non-finite corners).
+
 ## [1.9.0] - 2026-12-23
 
 ### Added

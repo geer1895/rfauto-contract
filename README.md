@@ -198,7 +198,7 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {1.9.0},
+  version = {2.0.0a1},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 
 ## Release Notes
 
-Release Notes: This release adds 6 SymPy-verified physical bound rules B47–B52 (`bounds/pa_phase_isac.py`: `46 → 52`, `42 core_rf + 10 rf_system`, covering finite-knee PA Class-F/F⁻¹/E/J, Chireix outphasing, Hajimiri-Lee ISF phase noise, PLL jitter, and radar/ISAC CRLB) and read-only nonlinear X-parameter `.xnp` / Load-Pull parsing & forensics (`io/xparam_xnp.py`, `checks/xparam_forensics.py`, enforcing `exit_code == 2` on energy-conservation violations and passive `|Gamma_L| > 1`, plus `.rfpack.zip v3` `xparam_nonlinear` validation); and syncs UI strings, Agent skills, docs, and version metadata (keeping 26 metrics, 10 MCP tools, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v1.9.0`.
+Release Notes: This release adds the formal SymPy/Z3 SMT UNSAT-Core infeasibility prover (`services/broadband_synthesis.py`, optional `[smt]` `z3-solver` [MIT] extra with seamless SymPy/HiGHS MUS fallback, tamper-evident §15.1 `formal_proof.json` verified inside `ContractRunner.run_rfpack`), broadband SRFT / Brune–Darlington lossless synthesis (`|S11|^2+|S21|^2 <= 1 + 1e-10`), and JCGM 101/102 complex Monte Carlo, EURAMET cg-12 VNA drift, OTA chamber uncertainty budgets, and joint corner + GUM MC Clopper–Pearson yield signoff (`checks/uncertainty.py`, `services/budget.py`); and syncs Agent skills, docs, and version metadata (keeping 52 bounds, 26 metrics, 10 MCP tools, zero-CDN, and zero-PyPI guarantees unchanged). Current version: `v2.0.0a1`.

@@ -33,6 +33,9 @@ from rfauto_contract.bounds.p1db_iip3 import (
     compute_cubic_iip3_from_p1db_dbm,
 )
 from rfauto_contract.bounds.thermal_mds import compute_mds_sensitivity_dbm
+from rfauto_contract.checks.uncertainty import (
+    evaluate_joint_corner_mc_yield as evaluate_joint_corner_mc_yield,
+)
 from rfauto_contract.core.enums import CheckStatus, DeviceTopology, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec
 from rfauto_contract.core.renorm import renormalize_network

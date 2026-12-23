@@ -191,3 +191,201 @@ def evaluate_guard_band(
             "guard_band_margin": round(margin - u_exp, 10),
         },
     )
+
+
+def propagate_complex_mc_jcgm102(
+    nominal: complex,
+    cov_ri: list[list[float]] | np.ndarray,
+    *,
+    n_samples: int = 5000,
+    confidence_level: float = 0.95,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """JCGM 101/102 complex Monte Carlo uncertainty propagation (correlated Re/Im)."""
+    if n_samples < 100:
+        raise ValueError("n_samples must be >= 100.")
+    cov = np.asarray(cov_ri, dtype=np.float64)
+    if cov.shape != (2, 2) or not np.all(np.isfinite(cov)):
+        raise ValueError("cov_ri must be a finite 2x2 real-imaginary covariance matrix.")
+    cov_sym = 0.5 * (cov + cov.T)
+    eigvals = np.linalg.eigvalsh(cov_sym)
+    if float(np.min(eigvals)) < -1e-15:
+        raise ValueError("cov_ri must be positive semi-definite.")
+
+    rng = np.random.default_rng(seed)
+    mu = np.array([nominal.real, nominal.imag], dtype=np.float64)
+    cov_psd = np.zeros((2, 2), dtype=np.float64) if np.all(cov_sym == 0.0) else cov_sym
+    samples = rng.multivariate_normal(mu, cov_psd, size=n_samples)
+    z_samp = samples[:, 0] + 1j * samples[:, 1]
+    emp_cov = np.cov(samples, rowvar=False)
+    evals, evecs = np.linalg.eigh(emp_cov)
+    # 2D chi-square scale factor for coverage ellipse: -2 * ln(1 - p)
+    chi2_val = -2.0 * math.log(1.0 - confidence_level)
+    semi_major = math.sqrt(max(float(evals[1]), 0.0) * chi2_val)
+    semi_minor = math.sqrt(max(float(evals[0]), 0.0) * chi2_val)
+    angle_deg = math.degrees(math.atan2(float(evecs[1, 1]), float(evecs[0, 1])))
+
+    alpha_lo = 0.5 * (1.0 - confidence_level)
+    alpha_hi = 1.0 - alpha_lo
+    mags = np.abs(z_samp)
+    phs = np.degrees(np.angle(z_samp))
+    return {
+        "method": "jcgm_102_complex_mc",
+        "n_samples": int(n_samples),
+        "confidence_level": float(confidence_level),
+        "mean_re": round(float(np.mean(samples[:, 0])), 10),
+        "mean_im": round(float(np.mean(samples[:, 1])), 10),
+        "cov_ri": [
+            [round(float(emp_cov[0, 0]), 12), round(float(emp_cov[0, 1]), 12)],
+            [round(float(emp_cov[1, 0]), 12), round(float(emp_cov[1, 1]), 12)],
+        ],
+        "ellipse": {
+            "semi_major": round(semi_major, 10),
+            "semi_minor": round(semi_minor, 10),
+            "angle_deg": round(angle_deg, 4),
+            "chi2_factor": round(chi2_val, 6),
+        },
+        "mag_interval": [
+            round(float(np.quantile(mags, alpha_lo)), 10),
+            round(float(np.quantile(mags, alpha_hi)), 10),
+        ],
+        "phase_deg_interval": [
+            round(float(np.quantile(phs, alpha_lo)), 4),
+            round(float(np.quantile(phs, alpha_hi)), 4),
+        ],
+        "derived": True,
+    }
+
+
+def build_euramet_cg12_vna_budget(
+    *,
+    directivity_u: float | None = None,
+    source_match_u: float | None = None,
+    load_match_u: float | None = None,
+    refl_tracking_u: float | None = None,
+    trans_tracking_u: float | None = None,
+    noise_floor_u: float = 0.0,
+    cable_drift_u: float = 0.0,
+    connector_repeat_u: float = 0.0,
+    confidence_level: float = 0.95,
+) -> dict[str, Any]:
+    """Build EURAMET cg-12 VNA drift uncertainty budget (honest OUT_OF_SCOPE if incomplete)."""
+    req = (directivity_u, source_match_u, load_match_u, refl_tracking_u, trans_tracking_u)
+    if any(v is None for v in req):
+        return {
+            "status": "OUT_OF_SCOPE",
+            "message": "Abstained: supply directivity, source/load match & tracking terms.",
+        }
+    comps = [
+        UncertaintyComponent(name="directivity", std_uncertainty=float(directivity_u or 0.0)),
+        UncertaintyComponent(name="source_match", std_uncertainty=float(source_match_u or 0.0)),
+        UncertaintyComponent(name="load_match", std_uncertainty=float(load_match_u or 0.0)),
+        UncertaintyComponent(name="refl_tracking", std_uncertainty=float(refl_tracking_u or 0.0)),
+        UncertaintyComponent(name="trans_tracking", std_uncertainty=float(trans_tracking_u or 0.0)),
+        UncertaintyComponent(name="noise_floor", std_uncertainty=noise_floor_u),
+        UncertaintyComponent(name="cable_drift", std_uncertainty=cable_drift_u),
+        UncertaintyComponent(
+            name="connector_repeat",
+            std_uncertainty=connector_repeat_u,
+            dof=5.0,
+            kind="type_a",
+        ),
+    ]
+    budget = UncertaintyBudget(components=comps, confidence_level=confidence_level)
+    gum = propagate_gum_uncertainty(budget)
+    return {"status": "PASS", "standard": "EURAMET cg-12", "gum": gum, "derived": True}
+
+
+def build_ota_chamber_budget(
+    *,
+    probe_cal_db: float | None = None,
+    cable_mismatch_db: float | None = None,
+    quiet_zone_ripple_db: float | None = None,
+    path_loss_db: float | None = None,
+    temp_drift_db: float = 0.0,
+) -> dict[str, Any]:
+    """Build CTIA/3GPP OTA anechoic chamber k=2 expanded uncertainty budget (dB)."""
+    req = (probe_cal_db, cable_mismatch_db, quiet_zone_ripple_db, path_loss_db)
+    if any(v is None for v in req):
+        return {
+            "status": "OUT_OF_SCOPE",
+            "message": "Abstained: supply probe_cal, cable_mismatch, quiet_zone_ripple, path_loss.",
+        }
+    comps = [
+        UncertaintyComponent(name="probe_calibration", std_uncertainty=float(probe_cal_db or 0.0)),
+        UncertaintyComponent(
+            name="cable_mismatch", std_uncertainty=float(cable_mismatch_db or 0.0)
+        ),
+        UncertaintyComponent(
+            name="quiet_zone_ripple", std_uncertainty=float(quiet_zone_ripple_db or 0.0)
+        ),
+        UncertaintyComponent(name="path_loss", std_uncertainty=float(path_loss_db or 0.0)),
+        UncertaintyComponent(name="temp_drift", std_uncertainty=temp_drift_db),
+    ]
+    gum = propagate_gum_uncertainty(UncertaintyBudget(components=comps, confidence_level=0.9545))
+    return {"status": "PASS", "standard": "CTIA/3GPP OTA", "gum": gum, "derived": True}
+
+
+def evaluate_joint_corner_mc_yield(
+    corners: list[float],
+    limit: float,
+    *,
+    op: str = "<=",
+    uncertainty: UncertaintyBudget | None = None,
+    n_samples: int = 2000,
+    seed: int = 42,
+    min_yield: float = 0.90,
+    confidence_level: float = 0.95,
+) -> dict[str, Any]:
+    """Joint PVT corner + GUM Monte Carlo yield signoff with Clopper-Pearson lower bound."""
+    from scipy.stats import beta as beta_dist
+
+    if not corners:
+        return {"status": "OUT_OF_SCOPE", "exit_code": 0, "message": "Abstained: empty corners."}
+    arr = np.asarray(corners, dtype=np.float64)
+    if not np.all(np.isfinite(arr)):
+        return {
+            "status": "HARD_VIOLATION",
+            "exit_code": 2,
+            "message": "HARD_VIOLATION: non-finite corner value encountered.",
+        }
+    u_c = float(propagate_gum_uncertainty(uncertainty)["u_c"]) if uncertainty else 0.0
+    rng = np.random.default_rng(seed)
+    per_corner_yields: list[float] = []
+    tot_pass = 0
+    tot_n = arr.size * n_samples
+    for val in arr:
+        draws = (
+            rng.normal(loc=float(val), scale=u_c, size=n_samples)
+            if u_c > 0.0
+            else np.full(n_samples, float(val))
+        )
+        if op in ("<=", "<"):
+            ok_cnt = int(np.sum(draws <= limit))
+        elif op in (">=", ">"):
+            ok_cnt = int(np.sum(draws >= limit))
+        else:
+            raise ValueError(f"Unsupported operator: {op!r}")
+        tot_pass += ok_cnt
+        per_corner_yields.append(round(ok_cnt / n_samples, 6))
+
+    joint_yield = tot_pass / tot_n
+    worst_yield = min(per_corner_yields)
+    alpha = 1.0 - confidence_level
+    cp_lower = (
+        0.0 if tot_pass == 0 else float(beta_dist.ppf(alpha, tot_pass, tot_n - tot_pass + 1))
+    )
+    passed = cp_lower >= min_yield
+    return {
+        "status": "PASS" if passed else "FAIL",
+        "exit_code": 0 if passed else 1,
+        "n_corners": int(arr.size),
+        "n_samples_per_corner": int(n_samples),
+        "u_c": round(u_c, 8),
+        "per_corner_yields": per_corner_yields,
+        "worst_corner_yield": round(worst_yield, 6),
+        "joint_yield": round(joint_yield, 6),
+        "clopper_pearson_lower": round(cp_lower, 6),
+        "min_yield": float(min_yield),
+        "derived": True,
+    }
