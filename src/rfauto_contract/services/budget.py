@@ -2476,3 +2476,194 @@ applyLang('zh');
 </body>
 </html>
 """
+
+
+def redheffer_star_2port(
+    s_a: np.ndarray,
+    s_b: np.ndarray,
+) -> np.ndarray:
+    """Exact vectorized 2-port Redheffer star product S_A (*) S_B over shape (F, 2, 2).
+
+    Singularity-free at S21=0 (unlike T-matrix cascades).
+    """
+    a11, a12 = s_a[:, 0, 0], s_a[:, 0, 1]
+    a21, a22 = s_a[:, 1, 0], s_a[:, 1, 1]
+    b11, b12 = s_b[:, 0, 0], s_b[:, 0, 1]
+    b21, b22 = s_b[:, 1, 0], s_b[:, 1, 1]
+    denom = 1.0 - b11 * a22
+    safe_den = np.where(np.abs(denom) > 1e-15, denom, 1e-15 + 0j)
+    out = np.empty_like(s_a, dtype=np.complex128)
+    out[:, 0, 0] = a11 + (a12 * b11 * a21) / safe_den
+    out[:, 0, 1] = (a12 * b12) / safe_den
+    out[:, 1, 0] = (b21 * a21) / safe_den
+    out[:, 1, 1] = b22 + (b21 * a22 * b12) / safe_den
+    return out
+
+
+def _interp_complex_2port(
+    freqs_dst: np.ndarray, freqs_src: np.ndarray, s_src: np.ndarray
+) -> np.ndarray:
+    out = np.zeros((freqs_dst.size, 2, 2), dtype=np.complex128)
+    for r in range(2):
+        for c in range(2):
+            re = np.interp(freqs_dst, freqs_src, s_src[:, r, c].real)
+            im = np.interp(freqs_dst, freqs_src, s_src[:, r, c].imag)
+            out[:, r, c] = re + 1j * im
+    return out
+
+
+def evaluate_broadband_mismatch_budget(
+    stages: list[Any],
+    *,
+    freqs_hz: np.ndarray | None = None,
+    z0_ohm: float = 50.0,
+    passivity_tol: float = 1e-3,
+    n_grid: int = 201,
+) -> dict[str, Any]:
+    """Compute broadband complex mismatch ripple via Redheffer star-product cascade.
+
+    Refuses silent passivity clamping: any passive stage violating sigma_max(S) > 1 + tol
+    returns HARD_VIOLATION (exit_code == 2).
+    """
+    from collections.abc import Mapping
+
+    from rfauto_contract.checks.forensics import check_passivity
+    from rfauto_contract.core.models import NetworkData
+
+    if not stages:
+        return {
+            "schema_version": "1.0",
+            "status": "OUT_OF_SCOPE",
+            "exit_code": 0,
+            "message": "Abstained: no cascade stages provided.",
+            "derived": True,
+        }
+
+    net_list: list[tuple[str, NetworkData, bool]] = []
+    scalar_list: list[tuple[int, str, float, float, float, bool]] = []
+    for idx, st in enumerate(stages):
+        if isinstance(st, NetworkData):
+            if st.n_ports != 2:
+                raise ValueError(f"Stage #{idx} NetworkData must be 2-port, got {st.n_ports}.")
+            net_list.append((st.name or f"stage_{idx}", st, True))
+        elif isinstance(st, Mapping):
+            nm = str(st.get("name") or f"stage_{idx}")
+            is_pas = bool(st.get("passive", True))
+            if isinstance(st.get("network"), NetworkData):
+                nd = st["network"]
+                if nd.n_ports != 2:
+                    raise ValueError(f"Stage {nm!r} must be 2-port, got {nd.n_ports}.")
+                net_list.append((nm, nd, is_pas))
+            else:
+                g_db = float(st.get("gain_db", 0.0))
+                s11_db = float(st.get("s11_db", -20.0))
+                s22_db = float(st.get("s22_db", -20.0))
+                scalar_list.append((idx, nm, g_db, s11_db, s22_db, is_pas))
+        else:
+            raise TypeError(f"Unsupported stage entry type: {type(st).__name__}")
+
+    # Hard passivity check on every passive measured/simulated stage (zero silent clamping).
+    for nm, nd, is_pas in net_list:
+        if not is_pas:
+            continue
+        if np.any(np.abs(nd.z0 - z0_ohm) > 1e-6):
+            nd_check = renormalize_network(nd, z_ref=z0_ohm)
+        else:
+            nd_check = nd
+        pas = check_passivity(nd_check, tol=passivity_tol)
+        if pas.status == CheckStatus.FAIL:
+            return {
+                "schema_version": "1.0",
+                "status": "HARD_VIOLATION",
+                "tier": VerdictTier.HARD_VIOLATION.value,
+                "exit_code": 2,
+                "violating_stage": nm,
+                "passivity_sigma_max": pas.measured,
+                "worst_freq_hz": pas.worst_freq_hz,
+                "message": (
+                    f"HARD_VIOLATION: passive stage {nm!r} violates passivity "
+                    f"(sigma_max={pas.measured:.6f}); refusing silent enforcement."
+                ),
+                "derived": True,
+            }
+
+    # Build common overlapping frequency grid
+    if freqs_hz is not None:
+        f_grid = np.asarray(freqs_hz, dtype=np.float64)
+    elif net_list:
+        f_lo = max(float(nd.freq_hz[0]) for _, nd, _ in net_list)
+        f_hi = min(float(nd.freq_hz[-1]) for _, nd, _ in net_list)
+        if f_hi <= f_lo:
+            return {
+                "schema_version": "1.0",
+                "status": "OUT_OF_SCOPE",
+                "exit_code": 0,
+                "message": "Abstained: measured stages have no overlapping frequency band.",
+                "derived": True,
+            }
+        f_grid = np.linspace(f_lo, f_hi, max(11, n_grid), dtype=np.float64)
+    else:
+        return {
+            "schema_version": "1.0",
+            "status": "OUT_OF_SCOPE",
+            "exit_code": 0,
+            "message": "Abstained: provide freqs_hz or at least one 2-port NetworkData stage.",
+            "derived": True,
+        }
+
+    # Assemble stage S-matrices in original order
+    s_cascade: np.ndarray | None = None
+    scalar_map = {idx: (nm, g, s11, s22, pas) for idx, nm, g, s11, s22, pas in scalar_list}
+    net_iter = iter(net_list)
+    for idx in range(len(stages)):
+        if idx in scalar_map:
+            _, g_db, s11_db, s22_db, _ = scalar_map[idx]
+            s_cur = np.zeros((f_grid.size, 2, 2), dtype=np.complex128)
+            s_cur[:, 0, 0] = 10.0 ** (s11_db / 20.0)
+            s_cur[:, 1, 1] = 10.0 ** (s22_db / 20.0)
+            s_cur[:, 1, 0] = 10.0 ** (g_db / 20.0)
+            s_cur[:, 0, 1] = min(1.0, 10.0 ** (-40.0 / 20.0))
+        else:
+            _, nd, _ = next(net_iter)
+            nd_r = (
+                renormalize_network(nd, z_ref=z0_ohm)
+                if np.any(np.abs(nd.z0 - z0_ohm) > 1e-6)
+                else nd
+            )
+            s_cur = _interp_complex_2port(f_grid, nd_r.freq_hz, nd_r.s)
+        s_cascade = s_cur if s_cascade is None else redheffer_star_2port(s_cascade, s_cur)
+
+    assert s_cascade is not None
+    s21_mag = np.maximum(np.abs(s_cascade[:, 1, 0]), 1e-12)
+    s11_mag = np.minimum(np.abs(s_cascade[:, 0, 0]), 0.999999)
+    s22_mag = np.minimum(np.abs(s_cascade[:, 1, 1]), 0.999999)
+    s21_db = 20.0 * np.log10(s21_mag)
+    s11_db_arr = 20.0 * np.log10(np.maximum(s11_mag, 1e-12))
+    s22_db_arr = 20.0 * np.log10(np.maximum(s22_mag, 1e-12))
+    vswr_in = (1.0 + s11_mag) / (1.0 - s11_mag)
+    vswr_out = (1.0 + s22_mag) / (1.0 - s22_mag)
+
+    ripple_pp_db = float(np.max(s21_db) - np.min(s21_db))
+    worst_idx = int(np.argmin(s21_db))
+    out: dict[str, Any] = {
+        "schema_version": "1.0",
+        "status": "PASS",
+        "exit_code": 0,
+        "z0_ohm": round(float(z0_ohm), 4),
+        "n_freqs": int(f_grid.size),
+        "f_min_hz": round(float(f_grid[0]), 2),
+        "f_max_hz": round(float(f_grid[-1]), 2),
+        "min_gain_db": round(float(np.min(s21_db)), 4),
+        "max_gain_db": round(float(np.max(s21_db)), 4),
+        "mismatch_ripple_pp_db": round(ripple_pp_db, 4),
+        "worst_freq_hz": round(float(f_grid[worst_idx]), 2),
+        "worst_vswr_in": round(float(np.max(vswr_in)), 4),
+        "worst_vswr_out": round(float(np.max(vswr_out)), 4),
+        "freq_hz": [round(float(f), 2) for f in f_grid],
+        "s21_db": [round(float(v), 4) for v in s21_db],
+        "s11_db": [round(float(v), 4) for v in s11_db_arr],
+        "s22_db": [round(float(v), 4) for v in s22_db_arr],
+        "derived": True,
+    }
+    json.dumps(out, allow_nan=False)
+    return out

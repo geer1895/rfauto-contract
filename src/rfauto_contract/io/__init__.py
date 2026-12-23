@@ -1,5 +1,6 @@
 """YAML contract loader (anchor-relative paths) and Touchstone -> NetworkData adapter."""
 
+from rfauto_contract.io.citifile import load_citifile, parse_citifile_text
 from rfauto_contract.io.contract_loader import (
     ContractLoadError,
     LoadedContract,
@@ -11,6 +12,7 @@ from rfauto_contract.io.contract_loader import (
     verify_contract_lock,
     write_contract_lock,
 )
+from rfauto_contract.io.mdif import MdifBlock, MdifDataset, load_mdif, parse_mdif_text
 from rfauto_contract.io.rfpack import (
     RFPACK_BUNDLE_TYPE,
     RFPACK_SCHEMA_VERSION,
@@ -26,23 +28,37 @@ from rfauto_contract.io.touchstone import (
     load_touchstone,
     write_touchstone,
 )
+from rfauto_contract.io.touchstone21 import (
+    build_mixed_mode_transform,
+    load_touchstone_v21,
+    parse_touchstone_v21_text,
+)
 
 __all__ = [
     "RFPACK_BUNDLE_TYPE",
     "RFPACK_SCHEMA_VERSION",
     "ContractLoadError",
     "LoadedContract",
+    "MdifBlock",
+    "MdifDataset",
     "TouchstoneLoadError",
     "build_contract_from_prior",
+    "build_mixed_mode_transform",
     "compute_contract_sha256",
     "export_contract_mask",
     "export_rfpack",
     "from_skrf_network",
+    "load_citifile",
     "load_contract",
     "load_contract_from_text",
     "load_corner_manifest",
+    "load_mdif",
     "load_rfpack",
     "load_touchstone",
+    "load_touchstone_v21",
+    "parse_citifile_text",
+    "parse_mdif_text",
+    "parse_touchstone_v21_text",
     "resolve_glob_paths",
     "resolve_relative_path",
     "verify_contract_lock",

@@ -198,7 +198,7 @@ print(report.overall_status.value, report.exit_code)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {1.5.0},
+  version = {1.6.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ print(report.overall_status.value, report.exit_code)
 
 ## 更新日志
 
-更新日志：本次更新了 IEEE 802.3ck/dj 112G/224G PAM4 COM + ERL 通道签核与纯静态只读 IBIS-AMI `.ami` 解析器（`checks/si_pi_channel.py`，零 DLL/eval）、PDN 目标阻抗与反谐振峰签核模块（`checks/pdn_signoff.py` 与 CLI `pdn`，支持 `Z11`/Shunt-Thru `Z21` 与去耦建议），以及 `.rfpack.zip v3` 10 项扩展键注册与 `ContractRunner.run_rfpack` v2/v3 自动载荷硬校验（`mesh_quality` 单元翻转与无源 `farfield` 效率越界触发 `exit_code == 2`）；优化了 `si-pi` CLI 与 Loop Bench 载荷分类展示；以及对于 JSON Schema、版本号、Agent 技能卡与双语文档实现了同步更改（保持 40 条规则、26 项指标、10 个 MCP 工具、零 CDN 与零 PyPI 铁律不变）。目前版本 v1.5.0。
+更新日志：本次更新了三大只读高级射频格式解析器（`io/touchstone21.py` 含精确混合模酉变换、`io/citifile.py`、`io/mdif.py` 多参数扫参 `MdifDataset`）、基于无奇点 Redheffer 星乘的宽带复数失配纹波预算（`services/budget.py`，非无源级硬阻断 `exit_code == 2`），以及区间算术混频器杂散规划器（`services/spurious_plan.py` 与 CLI `spurious`）；以及对于 `io` 导出、版本号、Agent 技能卡与双语文档实现了同步更改（保持 40 条规则、26 项指标、10 个 MCP 工具、零 CDN 与零 PyPI 铁律不变）。目前版本 v1.6.0。

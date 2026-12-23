@@ -27,9 +27,10 @@
 - `rfauto-contract budget link.yaml --json --markdown --html rf_reports/budget.html --emit-contracts-dir rf_reports/stages/`
 - `rfauto-contract si-pi channel.s4p --bit-rate-gbps 112 --modulation pam4 --json`
 - `rfauto-contract pdn pdn.s2p --vdd-v 1.0 --delta-i-max-a 10 --json`
+- `rfauto-contract spurious --f-rf-min-ghz 2.4 --f-rf-max-ghz 2.5 --f-if-min-ghz 0.4 --f-if-max-ghz 0.45 --json`
 - `rfauto-contract web --host 127.0.0.1 --port 8765`
 - `rfauto-contract self-test`
 
 ## Installation (GitHub-Only, No PyPI)
-- Wheel/sdist: https://github.com/geer1895/rfauto-contract/releases/tag/v1.5.0
-- Source: `pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.5.0"`
+- Wheel/sdist: https://github.com/geer1895/rfauto-contract/releases/tag/v1.6.0
+- Source: `pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.6.0"`

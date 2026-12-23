@@ -2,6 +2,18 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [1.6.0] - 2026-12-23
+
+### Added
+- **Read-Only Advanced RF Format Parsers (`io/touchstone21.py`, `io/citifile.py`, `io/mdif.py`, `C-160CT-1`)**:
+  - `touchstone21.py`: full Touchstone 2.0/2.1 support (`[Version]`, `[Number of Ports]`, `[Two-Port Data Order]` `12_21`/`21_12`, `[Reference]`, `[Matrix Format]` `Full`/`Lower`/`Upper`, `[Mixed-Mode Order]` with exact unitary transform $S_{\text{se}} = M^H S_{\text{mm}} M$, `[Network Data]`, `[Noise Data]`, `[End]`).
+  - `citifile.py`: HP/Keysight `CITIFILE A.01.00`/`A.01.01` parser (`RI`/`MAGANGLE`/`DBANGLE`).
+  - `mdif.py`: Generalized MDIF (`.mdf`) multi-parameter sweep parser returning `MdifDataset` (`MdifBlock` list ready for corner yield evaluation).
+- **Broadband Complex Redheffer Mismatch Ripple (`services/budget.py`)**:
+  - Added singularity-free vectorized `redheffer_star_2port` and `evaluate_broadband_mismatch_budget` computing `mismatch_ripple_pp_db`, worst VSWR, and worst frequency while enforcing `HARD_VIOLATION` (`exit_code == 2`) on non-passive stages.
+- **Mixer Spurious Planner (`services/spurious_plan.py`, CLI `spurious`)**:
+  - Interval-arithmetic enumeration of $|m f_{\text{LO}} \pm n f_{\text{RF}}|$ products with IF overlap detection, high/low-side injection auto-comparison, and IF filter rejection advice.
+
 ## [1.5.0] - 2026-12-23
 
 ### Added

@@ -1,0 +1,327 @@
+"""Read-only Touchstone 2.0 / 2.1 parser with full Mixed-Mode unitary transform.
+
+Supports [Version], [Number of Ports], [Two-Port Data Order] (12_21 / 21_12),
+[Number of Frequencies], [Reference], [Matrix Format] (Full / Lower / Upper),
+[Mixed-Mode Order] (e.g. D1,2 D3,4 C1,2 C3,4 with exact S_se = M^H S_mm M),
+[Network Data], [Noise Data], and [End]. Never mutates source files.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from pathlib import Path
+
+import numpy as np
+import numpy.typing as npt
+
+from rfauto_contract.core.models import NetworkData, NoiseData
+from rfauto_contract.io.touchstone import TouchstoneLoadError
+
+_FREQ_SCALE: dict[str, float] = {
+    "HZ": 1.0,
+    "KHZ": 1.0e3,
+    "MHZ": 1.0e6,
+    "GHZ": 1.0e9,
+}
+_MM_TOKEN_RE = re.compile(r"^([SDC])(\d+)(?:,(\d+))?$", re.IGNORECASE)
+_KW_RE = re.compile(r"^\[([^\]]+)\]\s*(.*)$")
+
+
+def _to_complex(a: float, b: float, fmt: str) -> complex:
+    if fmt == "RI":
+        return complex(a, b)
+    if fmt == "MA":
+        rad = math.radians(b)
+        return complex(a * math.cos(rad), a * math.sin(rad))
+    if fmt == "DB":
+        mag = 10.0 ** (a / 20.0)
+        rad = math.radians(b)
+        return complex(mag * math.cos(rad), mag * math.sin(rad))
+    raise TouchstoneLoadError(f"Unsupported Touchstone data format: {fmt!r}")
+
+
+def build_mixed_mode_transform(
+    mm_tokens: list[str], n_ports: int
+) -> npt.NDArray[np.complex128]:
+    """Build exact orthogonal/unitary mixed-mode matrix M such that S_mm = M @ S_se @ M.H."""
+    if len(mm_tokens) != n_ports:
+        raise TouchstoneLoadError(
+            f"[Mixed-Mode Order] has {len(mm_tokens)} tokens, expected {n_ports}."
+        )
+    inv_sqrt2 = 1.0 / math.sqrt(2.0)
+    m_mat = np.zeros((n_ports, n_ports), dtype=np.complex128)
+    for row_i, raw in enumerate(mm_tokens):
+        mt = _MM_TOKEN_RE.match(raw.strip())
+        if not mt:
+            raise TouchstoneLoadError(f"Invalid [Mixed-Mode Order] token: {raw!r}")
+        kind = mt.group(1).upper()
+        p1 = int(mt.group(2))
+        p2_raw = mt.group(3)
+        if not (1 <= p1 <= n_ports):
+            raise TouchstoneLoadError(f"Mixed-mode port {p1} out of range [1, {n_ports}].")
+        if kind == "S":
+            m_mat[row_i, p1 - 1] = 1.0
+        else:
+            if p2_raw is None:
+                raise TouchstoneLoadError(f"Mixed-mode token {raw!r} requires two ports.")
+            p2 = int(p2_raw)
+            if not (1 <= p2 <= n_ports) or p1 == p2:
+                raise TouchstoneLoadError(f"Invalid mixed-mode port pair in {raw!r}.")
+            if kind == "D":
+                m_mat[row_i, p1 - 1] = inv_sqrt2
+                m_mat[row_i, p2 - 1] = -inv_sqrt2
+            else:  # C
+                m_mat[row_i, p1 - 1] = inv_sqrt2
+                m_mat[row_i, p2 - 1] = inv_sqrt2
+    ortho_err = float(np.linalg.norm(m_mat.conj().T @ m_mat - np.eye(n_ports), ord="fro"))
+    if ortho_err > 1e-12:
+        raise TouchstoneLoadError(
+            f"[Mixed-Mode Order] does not form a unitary transform (err={ortho_err:.3e})."
+        )
+    return m_mat
+
+
+def _parse_option_line(line: str) -> tuple[float, str, float]:
+    toks = line[1:].strip().upper().split()
+    f_scale = 1.0e9
+    fmt = "MA"
+    z_ref = 50.0
+    i = 0
+    while i < len(toks):
+        t = toks[i]
+        if t in _FREQ_SCALE:
+            f_scale = _FREQ_SCALE[t]
+        elif t in ("RI", "MA", "DB"):
+            fmt = t
+        elif t == "S":
+            pass
+        elif t == "R" and i + 1 < len(toks):
+            z_ref = float(toks[i + 1])
+            i += 1
+        elif t in ("Y", "Z", "H", "G"):
+            raise TouchstoneLoadError(
+                f"Touchstone 2.1 fast parser currently supports S-parameters only, got {t!r}."
+            )
+        i += 1
+    return f_scale, fmt, z_ref
+
+
+def parse_touchstone_v21_text(
+    text: str,
+    *,
+    source_path: Path | None = None,
+    convert_mixed_mode_to_se: bool = True,
+) -> NetworkData:
+    """Parse Touchstone 2.0/2.1 content string into an immutable NetworkData object."""
+    version = ""
+    n_ports: int | None = None
+    two_port_order = "12_21"
+    n_freqs_declared: int | None = None
+    matrix_format = "FULL"
+    ref_values: list[float] = []
+    mm_tokens: list[str] = []
+    f_scale = 1.0e9
+    fmt = "MA"
+    default_z0 = 50.0
+    option_seen = False
+
+    section = ""
+    net_nums: list[float] = []
+    noise_rows: list[list[float]] = []
+
+    for raw_line in text.splitlines():
+        line = raw_line.split("!", 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith("#") and not option_seen:
+            f_scale, fmt, default_z0 = _parse_option_line(line)
+            option_seen = True
+            continue
+        m_kw = _KW_RE.match(line)
+        if m_kw:
+            kw = m_kw.group(1).strip().lower()
+            rest = m_kw.group(2).strip()
+            if kw == "version":
+                version = rest
+                if version not in ("2.0", "2.1"):
+                    raise TouchstoneLoadError(
+                        f"Unsupported Touchstone v2 [Version]: {version!r} (expected 2.0/2.1)."
+                    )
+                section = ""
+            elif kw == "number of ports":
+                n_ports = int(rest)
+                if n_ports < 1:
+                    raise TouchstoneLoadError(f"Invalid [Number of Ports]: {n_ports}")
+                section = ""
+            elif kw == "two-port data order":
+                two_port_order = rest.upper()
+                if two_port_order not in ("12_21", "21_12"):
+                    raise TouchstoneLoadError(
+                        f"Invalid [Two-Port Data Order]: {two_port_order!r}"
+                    )
+                section = ""
+            elif kw == "number of frequencies":
+                n_freqs_declared = int(rest)
+                if n_freqs_declared < 1:
+                    raise TouchstoneLoadError(
+                        f"Invalid [Number of Frequencies]: {n_freqs_declared}"
+                    )
+                section = ""
+            elif kw == "matrix format":
+                matrix_format = rest.upper()
+                if matrix_format not in ("FULL", "LOWER", "UPPER"):
+                    raise TouchstoneLoadError(f"Invalid [Matrix Format]: {matrix_format!r}")
+                section = ""
+            elif kw == "reference":
+                section = "reference"
+                if rest:
+                    ref_values.extend(float(x) for x in rest.split())
+            elif kw == "mixed-mode order":
+                section = "mixed_mode"
+                if rest:
+                    mm_tokens.extend(rest.split())
+            elif kw == "network data":
+                section = "network"
+                if rest:
+                    net_nums.extend(float(x) for x in rest.split())
+            elif kw == "noise data":
+                section = "noise"
+                if rest:
+                    noise_rows.append([float(x) for x in rest.split()])
+            elif kw == "end":
+                break
+            else:
+                section = ""
+            continue
+
+        if section == "reference":
+            ref_values.extend(float(x) for x in line.split())
+        elif section == "mixed_mode":
+            mm_tokens.extend(line.split())
+        elif section == "network":
+            net_nums.extend(float(x) for x in line.split())
+        elif section == "noise":
+            vals = [float(x) for x in line.split()]
+            if len(vals) >= 5:
+                noise_rows.append(vals[:5])
+
+    if not version:
+        raise TouchstoneLoadError("Missing required [Version] 2.0/2.1 header.")
+    if n_ports is None:
+        raise TouchstoneLoadError("Missing required [Number of Ports] header.")
+    if not net_nums:
+        raise TouchstoneLoadError("Missing or empty [Network Data] section.")
+
+    n_entries = n_ports * n_ports if matrix_format == "FULL" else n_ports * (n_ports + 1) // 2
+    vals_per_freq = 1 + 2 * n_entries
+    if len(net_nums) % vals_per_freq != 0:
+        raise TouchstoneLoadError(
+            f"[Network Data] value count {len(net_nums)} is not divisible by "
+            f"{vals_per_freq} for {n_ports}-port {matrix_format} matrix."
+        )
+    n_freqs = len(net_nums) // vals_per_freq
+    if n_freqs_declared is not None and n_freqs != n_freqs_declared:
+        raise TouchstoneLoadError(
+            f"Declared [Number of Frequencies]={n_freqs_declared}, parsed {n_freqs}."
+        )
+
+    freqs = np.zeros(n_freqs, dtype=np.float64)
+    s_mat = np.zeros((n_freqs, n_ports, n_ports), dtype=np.complex128)
+    for k in range(n_freqs):
+        base = k * vals_per_freq
+        f_val = net_nums[base] * f_scale
+        if not math.isfinite(f_val):
+            raise TouchstoneLoadError(f"Non-finite frequency at row {k}: {f_val!r}")
+        freqs[k] = f_val
+        off = base + 1
+        if matrix_format == "FULL":
+            coords: tuple[tuple[int, int], ...]
+            if n_ports == 2 and two_port_order == "12_21":
+                coords = ((0, 0), (0, 1), (1, 0), (1, 1))
+            elif n_ports == 2 and two_port_order == "21_12":
+                coords = ((0, 0), (1, 0), (0, 1), (1, 1))
+            else:
+                coords = tuple((r, c) for r in range(n_ports) for c in range(n_ports))
+            for r, c in coords:
+                val = _to_complex(net_nums[off], net_nums[off + 1], fmt)
+                if not (math.isfinite(val.real) and math.isfinite(val.imag)):
+                    raise TouchstoneLoadError(
+                        f"Non-finite S-parameter at row {k}, ({r + 1},{c + 1})."
+                    )
+                s_mat[k, r, c] = val
+                off += 2
+        elif matrix_format == "LOWER":
+            for r in range(n_ports):
+                for c in range(r + 1):
+                    val = _to_complex(net_nums[off], net_nums[off + 1], fmt)
+                    s_mat[k, r, c] = val
+                    s_mat[k, c, r] = val
+                    off += 2
+        else:  # UPPER
+            for r in range(n_ports):
+                for c in range(r, n_ports):
+                    val = _to_complex(net_nums[off], net_nums[off + 1], fmt)
+                    s_mat[k, r, c] = val
+                    s_mat[k, c, r] = val
+                    off += 2
+
+    if ref_values:
+        if len(ref_values) == 1:
+            z0 = np.full(n_ports, ref_values[0], dtype=np.complex128)
+        elif len(ref_values) == n_ports:
+            z0 = np.asarray(ref_values, dtype=np.complex128)
+        else:
+            raise TouchstoneLoadError(
+                f"[Reference] has {len(ref_values)} impedances, expected 1 or {n_ports}."
+            )
+    else:
+        z0 = np.full(n_ports, default_z0, dtype=np.complex128)
+
+    if mm_tokens and convert_mixed_mode_to_se:
+        m_mat = build_mixed_mode_transform(mm_tokens, n_ports)
+        # Exact inverse unitary transform: S_se = M^H @ S_mm @ M
+        m_h = m_mat.conj().T
+        s_mat = np.asarray(m_h[None, :, :] @ s_mat @ m_mat[None, :, :], dtype=np.complex128)
+
+    noise_data: NoiseData | None = None
+    if noise_rows:
+        n_arr = np.asarray(noise_rows, dtype=np.float64)
+        nf_f = n_arr[:, 0] * f_scale
+        nf_min = n_arr[:, 1]
+        g_mag = n_arr[:, 2]
+        g_ang = np.radians(n_arr[:, 3])
+        g_opt = g_mag * (np.cos(g_ang) + 1j * np.sin(g_ang))
+        rn_norm = n_arr[:, 4]
+        noise_data = NoiseData(
+            freq_hz=nf_f,
+            nfmin_db=nf_min,
+            gamma_opt=np.asarray(g_opt, dtype=np.complex128),
+            rn_ohm=rn_norm * float(np.real(z0[0])),
+        )
+
+    label = source_path.name if source_path is not None else "touchstone_v21"
+    return NetworkData(
+        freq_hz=freqs,
+        s=s_mat,
+        z0=z0,
+        noise=noise_data,
+        name=label,
+        source_path=source_path,
+    )
+
+
+def load_touchstone_v21(
+    path: str | Path,
+    *,
+    convert_mixed_mode_to_se: bool = True,
+) -> NetworkData:
+    """Read-only load of a Touchstone 2.0/2.1 file."""
+    src = Path(path)
+    if not src.is_file():
+        raise TouchstoneLoadError(f"Touchstone 2.1 file not found: {src}")
+    return parse_touchstone_v21_text(
+        src.read_text(encoding="utf-8"),
+        source_path=src,
+        convert_mixed_mode_to_se=convert_mixed_mode_to_se,
+    )

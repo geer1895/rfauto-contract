@@ -1200,6 +1200,59 @@ def pdn_cmd(
         raise typer.Exit(code=1)
 
 
+@app.command("spurious")
+def spurious_cmd(
+    f_rf_min_ghz: Annotated[float, typer.Option("--f-rf-min-ghz", help="RF min freq (GHz).")],
+    f_rf_max_ghz: Annotated[float, typer.Option("--f-rf-max-ghz", help="RF max freq (GHz).")],
+    f_if_min_ghz: Annotated[float, typer.Option("--f-if-min-ghz", help="IF min freq (GHz).")],
+    f_if_max_ghz: Annotated[float, typer.Option("--f-if-max-ghz", help="IF max freq (GHz).")],
+    injection: Annotated[
+        str, typer.Option("--injection", help="auto | high_side | low_side.")
+    ] = "auto",
+    max_m: Annotated[int, typer.Option("--max-m", help="Max LO harmonic order m.")] = 5,
+    max_n: Annotated[int, typer.Option("--max-n", help="Max RF harmonic order n.")] = 5,
+    target_sfdr_dbc: Annotated[
+        float, typer.Option("--target-sfdr-dbc", help="Target SFDR (dBc).")
+    ] = 55.0,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
+) -> None:
+    """Enumerate mixer spurious products (m*f_LO +/- n*f_RF) via interval arithmetic."""
+    from typing import Literal, cast
+
+    from rfauto_contract.services.spurious_plan import SpuriousPlanSpec, evaluate_spurious_plan
+
+    inj_low = injection.strip().lower()
+    if inj_low not in ("auto", "high_side", "low_side"):
+        typer.echo(f"Unsupported injection: {injection!r}", err=True)
+        raise typer.Exit(code=3)
+    try:
+        spec = SpuriousPlanSpec(
+            f_rf_min_hz=f_rf_min_ghz * 1e9,
+            f_rf_max_hz=f_rf_max_ghz * 1e9,
+            f_if_min_hz=f_if_min_ghz * 1e9,
+            f_if_max_hz=f_if_max_ghz * 1e9,
+            injection=cast(Literal["high_side", "low_side", "auto"], inj_low),
+            max_m=max_m,
+            max_n=max_n,
+            target_sfdr_dbc=target_sfdr_dbc,
+        )
+        res = evaluate_spurious_plan(spec)
+    except Exception as exc:
+        typer.echo(f"Spurious plan error: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
+    if as_json:
+        typer.echo(json.dumps(res, indent=2, allow_nan=False))
+    else:
+        best = res["recommended_injection"]
+        plan = res["plans"][best]
+        typer.echo(
+            f"{res['status']}: recommended={best}, hits={plan['in_band_hit_count']}, "
+            f"critical={plan['critical_hit_count']}, worst={plan['worst_spur_dbc']} dBc"
+        )
+    if res["status"] == "FAIL":
+        raise typer.Exit(code=1)
+
+
 @app.command()
 def init(
     target: Annotated[

@@ -1,4 +1,4 @@
-# 验证保真度、适用域与已知盲区说明书（FIDELITY, v1.5.0 / Workbench v2.0.0 · Loop Bench v4.0）
+# 验证保真度、适用域与已知盲区说明书（FIDELITY, v1.6.0 / Workbench v2.0.0 · Loop Bench v4.0）
 
 借鉴开源硬件 CI 标杆项目 `LabWired` 的透明工程哲学，本文档如实披露 `rfauto-contract` 中 **40 条 `RF-Bounds` 规则（`30 core_rf` + `10 rf_system`）+ 27 条动态 Pareto 权衡曲线 + 26 项插件指标 + 取证/TDR/仲裁/统计良率模块**的验证等级、硬前提假设与已知盲区。核心信条：**宁可诚实返回 `OUT_OF_SCOPE`，绝不制造一起冤假错案。**
 
