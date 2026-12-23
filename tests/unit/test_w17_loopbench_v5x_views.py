@@ -144,7 +144,7 @@ def test_w17_rfpack_v3_ten_key_inspector_valid_upload_and_violation() -> None:
 
 
 def test_w17_frontend_zero_cdn_bilingual_and_v250_invariants() -> None:
-    assert __version__ == "2.9.0"
+    assert __version__ == "3.0.0rc1"
     cat = RuleCatalogService().summary()
     assert cat["bounds_count"] == 62
     assert cat["core_rf_count"] == 52
@@ -159,7 +159,7 @@ def test_w17_frontend_zero_cdn_bilingual_and_v250_invariants() -> None:
         "v5MpSliceHost",
         "v5RpV3Keys",
         "v5RpV3Drop",
-        "?v=2.9.0",
+        "?v=3.0.0rc1",
     ):
         assert token in wb_html, f"Missing UI token {token}"
     assert "http://" not in wb_html and "https://" not in wb_html

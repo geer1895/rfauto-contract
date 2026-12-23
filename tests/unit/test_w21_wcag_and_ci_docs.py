@@ -1,4 +1,4 @@
-"""Wave W21 tests: WCAG 2.1 AA contrast & a11y audit, full-stack CI templates, WASM & v2.9.0."""
+"""Wave W21 tests: WCAG 2.1 AA contrast & a11y audit, full-stack CI templates, WASM & v3.0.0rc1."""
 
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ def test_w21_wcag_aa_dual_theme_contrast_and_copper_dim_guard() -> None:
     # Zero stale v0.9.0 CSS headers
     assert "v0.9.0" not in tokens_css
     assert "v0.9.0" not in comp_css
-    assert "v2.9.0" in tokens_css and "v2.9.0" in comp_css
+    assert "v3.0.0rc1" in tokens_css and "v3.0.0rc1" in comp_css
 
     dark_vars, light_vars = _parse_theme_vars(tokens_css)
     fg_tokens = (
@@ -113,29 +113,29 @@ def test_w21_html_a11y_skip_link_aria_and_focus_visible() -> None:
     # Zero external CDN & zero banned term
     assert "http://" not in html and "https://" not in html
     assert "oscilloscope" not in html.lower()
-    assert "?v=2.9.0" in html
+    assert "?v=3.0.0rc1" in html
 
 
 def test_w21_fullstack_ci_templates_wasm_and_invariants() -> None:
     # 1. YAML syntax & version sync on GitHub Actions & GitLab CI
     root_action = yaml.safe_load((REPO_ROOT / "action.yml").read_text(encoding="utf-8"))
-    assert root_action["inputs"]["version"]["default"] == "v2.9.0"
+    assert root_action["inputs"]["version"]["default"] == "v3.0.0rc1"
     gate_action = yaml.safe_load(
         (REPO_ROOT / ".github/actions/rfauto-contract-gate/action.yml").read_text(encoding="utf-8")
     )
     assert gate_action["runs"]["using"] == "composite"
     gitlab_ci = yaml.safe_load((REPO_ROOT / "ci/gitlab/.gitlab-ci.yml").read_text(encoding="utf-8"))
-    assert gitlab_ci["variables"]["RFCONTRACT_REF"] == "v2.9.0"
+    assert gitlab_ci["variables"]["RFCONTRACT_REF"] == "v3.0.0rc1"
 
     # 2. Jenkinsfile & Bazel MODULE.bazel version sync
     jenkins = (REPO_ROOT / "ci/jenkins/Jenkinsfile").read_text(encoding="utf-8")
-    assert "RFCONTRACT_REF = 'v2.9.0'" in jenkins
+    assert "RFCONTRACT_REF = 'v3.0.0rc1'" in jenkins
     bazel_mod = (REPO_ROOT / "ci/bazel/rules_rfcontract/MODULE.bazel").read_text(encoding="utf-8")
-    assert 'version = "2.9.0"' in bazel_mod
+    assert 'version = "3.0.0-rc.1"' in bazel_mod
 
     # 3. Full-stack docs & zero PyPI / zero Windows drive letters
     gh_doc = (REPO_ROOT / "docs/GITHUB_ACTION.md").read_text(encoding="utf-8")
-    for token in ("GitLab CI", "Jenkins", "Bazel", "Offline WASM Demo", "v2.9.0"):
+    for token in ("GitLab CI", "Jenkins", "Bazel", "Offline WASM Demo", "v3.0.0rc1"):
         assert token in gh_doc, f"Missing {token} section in docs/GITHUB_ACTION.md"
 
     for rel in (
@@ -169,7 +169,7 @@ def test_w21_fullstack_ci_templates_wasm_and_invariants() -> None:
     assert proc.returncode == 0, proc.stdout + proc.stderr
 
     # 5. Version & catalog invariants
-    assert __version__ == "2.9.0"
+    assert __version__ == "3.0.0rc1"
     cat = RuleCatalogService().summary()
     assert cat["bounds_count"] == 62
     assert cat["core_rf_count"] == 52

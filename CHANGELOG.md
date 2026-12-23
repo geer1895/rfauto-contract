@@ -2,6 +2,14 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [3.0.0rc1] - 2026-12-23
+
+### Changed
+- **Q6 Release Candidate Convergence (`3.0.0rc1`, `C-300CT-RC1`)**:
+  - Pre-converged package version (`pyproject.toml`, `__init__.py`), Web Workbench assets (`tokens.css`, `components.css`, `index.html`, `server.py`, `ui_strings.py`), MCP install hint, all 4 CI platforms (`action.yml`, GitLab CI, Jenkins, and Bazel `MODULE.bazel` SemVer `"3.0.0-rc.1"`), and all 20 version-pinned tests to `3.0.0rc1`.
+  - Refreshed all **8 W22 bilingual dual-theme SVGs** (`assets/rfauto-ecosystem[-zh]-{light,dark}.svg` and `assets/contract-architecture[-zh]-{light,dark}.svg`), matching the locked family ecosystem SHA-256 checksums byte-for-byte.
+  - Unified `docs/TECHNICAL_OVERVIEW.md` and `docs/TECHNICAL_OVERVIEW_zh.md` onto the complete 18-month Q6 RC stack (62 SymPy-verified bounds B1–B62, 26 metrics, 27 Pareto curves, 12 read-only MCP tools + 2 resources, `.rfpack.zip v3` 10-key verification, 8-pillar pre-tapeout final signoff gate, Merkle lineage, 10 super-loops red-team defense, WCAG 2.1 AA Loop Bench v5.x, and `< 3 MB` offline WASM demo).
+
 ## [2.9.0] - 2026-12-23
 
 ### Improved
