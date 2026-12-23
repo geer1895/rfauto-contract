@@ -1,6 +1,6 @@
 # rfauto-contract
 
-> Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` forensic referee (Apache-2.0, 100% standalone, GitHub-only distribution — no PyPI).
+> Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` / CITIfile `.cti` / MDIF `.mdf` forensic referee (Apache-2.0, 100% standalone, GitHub-only distribution — no PyPI).
 
 ## Agent Entry Points
 - [AGENTS.md](AGENTS.md): Task-to-command table, exit codes (`0/1/2/3`), minimal Python API, MCP server, and 5 non-negotiable rules.
@@ -10,20 +10,21 @@
 ## Technical Documentation
 - [docs/TECHNICAL_OVERVIEW.md](docs/TECHNICAL_OVERVIEW.md): Illustrated high-level verification architecture (Chinese: [docs/TECHNICAL_OVERVIEW_zh.md](docs/TECHNICAL_OVERVIEW_zh.md)).
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): Hexagonal module boundaries and directory contract.
-- [docs/FIDELITY.md](docs/FIDELITY.md): B1–B62 tiers, SymPy proofs, preconditions, and known blind spots.
+- [docs/FIDELITY.md](docs/FIDELITY.md): B1–B40 tiers, SymPy proofs (6 `.sNp` data-driven + 34 analytical pre-flight), preconditions, and known blind spots.
 - [docs/MATHEMATICAL_SPEC.md](docs/MATHEMATICAL_SPEC.md): Exact mathematical formulas and self-test controls.
 - [docs/TUTORIAL.md](docs/TUTORIAL.md): Step-by-step walkthrough (Chinese: [docs/TUTORIAL_zh.md](docs/TUTORIAL_zh.md)).
 - [docs/GITHUB_ACTION.md](docs/GITHUB_ACTION.md): Root composite GitHub Action (`action.yml`) usage for CI gates (no PyPI).
 
 ## Key CLI Commands
-- `rfauto-contract diagnose <file.sNp> --origin vna_measurement --json`
+- `rfauto-contract diagnose <file> --origin vna_measurement --json`
+- `rfauto-contract fixture <file> --mode 2x-thru --json`
 - `rfauto-contract batch-diagnose <dir> --workers 4 --out rf_reports/batch.json`
 - `rfauto-contract inspect <file.sNp> --init -o rf_reports/contract.yaml`
 - `rfauto-contract bounds <file.yaml> --json`
 - `rfauto-contract check <file.yaml> --format cli,json,markdown --out-dir rf_reports/`
 - `rfauto-contract diff <base.sNp> <cand.sNp> --markdown`
 - `rfauto-contract feasibility --f-ghz 3.5 --bw-frac 0.06 --out rf_reports/feas.json --html rf_reports/feas.html`
-- `rfauto-contract rfpack-inspect bundle.rfpack.zip --json --html rf_reports/proof.html`
+- `rfauto-contract rfpack-inspect bundle.rfpack.zip --json --html rf_reports/report.html`
 - `rfauto-contract budget link.yaml --json --markdown --html rf_reports/budget.html --emit-contracts-dir rf_reports/stages/`
 - `rfauto-contract si-pi channel.s4p --bit-rate-gbps 112 --modulation pam4 --json`
 - `rfauto-contract pdn pdn.s2p --vdd-v 1.0 --delta-i-max-a 10 --json`
@@ -32,5 +33,5 @@
 - `rfauto-contract self-test`
 
 ## Installation (GitHub-Only, No PyPI)
-- Wheel/sdist: https://github.com/geer1895/rfauto-contract/releases/tag/v3.0.0
-- Source: `pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v3.0.0"`
+- Wheel/sdist: https://github.com/geer1895/rfauto-contract/releases/tag/v1.0.0
+- Source: `pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.0.0"`

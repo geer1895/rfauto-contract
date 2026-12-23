@@ -1,6 +1,10 @@
-# 验证保真度、适用域与已知盲区说明书（FIDELITY, v3.0.0 / Loop Bench v5.x）
+# 验证保真度、适用域与已知盲区说明书（FIDELITY, v1.0.0）
 
-借鉴开源硬件 CI 标杆项目的透明工程哲学，本文档如实披露 `rfauto-contract` 中全部 **62 条 `RF-Bounds` 规则（`52 core_rf` + `10 rf_system`）+ 27 条动态 Pareto 权衡曲线 + 26 项插件指标 + 取证/TDR/仲裁/统计良率/多物理场/量子签核模块**的验证等级、裁决层级、SymPy 符号证明覆盖、强制前置假设与已知盲区。核心信条：**宁可诚实返回 `OUT_OF_SCOPE`，绝不制造一起冤假错案。**
+借鉴开源硬件 CI 标杆项目的透明工程哲学，本文档如实披露 `rfauto-contract` 中全部 **40 条 `RF-Bounds` 规则（`30 core_rf` + `10 rf_system`；其中 6 条读取 `.sNp` 数据、34 条为解析型事前估算）+ 27 条动态 Pareto 权衡曲线 + 26 项插件指标 + 取证/夹具/TDR/仲裁/统计良率/SI-PI/PDN 模块**的验证等级、裁决层级、SymPy 符号证明覆盖、强制前置假设与已知盲区。核心信条：**宁可诚实返回 `OUT_OF_SCOPE`，绝不制造一起冤假错案。**
+
+> **数据驱动（6 条 `.sNp`）vs 解析型事前估算（34 条）**：
+> - 直接读取 `.sNp` 网络数据的 6 条规则：`B3 nevanlinna_pick`、`B5 active_two_port`、`B8 foster_reactance`、`B11 mimo_tarc_ecc`、`B13 noise_circles_match`、`B14 stability_circles`。
+> - 其余 34 条为基于显式物理参数的解析型事前极限计算器（无须 `.sNp` 即可执行）。
 
 ---
 
@@ -13,7 +17,7 @@
 
 ---
 
-## 表 1：规则保真度矩阵（B1–B62，SymPy 62/62 已证）
+## 表 1：规则保真度矩阵（B1–B40，SymPy 40/40 已证）
 
 | 编号 | 规则 ID | 包归属 | 验证等级 | 裁决层级 | SymPy 证明 | 强制前置前提 | 已知盲区与局限 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -57,32 +61,10 @@
 | B38 | `bounds.thermal_mds_sensitivity` | `rf_system` | `AXIOM_VERIFIED` | `Tier 1` | SymPy 已证 | 噪声带宽、接收 NF、最小 SNR 与温度 | `kTB + NF + SNRmin` 热噪声底灵敏度下限 |
 | B39 | `bounds.evm_snr_phase_noise` | `rf_system` | `CONDITIONAL_THEOREM` | `Tier 1/2` | SymPy 已证 | 链路 SNR 与 LO RMS 相位抖动 | AWGN + 残余相位噪声联合 RMS EVM 下限 |
 | B40 | `bounds.p1db_iip3_cubic_relation` | `rf_system` | `IDEAL_BENCHMARK` | `Tier 3` | SymPy 已证 | 无记忆三次压缩非线性假设 | `IIP3 - IP1dB ≈ 9.636 dB` 理想基准（仅 `WARN`） |
-| B41 | `bounds.hannan_element_gain_limit` | `core_rf` | `CONDITIONAL_THEOREM` | `Tier 2` | SymPy 已证 | 大型均匀周期阵列、无栅瓣、`|θ| < 90°` | 有限小阵列边缘绕射单元可略超无限阵列极限 |
-| B42 | `bounds.wheeler_grating_lobe_scan_limit` | `core_rf` | `CONDITIONAL_THEOREM` | `Tier 2` | SymPy 已证 | 均匀矩形/三角周期晶格、指定 `f_max, θ_max` | 非周期/稀疏阵列可打破规则晶格栅瓣约束 |
-| B43 | `bounds.array_scan_blindness_floquet` | `core_rf` | `CONDITIONAL_THEOREM` | `Tier 2` | SymPy 已证 | 接地均匀介质基板 (`εr > 1`) `TM0` 表面波 | 未覆盖多层介质、金属围墙或 EBG 抑制结构 |
-| B44 | `bounds.mimo_ecc_3d_pattern` | `core_rf` | `AXIOM_VERIFIED` | `Tier 1/2` | SymPy 已证 | 3D 远场方向图积分或标量 ECC | Cauchy-Schwarz `ρ_e ∉ [0,1]` 硬拦截；S 参数近似不含方向图相位 |
-| B45 | `bounds.mimo_meg_trp_conservation` | `core_rf` | `AXIOM_VERIFIED` | `Tier 1` | SymPy 已证 | 无源天线 `TRP <= P_in` (`η_rad <= 1`) | 有源集成阵列须关闭无源前提；MEG 假设均匀各向同性散射场 |
-| B46 | `bounds.ruze_surface_error_loss` | `core_rf` | `CONDITIONAL_THEOREM` | `Tier 2` | SymPy 已证 | 不相关高斯随机表面 RMS 误差 | 相关系统性变形（如重力下垂）不满足 Ruze 指数衰减假设 |
-| B47 | `bounds.pa_finite_knee_class_f_e_j` | `core_rf` | `AXIOM_VERIFIED` | `Tier 1/2` | SymPy 已证 | 有限拐点 `Vk/Vdd ∈ [0, 1)` 与谐波控制阶数 | 声称 `η > 100%` 硬返 `exit_code == 2`；未计入寄生电容软开关损耗 |
-| B48 | `bounds.chireix_outphasing_efficiency` | `core_rf` | `CONDITIONAL_THEOREM` | `Tier 2` | SymPy 已证 | 等包络双支路异相合成与补偿角 `θ_c` | 支路隔离度不足或非理想合路器损耗会进一步降低实测效率 |
-| B49 | `bounds.hajimiri_lee_isf_phase_noise` | `core_rf` | `CONDITIONAL_THEOREM` | `Tier 2` | SymPy 已证 | LTV ISF 模型与谐振电荷 `q_max` | 大信号强非线性压摆率突变需结合 HB/PSS 精细核验 |
-| B50 | `bounds.pll_integrated_jitter_bound` | `core_rf` | `CONDITIONAL_THEOREM` | `Tier 2` | SymPy 已证 | 一阶环路分段噪声模型 | 杂散、电源抑制与二/三阶阻尼峰可抬高积分抖动 |
-| B51 | `bounds.radar_isac_range_doppler_crlb` | `core_rf` | `CONDITIONAL_THEOREM` | `Tier 2` | SymPy 已证 | 平坦谱 AWGN 单目标 | 低 SNR 门限区存在模糊函数旁瓣偏离 CRLB |
-| B52 | `bounds.isac_angle_sensing_comm_tradeoff` | `core_rf` | `CONDITIONAL_THEOREM` | `Tier 2` | SymPy 已证 | 窄带 ULA AWGN 与功率分配 `α` | 未计入多径相干源与互耦阵元方向图畸变 |
-| B53 | `bounds.emc_radiated_emission_dipole` | `core_rf` | `CONDITIONAL_THEOREM` | `Tier 1/2` | SymPy 已证 | 电小环/短偶极远场条件与用户限值 `limit_dbuv_m` | 不含受版权限值表；近场与复杂机箱谐振需全波复核 |
-| B54 | `bounds.emc_conducted_lisn_emission` | `core_rf` | `CONDITIONAL_THEOREM` | `Tier 1/2` | SymPy 已证 | 已知 LISN 阻抗与用户限值 `limit_dbuv` | 被动滤波器负插损硬报 `exit_code == 2`；未含共/差模耦合转换 |
-| B55 | `bounds.emc_common_mode_cable_current` | `core_rf` | `CONDITIONAL_THEOREM` | `Tier 1/2` | SymPy 已证 | 线缆长度、测试距离与用户辐射限值 | 假设电短/最坏相干辐射；长线驻波包络以实测扫描为准 |
-| B56 | `bounds.emc_aperture_slot_shielding` | `core_rf` | `CONDITIONAL_THEOREM` | `Tier 1/2` | SymPy 已证 | 单面开孔最大尺寸与可选板厚/孔数 | `l_max >= λ/2` 诚实判 `SE = 0 dB`；不覆盖垫片接触老化 |
-| B57 | `bounds.esd_metallic_enclosure_se` | `core_rf` | `AXIOM_VERIFIED` | `Tier 1/2` | SymPy 已证 | 良导体平面波 Schelkunoff `R + A + B` | 非物理负电导/厚度/磁导率硬报 `exit_code == 2`；未计接缝与开孔泄漏 |
-| B58 | `bounds.quantum_purcell_t1_limit` | `core_rf` | `CONDITIONAL_THEOREM` | `Tier 1/2` | SymPy 已证 | 单模色散耦合与过滤因子 `F_P >= 1` | 未计多模杂散谐振与介电 TLS 并联损耗 |
-| B59 | `bounds.quantum_dispersive_chi_bound` | `core_rf` | `CONDITIONAL_THEOREM` | `Tier 1/2` | SymPy 已证 | 弱非谐 Transmon `|g/Δ| < 0.2`，Koch Eq. 3.12 正号 | 超出色散区诚实标 `WARN`，须采用完整 Jaynes-Cummings 对角化 |
-| B60 | `bounds.quantum_critical_photon_ncrit` | `core_rf` | `CONDITIONAL_THEOREM` | `Tier 1/2` | SymPy 已证 | QND 色散读出腔平均光子数 `n_bar` | `n_bar > n_crit` 破坏色散线性近似 |
-| B61 | `bounds.quantum_caves_noise_limit` | `core_rf` | `AXIOM_VERIFIED` | `Tier 1` | SymPy 已证 | 相位无关线性放大器 `G >= 1` | 低于 Caves 下界硬返 `exit_code == 2`；显式 `phase_sensitive=True` 诚实 `OUT_OF_SCOPE` |
-| B62 | `bounds.cryo_readout_power_budget` | `core_rf` | `CONDITIONAL_THEOREM` | `Tier 1/2` | SymPy 已证 | 稀释制冷机各级热化衰减器与冷量上限 | 负功率或非正冷量硬返 `exit_code == 2`；未计瞬态脉冲发热峰值 |
 
 ---
 
-## 表 2：取证、签核与 `.rfpack.zip v3` 模块保真度矩阵
+## 表 2：取证、夹具、SI/PI、PDN 与 `.rfpack.zip` 模块保真度矩阵
 
 | 模块 ID | 验证等级 | 裁决层级 | 强制前置前提 | 已知盲区与局限 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -92,14 +74,9 @@
 | `checks.undersampling` | `PROXY_HEURISTIC` | `WARN/FAIL` | 单调递增频点 | Nyquist + 中位时延去趋势 + 封顶 AAA 间隙与箭头矩阵极点 FWHM |
 | `checks.tdr` | `PROXY_HEURISTIC` | `WARN` | `>= 8` 个有限递增频点 | 支持非 DC 截断抗伪影重建（Blackman-Harris 窗 + C1 外推） |
 | `checks.arbitration` | `AXIOM_VERIFIED` | `FAIL` | 主/次求解器存在重叠频段 | IEEE 1597.1 FSV + `K >= 3` 共识仲裁 + ±10 ps / 180° 标定 |
-| `checks.fixture.*` | `AXIOM_VERIFIED` | `Tier 1/2` | 源数据只读，`>= 8` 升序频点 | 2x-Thru / 1x-Reflect / 4N / 12-term；TRL `0°/180°` 奇点诚实告警 |
-| `checks.xparam.*` / `checks.loadpull.*` | `AXIOM_VERIFIED` | `Tier 1` | 源 `.xnp`/`.lp` 只读且计算 `source_sha256` | 多谐波能量不守恒、`PAE > 100%` 或被动调谐器 `|Γ_L| > 1` 硬返 `exit_code == 2` |
-| `checks.si_pi_channel` | `CONDITIONAL_THEOREM` | `Tier 1/2` | 覆盖 Nyquist 的 `.s2p`/`.s4p`/`.subckt` | IEEE 802.3ck/dj 112G/224G PAM4 COM + ERL + IBIS-AMI；带外诚实 `OUT_OF_SCOPE` |
-| `checks.pdn_signoff` / `rfpack.pdn_signoff` | `AXIOM_VERIFIED` | `Tier 1/2` | 无源 PDN 网络或 §15.1 `pdn_signoff.json` | 兼容宽带目标阻抗、反谐振峰与 3D Q3D/DC IR-Drop；违背硬返 `exit_code == 2` |
+| `checks.fixture.*` | `AXIOM_VERIFIED` | `Tier 1/2` | 源数据只读，`>= 8` 升序频点 | `fixture` CLI / `rf_audit_fixture` MCP 覆盖 `2x-thru` / `1x-reflect` / `4n` / `deembed`；12-term 含 TRL 奇点告警 |
+| `checks.si_pi_channel` | `PROXY_HEURISTIC` | `Tier 1/2` | 覆盖 Nyquist 的 `.s2p`/`.s4p`/`.subckt` | **简化解析 COM/ERL 近似**（非完整 IEEE 802.3ck/dj 认证仿真器）；带外诚实 `OUT_OF_SCOPE` |
+| `checks.pdn_signoff` | `AXIOM_VERIFIED` | `Tier 1/2` | 真实 1/2 端口无源 PDN Touchstone 文件 | 宽带目标阻抗与反谐振峰核验；非无源硬返 `exit_code == 2` |
 | `checks.uncertainty` | `CONDITIONAL_THEOREM` | `Tier 2` | 确定性种子与完整误差分量 | GUM JCGM 100/101/102 复数 MC、EURAMET cg-12、OTA 与联合角点良率 |
-| `feasibility.formal_unsat_core` | `AXIOM_VERIFIED` | `Tier 1/2` | 可选 `[smt]` `z3-solver` (MIT) 或 SymPy/HiGHS 回退 | `certificate_sha256` 篡改硬返 `exit_code == 2`；回退覆盖线性实算术约束 |
-| `services.broadband_synthesis` | `AXIOM_VERIFIED` | `Derived` | Hurwitz 稳定 + 正实性 + Feldtkeller 分解 | SRFT / Brune–Darlington 全频段核验 `|S11|^2 + |S21|^2 <= 1 + 1e-10` |
-| `rfpack.multiphysics_stress` / `rfpack.multipactor_margin` | `AXIOM_VERIFIED` | `Tier 1/2` | §15.1 `multiphysics_stress.json` / `multipactor_margin.json` | 击穿（`margin_db < 0`）、非有限或绝对零度以下硬返 `exit_code == 2` |
-| `rfpack.quantum_epr` | `AXIOM_VERIFIED` | `Tier 1/2` | §15.1 `quantum_epr.json` | 负 EPR / Foster 列和 `> 1` / 非有限硬返 `exit_code == 2` |
+| `services.feasibility` | `AXIOM_VERIFIED` | `Derived` | 4 条耦合经典极限 | `linprog` 求解最大内接 Chebyshev 球（`bode_fano_canonical`、`chu_harrington`、`cohn_filter_loss`、`friis_noise`） |
 | `services.self_test` (6 Controls) | `AXIOM_VERIFIED` | `Gate` | 无需外部样本 | 覆盖无源虚增、反对称非互易、合法直通、三端口幻想、隐蔽陷波与因果 RC |
-| `rfpack.si_pi_com` / `rfpack.hil_measurement` / `rfpack.merkle_lineage` | `AXIOM_VERIFIED` | `Tier 1` | §15.1 `.rfpack.zip v3` 载荷 | 深度拦截非无源干扰源/`passivity_enforced_silently=True`/`afr_passive_ok=False`/非有限值/伪造根哈希与自环（硬返 `exit_code == 2`） |

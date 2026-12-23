@@ -86,7 +86,7 @@ def test_zero_undefined_css_classes_and_missing_ids_or_i18n() -> None:
 def test_all_40_rules_have_forms_aligned_with_presets() -> None:
     reg = create_default_bound_registry()
     keys = [rid.removeprefix("bounds.") for rid in reg.list_rule_ids()]
-    assert len(keys) == 62
+    assert len(keys) == 40
     assert set(RULE_FORMS.keys()) == set(keys)
     for key in keys:
         _, preset_cfg = BOUND_PRESETS[key]

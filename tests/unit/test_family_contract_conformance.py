@@ -380,15 +380,6 @@ def test_cli_v060_commands_and_rfpack_api(tmp_path: Path) -> None:
 
 
 def test_web_demo_and_no_bare_pypi_install() -> None:
-    demo = REPO_ROOT / "docs" / "web-demo" / "index.html"
-    assert demo.is_file()
-    txt = demo.read_text(encoding="utf-8")
-    urls = re.findall(r"https?://[^\s\"'<>]+", txt)
-    assert all(u == "http://www.w3.org/2000/svg" for u in urls), f"External URLs found: {urls}"
-
-    demo_readme = (REPO_ROOT / "docs" / "web-demo" / "README.md").read_text(encoding="utf-8")
-    assert "NOT enabled" in demo_readme
-
     for rel in (
         "README.md",
         "README_zh.md",

@@ -1,4 +1,4 @@
-"""Registry and dispatcher for all 62 pre-flight RF-Bounds theoretical feasibility rules."""
+"""Registry and dispatcher for all 40 pre-flight RF-Bounds theoretical feasibility rules."""
 
 from __future__ import annotations
 
@@ -8,14 +8,6 @@ from typing import Any
 from rfauto_contract.bounds.active_two_port import ActiveTwoPortRule
 from rfauto_contract.bounds.adc_enob import AdcEnobJitterRule
 from rfauto_contract.bounds.aperture_array import ApertureArrayRule
-from rfauto_contract.bounds.array_mimo_ruze import (
-    ArrayScanBlindnessFloquetRule,
-    HannanElementGainRule,
-    MimoEcc3dPatternRule,
-    MimoMegTrpConservationRule,
-    RuzeSurfaceErrorLossRule,
-    WheelerGratingLobeRule,
-)
 from rfauto_contract.bounds.balun_cmrr import BalunCmrrRule
 from rfauto_contract.bounds.bode_fano import BodeFanoCanonicalRule
 from rfauto_contract.bounds.bondwire_via import BondwireViaInductanceRule
@@ -24,22 +16,8 @@ from rfauto_contract.bounds.chu_harrington import ChuHarringtonRule
 from rfauto_contract.bounds.coax_te11 import CoaxTe11CutoffRule
 from rfauto_contract.bounds.cohn_loss import CohnFilterLossRule
 from rfauto_contract.bounds.coupler_conservation import CouplerConservationRule
-from rfauto_contract.bounds.cryo_quantum import (
-    CryoReadoutPowerBudgetRule,
-    QuantumCavesNoiseLimitRule,
-    QuantumCriticalPhotonRule,
-    QuantumDispersiveChiRule,
-    QuantumPurcellT1Rule,
-)
 from rfauto_contract.bounds.diff_skew import DiffSkewModeConversionRule
 from rfauto_contract.bounds.doherty_backoff import DohertyBackoffEfficiencyRule
-from rfauto_contract.bounds.emc_esd import (
-    EmcApertureSlotShieldingRule,
-    EmcCommonModeCurrentRule,
-    EmcConductedLisnRule,
-    EmcRadiatedEmissionRule,
-    EsdMetallicEnclosureSeRule,
-)
 from rfauto_contract.bounds.evm_floor import EvmSnrPhaseNoiseRule
 from rfauto_contract.bounds.far_field import AntennaFarFieldDistanceRule
 from rfauto_contract.bounds.filter_order import HarmonicFilterOrderRule
@@ -57,14 +35,6 @@ from rfauto_contract.bounds.nevanlinna_pick import NevanlinnaPickRule
 from rfauto_contract.bounds.noise_circles import NoiseCirclesMatchRule
 from rfauto_contract.bounds.p1db_iip3 import P1dbIip3CubicRule
 from rfauto_contract.bounds.pa_efficiency import PaEfficiencyRule
-from rfauto_contract.bounds.pa_phase_isac import (
-    ChireixOutphasingRule,
-    HajimiriLeeIsfRule,
-    IsacAngleSensingCommRule,
-    PaFiniteKneeRule,
-    PllIntegratedJitterRule,
-    RadarIsacRangeDopplerCrlbRule,
-)
 from rfauto_contract.bounds.pa_thermal import PaThermalJunctionRule
 from rfauto_contract.bounds.phase_noise_jitter import PhaseNoiseLeesonJitterRule
 from rfauto_contract.bounds.power_breakdown import PowerHandlingBreakdownRule
@@ -155,7 +125,7 @@ class BoundRegistry:
 
 
 def create_default_bound_registry() -> BoundRegistry:
-    """Create a BoundRegistry pre-populated with all 62 built-in RF-Bounds rules."""
+    """Create a BoundRegistry pre-populated with all 40 built-in RF-Bounds rules."""
     registry = BoundRegistry()
     registry.register(LosslessReciprocal3PortRule(), "lossless_3port", "three_port_axiom")
     registry.register(BodeFanoCanonicalRule(), "bode_fano")
@@ -198,30 +168,4 @@ def create_default_bound_registry() -> BoundRegistry:
     registry.register(ThermalMdsSensitivityRule(), "mds", "rx_sensitivity")
     registry.register(EvmSnrPhaseNoiseRule(), "evm_floor", "evm_snr")
     registry.register(P1dbIip3CubicRule(), "p1db_iip3", "cubic_ip3")
-    # v1.8.0 (W9) additions (B41-B46)
-    registry.register(HannanElementGainRule(), "hannan_gain", "hannan_element_gain")
-    registry.register(WheelerGratingLobeRule(), "wheeler_scan", "grating_lobe_scan")
-    registry.register(ArrayScanBlindnessFloquetRule(), "scan_blindness", "floquet_blindness")
-    registry.register(MimoEcc3dPatternRule(), "mimo_ecc_3d", "ecc_3d")
-    registry.register(MimoMegTrpConservationRule(), "mimo_meg_trp", "trp_conservation")
-    registry.register(RuzeSurfaceErrorLossRule(), "ruze_loss", "ruze_surface_error")
-    # v1.9.0 (W10) additions (B47-B52)
-    registry.register(PaFiniteKneeRule(), "pa_finite_knee", "class_f_e_j")
-    registry.register(ChireixOutphasingRule(), "chireix", "outphasing_eff")
-    registry.register(HajimiriLeeIsfRule(), "isf_phase_noise", "hajimiri_lee")
-    registry.register(PllIntegratedJitterRule(), "pll_jitter", "jitter_fom")
-    registry.register(RadarIsacRangeDopplerCrlbRule(), "isac_crlb", "range_doppler_crlb")
-    registry.register(IsacAngleSensingCommRule(), "isac_angle", "sensing_comm_pareto")
-    # v2.1.0 (W13) additions (B53-B57)
-    registry.register(EmcRadiatedEmissionRule(), "emc_radiated", "radiated_emission")
-    registry.register(EmcConductedLisnRule(), "emc_conducted", "lisn_emission")
-    registry.register(EmcCommonModeCurrentRule(), "emc_cm_current", "cm_cable_current")
-    registry.register(EmcApertureSlotShieldingRule(), "emc_slot_se", "aperture_se")
-    registry.register(EsdMetallicEnclosureSeRule(), "esd_shielding", "schelkunoff_se")
-    # v2.2.0 (W14) additions (B58-B62)
-    registry.register(QuantumPurcellT1Rule(), "purcell_t1", "quantum_purcell")
-    registry.register(QuantumDispersiveChiRule(), "dispersive_chi", "transmon_chi")
-    registry.register(QuantumCriticalPhotonRule(), "ncrit", "critical_photon")
-    registry.register(QuantumCavesNoiseLimitRule(), "caves_limit", "quantum_noise_limit")
-    registry.register(CryoReadoutPowerBudgetRule(), "cryo_power", "readout_thermal_budget")
     return registry

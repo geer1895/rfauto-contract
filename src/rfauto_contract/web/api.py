@@ -17,10 +17,6 @@ from rfauto_contract.web.routes.contract_routes import (
     handle_post_rfpack,
 )
 from rfauto_contract.web.routes.inspect_routes import handle_post_inspect_route
-from rfauto_contract.web.routes.v5_routes import (
-    handle_post_rfpack_v3_inspect,
-    handle_post_v5_route,
-)
 
 
 def handle_api_request(
@@ -46,8 +42,6 @@ def handle_api_request(
 
     if path == "/api/rfpack":
         return handle_post_rfpack(body_bytes, content_type=content_type)
-    if path == "/api/rfpack-v3-inspect":
-        return handle_post_rfpack_v3_inspect(body_bytes, content_type=content_type)
 
     try:
         payload = json.loads(body_bytes.decode("utf-8")) if body_bytes else {}
@@ -66,9 +60,6 @@ def handle_api_request(
     if resp is not None:
         return resp
     resp = handle_post_contract_route(path, payload, ds_svc)
-    if resp is not None:
-        return resp
-    resp = handle_post_v5_route(path, payload)
     if resp is not None:
         return resp
 

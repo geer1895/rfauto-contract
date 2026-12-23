@@ -1,27 +1,28 @@
 # `AGENTS.md` — Rapid-Start Handbook for AI Coding Agents
 
-Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` forensic judge (`rfauto-contract`, CLI alias `rf-contract`, `v3.0.0`). Part of the decoupled **RFAuto** ecosystem; 100% standalone.
+Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` forensic judge (`rfauto-contract`, CLI alias `rf-contract`, `v1.0.0`). Part of the decoupled **RFAuto** ecosystem; 100% standalone.
 
 ## Task → Command Decision Table
 
 | Task | Exact Command |
 | :--- | :--- |
-| Instant health check on any `.sNp` / `.ts` file (no YAML needed) | `rfauto-contract diagnose <file.sNp> --origin vna_measurement --json` |
+| Instant health check on any `.sNp` / `.ts` / `.cti` / `.mdf` file (no YAML needed) | `rfauto-contract diagnose <file> --origin vna_measurement --json` |
+| IEEE Std 370 fixture & de-embedding quality forensics | `rfauto-contract fixture <file> --mode 2x-thru --json` |
 | Parallel batch audit across a folder (SHA-256 cached) | `rfauto-contract batch-diagnose <dir> --workers 4 --out rf_reports/batch.json` |
 | Generate starter `rf-contract.yaml` in 5 seconds | `rfauto-contract inspect <file.sNp> --init -o rf_reports/contract.yaml` |
 | Pre-flight physics bounds check (no `.sNp` required) | `rfauto-contract bounds <file.yaml> --json` |
 | Full contract check (bounds + forensics + masks + corners + diff) | `rfauto-contract check <file.yaml> --format cli,json,markdown --out-dir rf_reports/` |
 | Compare two solver exports with port-delay arbitration | `rfauto-contract diff <base.sNp> <cand.sNp> --markdown` |
 | Launch local zero-CDN Web Workbench (`zh`/`en`, dark/light) | `rfauto-contract web --host 127.0.0.1 --port 8765` |
-| Pre-flight feasibility radar map (4 canonical bounds) | `rfauto-contract feasibility --f-ghz 3.5 --bw-frac 0.06 --out rf_reports/feas.json --html rf_reports/feas.html` |
-| Validate & inspect neutral `.rfpack.zip` bundle | `rfauto-contract rfpack-inspect bundle.rfpack.zip --json --html rf_reports/proof.html` |
+| Pre-flight feasibility radar map (4 coupled canonical bounds) | `rfauto-contract feasibility --f-ghz 3.5 --bw-frac 0.06 --out rf_reports/feas.json --html rf_reports/feas.html` |
+| Validate & inspect neutral `.rfpack.zip` bundle | `rfauto-contract rfpack-inspect bundle.rfpack.zip --json --html rf_reports/report.html` |
 | Evaluate cascaded RF link budget (Gain/NF/IIP3/SFDR/MDS/EVM/ADC) | `rfauto-contract budget link.yaml --markdown --html rf_reports/budget.html --emit-contracts-dir rf_reports/stages/` |
-| SI/PI transient eye-diagram & channel signoff (`.s2p`/`.s4p`/`.subckt`) | `rfauto-contract si-pi channel.s4p --bit-rate-gbps 112 --modulation pam4 --json` |
-| PDN target impedance & anti-resonance signoff | `rfauto-contract pdn pdn.s2p --vdd-v 1.0 --delta-i-max-a 10 --json` |
+| SI/PI transient eye & simplified analytical COM/ERL signoff (`.s2p`/`.s4p`/`.subckt`) | `rfauto-contract si-pi channel.s4p --bit-rate-gbps 112 --modulation pam4 --json` |
+| PDN target impedance & anti-resonance signoff (`.s1p`/`.s2p`) | `rfauto-contract pdn pdn.s2p --vdd-v 1.0 --delta-i-max-a 10 --json` |
 | Mixer spurious planning (interval arithmetic) | `rfauto-contract spurious --f-rf-min-ghz 2.4 --f-rf-max-ghz 2.5 --f-if-min-ghz 0.4 --f-if-max-ghz 0.45 --json` |
 | Referee self-test (6 positive/negative physics controls) | `rfauto-contract self-test` |
 
-Other utilities: `rfauto-contract rules --json` (`62` bounds, `26` metrics), `rfauto-contract schema --out schema.json`, `rfauto-contract lock <file.yaml>`, `rfauto-contract validate-suite benchmarks/suite_v1 --strict`, `rfauto-contract version`.
+Other utilities: `rfauto-contract rules --json` (`40` bounds = `6` `.sNp` data-driven + `34` analytical pre-flight, `26` metrics), `rfauto-contract schema --out schema.json`, `rfauto-contract lock <file.yaml>`, `rfauto-contract validate-suite benchmarks/suite_v1 --strict`, `rfauto-contract version`.
 
 ## Exit Code Contract
 
@@ -39,31 +40,31 @@ Other utilities: `rfauto-contract rules --json` (`62` bounds, `26` metrics), `rf
 from rfauto_contract.dsl import Contract
 report = Contract("Filter Check").passive(2).verify("path/to/filter.s2p")
 
-# 2. Direct in-memory diagnosis (returns ContractReport)
+# 2. Direct in-memory diagnosis (supports .sNp, .ts, .cti, .mdf, TS 2.1 mixed-mode)
 from rfauto_contract.io.touchstone import load_touchstone
 from rfauto_contract.services.diagnosis import diagnose_network
 diag = diagnose_network(load_touchstone("path/to/file.s2p"), origin="em_simulation")
 
 # 3. Direct read-only MCP tool functions (no MCP SDK needed)
 from rfauto_contract.integrations.mcp_server import (
-    rf_check_bounds, rf_check_contract, rf_audit_sparam, rf_diff_sparams,
+    rf_check_bounds, rf_check_contract, rf_audit_sparam, rf_diff_sparams, rf_audit_fixture,
 )
 ```
 
-## Optional Read-Only MCP Server (12 Tools + 2 Resources)
+## Optional Read-Only MCP Server (13 Tools + 2 Resources)
 
-Install with `pip install -e ".[mcp]"` (GitHub-only, no PyPI; or `git+https://github.com/geer1895/rfauto-contract.git@v3.0.0`), then run via stdio:
+Install with `pip install -e ".[mcp]"` (GitHub-only, no PyPI; or `git+https://github.com/geer1895/rfauto-contract.git@v1.0.0`), then run via stdio:
 
 ```bash
 python -c "from rfauto_contract.integrations.mcp_server import run_stdio_server; run_stdio_server()"
 ```
 
-Tools: `rf_check_bounds`, `rf_check_contract`, `rf_audit_sparam`, `rf_diff_sparams`, `rf_calc_link_budget`, `rf_check_feasibility`, `rf_inspect_rfpack`, `rf_batch_diagnose`, `rf_check_corners`, `rf_synthesize_l_match`, `rf_audit_si_pi_channel`, `rf_audit_pdn_signoff`.
+Tools: `rf_check_bounds`, `rf_check_contract`, `rf_audit_sparam`, `rf_diff_sparams`, `rf_calc_link_budget`, `rf_check_feasibility`, `rf_inspect_rfpack`, `rf_batch_diagnose`, `rf_check_corners`, `rf_synthesize_l_match`, `rf_audit_si_pi_channel`, `rf_audit_pdn_signoff`, `rf_audit_fixture`.
 Resources: `rfauto-contract://catalog/bounds`, `rfauto-contract://catalog/metrics`.
 
 ## 5 Non-Negotiable Rules
 
-1. **Never mutate source `.sNp` files** and never silently apply "passivity enforcement" to hide bad simulations or calibration errors.
+1. **Never mutate source `.sNp`/`.cti`/`.mdf` files** and never silently apply "passivity enforcement" to hide bad simulations or calibration errors.
 2. **Never invent missing preconditions** when a rule returns `OUT_OF_SCOPE` — report the abstention honestly or ask the user for the physical assumption (e.g., `ground_plane_mode`, `mu_static`, `passive_lti_matching`).
 3. **Never name output or cache folders `contract/`** — shell cleanups like `rm -rf contract` can delete them. Use `rf_reports/` and `.rfauto_contract_cache/`.
 4. **Never add `import rfauto`** inside `src/rfauto_contract/` (zero-coupling boundary) and **never add external CDN URLs** to `src/rfauto_contract/web/static/` or `reporters/html_singlefile.py`.
@@ -74,7 +75,7 @@ Resources: `rfauto-contract://catalog/bounds`, `rfauto-contract://catalog/metric
 - Machine-readable repo index for LLMs/Agents: [`llms.txt`](llms.txt)
 - Illustrated high-level architecture overview: [`docs/TECHNICAL_OVERVIEW.md`](docs/TECHNICAL_OVERVIEW.md) · [`docs/TECHNICAL_OVERVIEW_zh.md`](docs/TECHNICAL_OVERVIEW_zh.md)
 - Deep skill instructions & rule tables: [`skills/rfauto-contract/SKILL.md`](skills/rfauto-contract/SKILL.md) (mirrored at `.agents/skills/rfauto-contract/`)
-- Exact physics tiers, assumptions & blind spots (B1–B62): [`docs/FIDELITY.md`](docs/FIDELITY.md)
+- Exact physics tiers, assumptions & blind spots (B1–B40): [`docs/FIDELITY.md`](docs/FIDELITY.md)
 - Hands-on walkthroughs: [`docs/TUTORIAL.md`](docs/TUTORIAL.md) · [`docs/TUTORIAL_zh.md`](docs/TUTORIAL_zh.md)
 - Composite GitHub Action guide: [`docs/GITHUB_ACTION.md`](docs/GITHUB_ACTION.md)
 - Ecosystem documentation standard: [`docs/DOCS_SPEC.md`](docs/DOCS_SPEC.md)

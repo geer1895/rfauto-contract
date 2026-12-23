@@ -23,18 +23,6 @@ from rfauto_contract.core.enums import CheckStatus
 from rfauto_contract.core.models import ContractSpec
 from rfauto_contract.core.units import linear_power_to_db
 from rfauto_contract.reporters.design_tokens import render_theme_css
-from rfauto_contract.services.broadband_synthesis import (
-    prove_feasibility_formal as prove_feasibility_formal,
-)
-from rfauto_contract.services.broadband_synthesis import (
-    synthesize_brune_darlington as synthesize_brune_darlington,
-)
-from rfauto_contract.services.broadband_synthesis import (
-    synthesize_srft_equalizer as synthesize_srft_equalizer,
-)
-from rfauto_contract.services.broadband_synthesis import (
-    verify_formal_proof_certificate as verify_formal_proof_certificate,
-)
 from rfauto_contract.services.presets import BOUND_PRESETS
 
 _REF_LNA_NF_DB = 1.0
@@ -213,7 +201,7 @@ def compute_feasibility_polytope(
     prior_points: list[dict[str, Any]] | None = None,
     spec_targets: dict[str, Any] | list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Synthesize a certified inner feasibility polytope & Chebyshev ball across all 62 bounds."""
+    """Synthesize a certified inner feasibility polytope & Chebyshev ball (4 coupled bounds)."""
     if not math.isfinite(f_ghz) or f_ghz <= 0.0:
         raise ValueError(f"f_ghz must be finite and > 0, got {f_ghz!r}")
     if not math.isfinite(bw_frac) or not (0.0 < bw_frac < 1.5):
@@ -428,18 +416,24 @@ def compute_feasibility_polytope(
             "vertices": verified_verts,
         }
 
-    # Evaluate all 62 catalog RF-Bounds honestly (preserving OUT_OF_SCOPE abstentions).
+    # Note: honest canonical polytope verification checks the 4 nonlinear constraints
+    # actually coupled into the half-space model (Bode-Fano, Chu-Harrington, Cohn, loss_budget).
+    # It does NOT run default presets for unrelated rules and pretend they were verified.
     reg = create_default_bound_registry()
+    canonical_coupled = [
+        "bounds.bode_fano_canonical",
+        "bounds.chu_harrington",
+        "bounds.cohn_filter_loss",
+        "bounds.friis_noise",
+    ]
     status_counts = {"PASS": 0, "WARN": 0, "FAIL": 0, "OUT_OF_SCOPE": 0}
     evaluated_ids: list[str] = []
-    for rid in reg.list_rule_ids():
+    for rid in canonical_coupled:
         rule = reg.get(rid)
         if rule is None:
             continue
         short_key = rid.removeprefix("bounds.")
-        p_dev, p_cfg = BOUND_PRESETS.get(
-            short_key, ({"passive": True, "reciprocal": True, "num_ports": 2}, {})
-        )
+        p_dev, p_cfg = BOUND_PRESETS[short_key]
         cfg = dict(p_cfg)
         if short_key == "bode_fano_canonical":
             cfg.update(
@@ -451,6 +445,8 @@ def compute_feasibility_polytope(
             )
         elif short_key == "cohn_filter_loss":
             cfg.update({"fbw": center_dict["fbw"], "qu": qu_ref})
+        elif short_key == "friis_noise":
+            cfg.update({"target_system_nf_db": max(2.0, center_dict["il_db"] + 1.5)})
         spec_obj = ContractSpec.model_validate(
             {
                 "schema_version": "0.1",
@@ -905,7 +901,7 @@ def render_feasibility_html(data: dict[str, Any]) -> str:
         poly_card = (
             '<div class="card"><div class="head">'
             '<h2 data-i18n="poly_t">认证可行域多胞体切片与 Chebyshev 球</h2>'
-            f'<span class="prov">62-bound FP={esc(str(bv.get("false_positive_count", 0)))} '
+            f'<span class="prov">4-bound FP={esc(str(bv.get("false_positive_count", 0)))} '
             f'· r_norm={esc(str(cb.get("radius_normalized", 0)))}</span></div>'
             '<div class="body" style="display:grid;grid-template-columns:'
             'repeat(auto-fit,minmax(260px,1fr));gap:12px">'

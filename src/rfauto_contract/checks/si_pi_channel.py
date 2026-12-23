@@ -1,8 +1,10 @@
-"""Read-only SI/PI transient eye-diagram & channel signoff contract.
+"""Read-only SI/PI transient eye-diagram & simplified analytical COM/ERL signoff.
 
 Supports 2-port single-ended and 4-port differential Touchstone networks (.s2p/.s4p)
 plus read-only parsing of passive SPICE ``.subckt`` macromodels (both ``LAPLACE``
 controlled sources and passive Foster RLGC R/L/C/G networks via exact nodal MNA).
+Note: the COM and ERL figures emitted here are simplified analytical approximations
+inspired by IEEE 802.3ck/dj (not a full standards-certified COM/ERL simulator).
 Never mutates source files and never applies silent passivity enforcement.
 """
 
@@ -282,8 +284,7 @@ class SiPiChannelSpec(BaseModel):
     prbs_bits: int = Field(default=255, ge=31, le=2047)
     seed: int = 42
     samples_per_ui: int = Field(default=32, ge=8, le=128)
-    ami_file: str | None = None
-    # Wave W16 (C-240CT-1): optional joint EQ optimization & multi-aggressor crosstalk limits
+    # Optional joint EQ optimization & multi-aggressor crosstalk limits
     optimize_eq: bool = False
     ctle_grid_db: list[float] | None = None
     ffe_pre1_grid: list[float] | None = None
@@ -291,137 +292,6 @@ class SiPiChannelSpec(BaseModel):
     dfe_tap_limits_v: list[float] | None = None
     max_icn_total_mv: float | None = Field(default=None, ge=0.0)
     min_icr_nyq_db: float | None = None
-
-
-def _tokenize_sexpr(text: str) -> list[str]:
-    """Tokenize an IBIS-AMI S-expression without invoking eval/exec/binary loading."""
-    tokens: list[str] = []
-    i = 0
-    n = len(text)
-    while i < n:
-        ch = text[i]
-        if ch.isspace():
-            i += 1
-            continue
-        if ch == "|":
-            # IBIS-AMI comment line until newline.
-            nl = text.find("\n", i)
-            i = n if nl == -1 else nl + 1
-            continue
-        if ch in ("(", ")"):
-            tokens.append(ch)
-            i += 1
-            continue
-        if ch == '"':
-            j = i + 1
-            buf: list[str] = []
-            while j < n and text[j] != '"':
-                if text[j] == "\\" and j + 1 < n:
-                    j += 1
-                buf.append(text[j])
-                j += 1
-            if j >= n:
-                raise ValueError("Unterminated string literal in IBIS-AMI .ami file.")
-            tokens.append('"' + "".join(buf) + '"')
-            i = j + 1
-            continue
-        j = i
-        while j < n and not text[j].isspace() and text[j] not in ("(", ")", "|"):
-            j += 1
-        tokens.append(text[i:j])
-        i = j
-    return tokens
-
-
-def _coerce_ami_scalar(tok: str) -> Any:
-    if len(tok) >= 2 and tok[0] == '"' and tok[-1] == '"':
-        return tok[1:-1]
-    low = tok.lower()
-    if low == "true":
-        return True
-    if low == "false":
-        return False
-    try:
-        if any(c in tok for c in (".", "e", "E")):
-            val = float(tok)
-            if not math.isfinite(val):
-                raise ValueError(f"Non-finite numeric value in .ami: {tok!r}")
-            return val
-        return int(tok)
-    except ValueError:
-        return tok
-
-
-def parse_ibis_ami_text(text: str, *, max_depth: int = 64) -> dict[str, Any]:
-    """Pure static read-only IBIS-AMI S-expression parser (zero DLL/.so, zero eval)."""
-    if not isinstance(text, str) or not text.strip():
-        raise ValueError("Empty IBIS-AMI .ami text.")
-    tokens = _tokenize_sexpr(text)
-    if not tokens or tokens[0] != "(":
-        raise ValueError("IBIS-AMI .ami must start with '(' S-expression.")
-
-    pos = 0
-
-    def _parse_node(depth: int) -> Any:
-        nonlocal pos
-        if depth > max_depth:
-            raise ValueError(f"IBIS-AMI nesting depth exceeds limit {max_depth}.")
-        if pos >= len(tokens):
-            raise ValueError("Unexpected end of IBIS-AMI .ami input.")
-        tok = tokens[pos]
-        if tok == "(":
-            pos += 1
-            items: list[Any] = []
-            while pos < len(tokens) and tokens[pos] != ")":
-                items.append(_parse_node(depth + 1))
-            if pos >= len(tokens) or tokens[pos] != ")":
-                raise ValueError("Unbalanced '(' in IBIS-AMI .ami file.")
-            pos += 1
-            return items
-        if tok == ")":
-            raise ValueError("Unexpected ')' in IBIS-AMI .ami file.")
-        pos += 1
-        return _coerce_ami_scalar(tok)
-
-    root = _parse_node(0)
-    if pos != len(tokens):
-        raise ValueError("Trailing tokens after root S-expression in IBIS-AMI .ami file.")
-    if not isinstance(root, list) or not root or not isinstance(root[0], str):
-        raise ValueError("Invalid IBIS-AMI root node; expected (ModelName ...).")
-
-    def _tree_to_dict(nodes: list[Any]) -> dict[str, Any]:
-        out: dict[str, Any] = {}
-        for item in nodes:
-            if not isinstance(item, list) or not item:
-                continue
-            key = str(item[0])
-            rest = item[1:]
-            if rest and all(isinstance(r, list) for r in rest):
-                out[key] = _tree_to_dict(rest)
-            elif len(rest) == 1:
-                out[key] = rest[0]
-            else:
-                out[key] = rest
-        return out
-
-    parsed: dict[str, Any] = {
-        "schema_version": "1.0",
-        "model_name": root[0],
-        "sections": _tree_to_dict(root[1:]),
-        "static_only": True,
-    }
-    json.dumps(parsed, allow_nan=False)
-    return parsed
-
-
-def parse_ibis_ami_file(path: str | Path, *, max_depth: int = 64) -> dict[str, Any]:
-    """Read-only parse of an IBIS-AMI ``.ami`` file (never loads companion .dll/.so)."""
-    src = Path(path)
-    if not src.is_file():
-        raise FileNotFoundError(f"IBIS-AMI file not found: {src}")
-    parsed = parse_ibis_ami_text(src.read_text(encoding="utf-8"), max_depth=max_depth)
-    parsed["source_name"] = src.name
-    return parsed
 
 
 def compute_effective_return_loss_db(
@@ -434,7 +304,7 @@ def compute_effective_return_loss_db(
     n_ui_gate: int = 60,
     samples_per_ui: int = 32,
 ) -> float:
-    """Deterministic IEEE 802.3ck-inspired Effective Return Loss (ERL, dB)."""
+    """Simplified analytical Effective Return Loss (ERL, dB) approximation."""
     if freqs_hz.size < 4 or baud_rate_gbaud <= 0.0:
         return 0.0
     ui_s = 1.0 / (baud_rate_gbaud * 1e9)
@@ -901,10 +771,6 @@ def evaluate_si_pi_channel(
             },
         )
 
-    ami_meta: dict[str, Any] | None = None
-    if cfg.ami_file is not None:
-        ami_meta = parse_ibis_ami_file(cfg.ami_file)
-
     h_raw, s_refl, rl_nyq_db, scd21_nyq_db, mode_label = _extract_channel_transfer(net, cfg)
     erl_db = compute_effective_return_loss_db(
         net.freq_hz,
@@ -1193,10 +1059,10 @@ def evaluate_si_pi_channel(
         "optimal_dfe_taps_mv": eq_opt_info["optimal_dfe_taps_mv"] if eq_opt_info else None,
         "eq_gain_com_db": eq_opt_info["eq_gain_com_db"] if eq_opt_info else None,
         "eq_gain_eye_mv": eq_opt_info["eq_gain_eye_mv"] if eq_opt_info else None,
-        "ami_metadata": ami_meta,
         "prbs_bits": cfg.prbs_bits,
         "seed": cfg.seed,
         "derived": True,
+        "approximation": "simplified_analytical_com_erl",
     }
     json.dumps(details, allow_nan=False)
     return CheckResult(
@@ -1208,7 +1074,10 @@ def evaluate_si_pi_channel(
         limit=cfg.min_eye_height_mv,
         margin=round(margin_mv, 3),
         units="mV",
-        provenance="SI/PI causal pulse response + IEEE 802.3ck/dj COM/ERL + PRBS eye signoff.",
+        provenance=(
+            "SI/PI causal pulse response + simplified analytical COM/ERL approximation "
+            "+ PRBS eye signoff."
+        ),
         message=(
             f"SI/PI {mode_label} {cfg.modulation.upper()} @ {cfg.bit_rate_gbps:g} Gbps: "
             f"eye={eye_height_mv:.1f} mV / {eye_width_ui:.2f} UI, "

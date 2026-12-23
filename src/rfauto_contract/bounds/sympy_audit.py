@@ -1,4 +1,4 @@
-"""Unified machine-auditable SymPy proof catalog & runner for all 62 RF-Bounds (B1-B62).
+"""Unified machine-auditable SymPy proof catalog & runner for all 40 RF-Bounds (B1-B40).
 
 Lazily imports ``sympy`` inside ``run_b1_b62_sympy_audit()`` so core runtime imports stay light.
 """
@@ -11,7 +11,7 @@ from typing import Any
 from rfauto_contract.bounds.registry import create_default_bound_registry
 from rfauto_contract.services.presets import SYSTEM_KEYS
 
-# Exact 1:1 mapping in canonical registration order (B1..B62: 52 core_rf + 10 rf_system).
+# Exact 1:1 mapping in canonical registration order (B1..B40: 30 core_rf + 10 rf_system).
 BOUNDS_AUDIT_CATALOG: tuple[dict[str, str], ...] = (
     {
         "b_code": "B1",
@@ -413,226 +413,6 @@ BOUNDS_AUDIT_CATALOG: tuple[dict[str, str], ...] = (
         "sympy_proof_id": "sym_b40_cubic_iip3_minus_ip1db",
         "reference_citation": "Razavi §2.3: memoryless cubic IIP3-IP1dB = 9.636 dB.",
     },
-    {
-        "b_code": "B41",
-        "rule_id": "bounds.hannan_element_gain_limit",
-        "short_key": "hannan_element_gain_limit",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 2",
-        "sympy_proof_id": "sym_b41_hannan_cos_scan",
-        "reference_citation": "Hannan (1964, IEEE TAP): G_elem <= (4pi*A/lambda^2)*cos(theta).",
-    },
-    {
-        "b_code": "B42",
-        "rule_id": "bounds.wheeler_grating_lobe_scan_limit",
-        "short_key": "wheeler_grating_lobe_scan_limit",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 2",
-        "sympy_proof_id": "sym_b42_wheeler_spacing",
-        "reference_citation": "Mailloux Ch. 1: d_max = lambda/(1 + |sin(theta_max)|).",
-    },
-    {
-        "b_code": "B43",
-        "rule_id": "bounds.array_scan_blindness_floquet",
-        "short_key": "array_scan_blindness_floquet",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 2",
-        "sympy_proof_id": "sym_b43_floquet_tm0_dispersion",
-        "reference_citation": "Pozar (1984): grounded-slab TM0 surface-wave blindness.",
-    },
-    {
-        "b_code": "B44",
-        "rule_id": "bounds.mimo_ecc_3d_pattern",
-        "short_key": "mimo_ecc_3d_pattern",
-        "pack": "core_rf",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1/2",
-        "sympy_proof_id": "sym_b44_ecc_cauchy_schwarz",
-        "reference_citation": "Vaughan & Andersen (1987): 0 <= rho_e <= 1.",
-    },
-    {
-        "b_code": "B45",
-        "rule_id": "bounds.mimo_meg_trp_conservation",
-        "short_key": "mimo_meg_trp_conservation",
-        "pack": "core_rf",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1",
-        "sympy_proof_id": "sym_b45_passive_trp_conservation",
-        "reference_citation": "Energy conservation: passive TRP <= P_in.",
-    },
-    {
-        "b_code": "B46",
-        "rule_id": "bounds.ruze_surface_error_loss",
-        "short_key": "ruze_surface_error_loss",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 2",
-        "sympy_proof_id": "sym_b46_ruze_constant_685",
-        "reference_citation": "Ruze (1966): -10*log10(e)*(4*pi*sigma/lambda)^2.",
-    },
-    {
-        "b_code": "B47",
-        "rule_id": "bounds.pa_finite_knee_class_f_e_j",
-        "short_key": "pa_finite_knee_class_f_e_j",
-        "pack": "core_rf",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1/2",
-        "sympy_proof_id": "sym_b47_finite_knee_class_f",
-        "reference_citation": "Raab (2001) / Cripps (2009): finite-knee PA ceiling.",
-    },
-    {
-        "b_code": "B48",
-        "rule_id": "bounds.chireix_outphasing_efficiency",
-        "short_key": "chireix_outphasing_efficiency",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 2",
-        "sympy_proof_id": "sym_b48_chireix_peak_eta",
-        "reference_citation": "Chireix (1935): outphasing efficiency vs OBO & theta_c.",
-    },
-    {
-        "b_code": "B49",
-        "rule_id": "bounds.hajimiri_lee_isf_phase_noise",
-        "short_key": "hajimiri_lee_isf_phase_noise",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 2",
-        "sympy_proof_id": "sym_b49_hajimiri_lee_1f2",
-        "reference_citation": "Hajimiri & Lee (1998, IEEE JSSC): LTV ISF phase noise.",
-    },
-    {
-        "b_code": "B50",
-        "rule_id": "bounds.pll_integrated_jitter_bound",
-        "short_key": "pll_integrated_jitter_bound",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 2",
-        "sympy_proof_id": "sym_b50_pll_jitter_parseval",
-        "reference_citation": "Gardner (2005): RMS jitter from integrated SSB PN.",
-    },
-    {
-        "b_code": "B51",
-        "rule_id": "bounds.radar_isac_range_doppler_crlb",
-        "short_key": "radar_isac_range_doppler_crlb",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 2",
-        "sympy_proof_id": "sym_b51_radar_range_crlb",
-        "reference_citation": "Richards (2014): flat-spectrum range/Doppler CRLB.",
-    },
-    {
-        "b_code": "B52",
-        "rule_id": "bounds.isac_angle_sensing_comm_tradeoff",
-        "short_key": "isac_angle_sensing_comm_tradeoff",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 2",
-        "sympy_proof_id": "sym_b52_ula_angle_crlb",
-        "reference_citation": "Stoica & Nehorai (1989): ULA DoA CRLB.",
-    },
-    {
-        "b_code": "B53",
-        "rule_id": "bounds.emc_radiated_emission_dipole",
-        "short_key": "emc_radiated_emission_dipole",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 1/2",
-        "sympy_proof_id": "sym_b53_small_loop_dipole_far_field",
-        "reference_citation": "Paul, Introduction to EMC / Ott: loop & dipole E-field.",
-    },
-    {
-        "b_code": "B54",
-        "rule_id": "bounds.emc_conducted_lisn_emission",
-        "short_key": "emc_conducted_lisn_emission",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 1/2",
-        "sympy_proof_id": "sym_b54_lisn_conducted_voltage",
-        "reference_citation": "Paul, Introduction to EMC: LISN conducted voltage.",
-    },
-    {
-        "b_code": "B55",
-        "rule_id": "bounds.emc_common_mode_cable_current",
-        "short_key": "emc_common_mode_cable_current",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 1/2",
-        "sympy_proof_id": "sym_b55_cm_cable_current_inversion",
-        "reference_citation": "Paul, Introduction to EMC: CM cable current bound.",
-    },
-    {
-        "b_code": "B56",
-        "rule_id": "bounds.emc_aperture_slot_shielding",
-        "short_key": "emc_aperture_slot_shielding",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 1/2",
-        "sympy_proof_id": "sym_b56_slot_diffraction_and_wg_cutoff",
-        "reference_citation": "Ott, EMC Engineering: slot diffraction & cutoff SE.",
-    },
-    {
-        "b_code": "B57",
-        "rule_id": "bounds.esd_metallic_enclosure_se",
-        "short_key": "esd_metallic_enclosure_se",
-        "pack": "core_rf",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1/2",
-        "sympy_proof_id": "sym_b57_schelkunoff_rab",
-        "reference_citation": "Schelkunoff (1943): metallic shield SE = R + A + B.",
-    },
-    {
-        "b_code": "B58",
-        "rule_id": "bounds.quantum_purcell_t1_limit",
-        "short_key": "quantum_purcell_t1_limit",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 1/2",
-        "sympy_proof_id": "sym_b58_purcell_t1_rate",
-        "reference_citation": "Purcell (1946) / Koch et al. (2007): T1_P limit.",
-    },
-    {
-        "b_code": "B59",
-        "rule_id": "bounds.quantum_dispersive_chi_bound",
-        "short_key": "quantum_dispersive_chi_bound",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 1/2",
-        "sympy_proof_id": "sym_b59_koch_dispersive_chi_positive_sign",
-        "reference_citation": "Koch et al. (2007, PRA 76 042319 Eq. 3.12): +g^2*a/(D*(D+a)).",
-    },
-    {
-        "b_code": "B60",
-        "rule_id": "bounds.quantum_critical_photon_ncrit",
-        "short_key": "quantum_critical_photon_ncrit",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 1/2",
-        "sympy_proof_id": "sym_b60_critical_photon_ncrit",
-        "reference_citation": "Blais et al. (2004, PRA 69 062320): n_crit = D^2/(4*g^2).",
-    },
-    {
-        "b_code": "B61",
-        "rule_id": "bounds.quantum_caves_noise_limit",
-        "short_key": "quantum_caves_noise_limit",
-        "pack": "core_rf",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1",
-        "sympy_proof_id": "sym_b61_caves_quantum_noise_floor",
-        "reference_citation": "Caves (1982, PRD 26 1817): T_n >= hf/(2k_B)*(1 - 1/G).",
-    },
-    {
-        "b_code": "B62",
-        "rule_id": "bounds.cryo_readout_power_budget",
-        "short_key": "cryo_readout_power_budget",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 1/2",
-        "sympy_proof_id": "sym_b62_cryo_attenuator_heat_balance",
-        "reference_citation": "Power conservation: P_diss = N*P_in*(1 - 10^(-A/10)).",
-    },
 )
 
 BOUNDS_AUDIT_BY_RULE_ID: dict[str, dict[str, str]] = {
@@ -640,19 +420,19 @@ BOUNDS_AUDIT_BY_RULE_ID: dict[str, dict[str, str]] = {
 }
 
 
-def run_b1_b62_sympy_audit() -> dict[str, Any]:
-    """Run all 62 SymPy symbolic proofs and numerical parity checks (lazy sympy import)."""
+def run_b1_b40_sympy_audit() -> dict[str, Any]:
+    """Run all 40 SymPy symbolic proofs and numerical parity checks (lazy sympy import)."""
     import sympy as sp  # type: ignore[import-untyped]
 
     reg = create_default_bound_registry()
     reg_ids = set(reg._rules.keys())
     cat_ids = {e["rule_id"] for e in BOUNDS_AUDIT_CATALOG}
-    if reg_ids != cat_ids or len(BOUNDS_AUDIT_CATALOG) != 62:
+    if reg_ids != cat_ids or len(BOUNDS_AUDIT_CATALOG) != 40:
         raise AssertionError(
             f"Audit catalog drift: missing={reg_ids - cat_ids}, extra={cat_ids - reg_ids}"
         )
 
-    # Verify domain split matches SYSTEM_KEYS exactly (52 core_rf + 10 rf_system).
+    # Verify domain split matches SYSTEM_KEYS exactly (30 core_rf + 10 rf_system).
     for e in BOUNDS_AUDIT_CATALOG:
         expected_pack = "rf_system" if e["short_key"] in SYSTEM_KEYS else "core_rf"
         if e["pack"] != expected_pack:
@@ -669,31 +449,8 @@ def run_b1_b62_sympy_audit() -> dict[str, Any]:
         "eps_r mu_r sig c0 mu0 h_p kb", positive=True
     )
 
-    from rfauto_contract.bounds.array_mimo_ruze import (
-        compute_ruze_gain_loss_db,
-        solve_tm0_surface_wave_beta_k0,
-    )
-    from rfauto_contract.bounds.cryo_quantum import (
-        compute_caves_noise_temp_min_k,
-        compute_critical_photon_ncrit,
-        compute_cryo_stage_power_w,
-        compute_purcell_t1_us,
-        compute_transmon_dispersive_chi_mhz,
-    )
-    from rfauto_contract.bounds.emc_esd import (
-        compute_aperture_slot_se_db,
-        compute_emc_radiated_e_dbuv_m,
-        compute_lisn_conducted_dbuv,
-        compute_max_common_mode_current_a,
-        compute_schelkunoff_se_db,
-    )
     from rfauto_contract.bounds.friis_noise import compute_friis_nf_db
     from rfauto_contract.bounds.p1db_iip3 import EXACT_CUBIC_IIP3_MINUS_IP1DB_DB
-    from rfauto_contract.bounds.pa_phase_isac import compute_pa_finite_knee_efficiency
-
-    eta0 = sp.sqrt(mu0 / (1 / (mu0 * c0**2)))
-    c0_v = 299_792_458.0
-    mu0_v = 4.0e-7 * math.pi
 
     def _prove_all() -> dict[str, tuple[bool, str]]:
         out: dict[str, tuple[bool, str]] = {}
@@ -869,128 +626,6 @@ def run_b1_b62_sympy_audit() -> dict[str, Any]:
         out["B40"] = (
             math.isclose(EXACT_CUBIC_IIP3_MINUS_IP1DB_DB, exact_40, abs_tol=1e-6),
             "9.636 dB",
-        )
-        # B41: Hannan cos(theta) scan factor at broadside = 1
-        h_area = 4 * sp.pi * a / (c0 / f) ** 2
-        out["B41"] = (sp.simplify(sp.cos(0) * h_area - h_area) == 0, "Hannan broadside")
-        # B42: Wheeler grating-lobe spacing = lambda/2 at 90 deg scan
-        out["B42"] = (
-            sp.simplify(c0 / (f * (1 + sp.sin(sp.pi / 2))) - c0 / (2 * f)) == 0,
-            "d=lam/2 @ 90deg",
-        )
-        # B43: Floquet TM0 air decay constant w = sqrt(v^2 - u^2) > 0
-        beta_k0 = solve_tm0_surface_wave_beta_k0(2.2e-3, 10.0e9, 10.2)
-        out["B43"] = (1.0 < beta_k0 < math.sqrt(10.2), f"TM0 beta/k0={beta_k0:.4f}")
-        # B44: MIMO ECC Cauchy-Schwarz bound 0 <= rho_e <= 1
-        out["B44"] = (sp.simplify((x * y) ** 2 / (x**2 * y**2) - 1) == 0, "Cauchy-Schwarz<=1")
-        # B45: Passive TRP <= P_in conservation
-        out["B45"] = (sp.simplify(p - p * x - p * (1 - x)) == 0, "TRP<=P_in")
-        # B46: Ruze constant 10*log10(e)*(4*pi)^2
-        ruze_c = float((10 * sp.log(sp.E, 10) * (4 * sp.pi) ** 2).evalf())
-        ruze_num = abs(compute_ruze_gain_loss_db(1.0e-3, c0_v))
-        out["B46"] = (math.isclose(ruze_num, ruze_c * 1.0e-6, rel_tol=1e-12), f"Ruze={ruze_c:.3f}")
-        # B47: Class-F 3rd-harmonic finite knee (9*pi/32)*(1 - Vk/Vdd)
-        f3 = compute_pa_finite_knee_efficiency("class_f", vk_over_vdd=0.1, harmonic_order=3)
-        f3_sym = float((sp.Rational(9, 32) * sp.pi * sp.Rational(9, 10)).evalf())
-        out["B47"] = (math.isclose(f3, f3_sym, rel_tol=1e-12), "9pi/32*(1-Vk/Vdd)")
-        # B48: Chireix peak efficiency at OBO=0, theta_c=0 equals pi/4
-        out["B48"] = (
-            sp.simplify((sp.pi / 4) * 1 / sp.sqrt(1 + 0) - sp.pi / 4) == 0,
-            "Chireix OBO=0",
-        )
-        # B49: Hajimiri-Lee 1/f^2 offset scaling
-        pn = (p / q) ** 2 / (2 * (2 * sp.pi * f) ** 2)
-        out["B49"] = (
-            sp.simplify(pn.subs(f, 10 * x) / pn.subs(f, x) - sp.Rational(1, 100)) == 0,
-            "ISF 1/f^2",
-        )
-        # B50: PLL jitter Parseval factor sqrt(2)/(2*pi*f_c)
-        pll_lhs = sp.sqrt(2 * x) / (2 * sp.pi * f)
-        pll_rhs = sp.sqrt(x) / (sp.sqrt(2) * sp.pi * f)
-        out["B50"] = (sp.simplify(pll_lhs - pll_rhs) == 0, "PLL jitter")
-        # B51: Flat-spectrum range CRLB rms bandwidth pi*B/sqrt(3)
-        beta_rms = sp.pi * b / sp.sqrt(3)
-        out["B51"] = (sp.simplify(beta_rms**2 - sp.pi**2 * b**2 / 3) == 0, "beta_rms")
-        # B52: ULA Fisher info scaling N*(N^2-1)/12
-        n_sym = sp.Integer(4)
-        out["B52"] = (
-            sp.simplify(n_sym * (n_sym**2 - 1) / sp.Integer(12) - 5) == 0,
-            "ULA N=4 Fisher=5",
-        )
-        # B53: Small-loop far-field E = pi*eta0*f^2*A*I/(c0^2*r)
-        e_l = float((eta0 * (2 * sp.pi * f / c0) ** 2 * a * p / (4 * sp.pi * r)).subs(
-            {mu0: mu0_v, c0: c0_v, f: 1.0e8, a: 1.0e-4, p: 1.0e-3, r: 3.0}
-        ).evalf())
-        out["B53"] = (
-            math.isclose(
-                compute_emc_radiated_e_dbuv_m("loop", 1.0e8, 1.0e-3, 3.0, loop_area_m2=1.0e-4),
-                20.0 * math.log10(e_l * 1.0e6),
-                abs_tol=1e-11,
-            ),
-            "loop E-field",
-        )
-        # B54: LISN conducted voltage
-        out["B54"] = (
-            math.isclose(
-                compute_lisn_conducted_dbuv(1.0e-4, z_lisn_ohm=50.0, filter_il_db=20.0),
-                20.0 * math.log10(1.0e-4 * 50.0 * 0.1 * 1.0e6),
-                abs_tol=1e-12,
-            ),
-            "V_LISN=I*Z*10^(-IL/20)",
-        )
-        # B55: CM cable current inversion (ground_plane_factor=2 -> mu0)
-        e_lim_v = 10.0 ** ((40.0 - 120.0) / 20.0)
-        out["B55"] = (
-            math.isclose(
-                compute_max_common_mode_current_a(40.0, 1.0e8, 0.5, 3.0, ground_plane_factor=2.0),
-                e_lim_v * 3.0 / (mu0_v * 1.0e8 * 0.5),
-                rel_tol=1e-12,
-            ),
-            "I_cm,max",
-        )
-        # B56: Aperture slot diffraction + waveguide-below-cutoff
-        out["B56"] = (compute_aperture_slot_se_db(1.0e9, 0.2) == 0.0, "l>=lam/2 -> 0 dB")
-        # B57: Schelkunoff R + A + B identity
-        se_tot, r_db, a_db, b_db = compute_schelkunoff_se_db(1.0e8, 1.0e-3, 3.5e7)
-        out["B57"] = (math.isclose(se_tot, r_db + a_db + b_db, rel_tol=1e-12), "SE=R+A+B")
-        # B58: Purcell T1_P = Delta^2 / (2*pi*g^2*kappa) * F_P
-        out["B58"] = (
-            math.isclose(
-                compute_purcell_t1_us(1500.0, 50.0, 2.0, filter_factor=10.0),
-                (1500.0**2) / (2.0 * math.pi * 50.0**2 * 2.0) * 10.0,
-                rel_tol=1e-12,
-            ),
-            "Purcell T1_P",
-        )
-        # B59: Koch (2007) Eq. 3.12 positive sign chi = +g^2*alpha/(Delta*(Delta+alpha))
-        chi_expr = gr**2 / dr - gr**2 / (dr + al)
-        chi_closed = gr**2 * al / (dr * (dr + al))
-        chi_val = compute_transmon_dispersive_chi_mhz(50.0, -1500.0, -250.0)
-        out["B59"] = (
-            sp.simplify(chi_expr - chi_closed) == 0
-            and math.isclose(chi_val, -0.23809523809523808, rel_tol=1e-12),
-            "Koch Eq.3.12 +g^2*a/(D*(D+a))",
-        )
-        # B60: Critical photon number n_crit = Delta^2 / (4*g^2)
-        out["B60"] = (
-            math.isclose(compute_critical_photon_ncrit(1500.0, 50.0), 225.0, rel_tol=1e-12),
-            "n_crit=D^2/(4g^2)",
-        )
-        # B61: Caves (1982) quantum noise limit
-        h_v, kb_v = 6.626_070_15e-34, 1.380_649e-23
-        tn_sym = float(((h_p * f / (2 * kb)) * (1 - 1 / g)).subs(
-            {h_p: h_v, kb: kb_v, f: 6.5e9, g: 100.0}
-        ).evalf())
-        out["B61"] = (
-            math.isclose(compute_caves_noise_temp_min_k(6.5e9, 100.0), tn_sym, rel_tol=1e-12),
-            "Caves T_n>=hf/(2kB)*(1-1/G)",
-        )
-        # B62: Cryogenic attenuator heat dissipation conservation
-        p_tot, p_rf = compute_cryo_stage_power_w(8, 1.0e-6, 20.0, p_passive_w=1.0e-6)
-        out["B62"] = (
-            math.isclose(p_rf, 8.0e-6 * 0.99, rel_tol=1e-12)
-            and math.isclose(p_tot, p_rf + 1.0e-6, rel_tol=1e-12),
-            "P_diss=N*P_in*(1-10^(-A/10))",
         )
         return out
 

@@ -82,12 +82,35 @@ def from_skrf_network(ntwk: Any, *, source_path: Path | None = None) -> NetworkD
 
 
 def load_touchstone(path: str | Path) -> NetworkData:
-    """Load a Touchstone (.sNp or v2 .ts) file via pure-NumPy fast path (lazy skrf fallback)."""
+    """Load `.sNp` / `.ts` (v1/v2/v2.1 mixed-mode), CITIFILE `.cti`, or MDIF `.mdf` read-only."""
     file_path = Path(path).resolve()
     if not file_path.exists():
         raise TouchstoneLoadError(f"Touchstone file not found: {file_path}")
     if not file_path.is_file():
         raise TouchstoneLoadError(f"Touchstone path is not a file: {file_path}")
+
+    suffix = file_path.suffix.lower()
+    if suffix == ".cti":
+        from rfauto_contract.io.citifile import load_citifile
+
+        return load_citifile(file_path)
+    if suffix == ".mdf":
+        from rfauto_contract.io.mdif import load_mdif
+
+        ds = load_mdif(file_path)
+        if not ds.blocks:
+            raise TouchstoneLoadError(f"MDIF file contains zero blocks: {file_path}")
+        return ds.blocks[0].network
+
+    # Dispatch Touchstone 2.1 / mixed-mode headers directly to touchstone21 parser.
+    try:
+        head = file_path.read_text(encoding="utf-8", errors="ignore")[:4096].lower()
+    except OSError as exc:
+        raise TouchstoneLoadError(f"Failed to read {file_path}: {exc}") from exc
+    if ("[version]" in head and "2.1" in head) or "[mixed-mode order]" in head:
+        from rfauto_contract.io.touchstone21 import load_touchstone_v21
+
+        return load_touchstone_v21(file_path)
 
     try:
         return parse_touchstone_fast(file_path)

@@ -43,17 +43,6 @@ _OPTIONAL_FILE_KEYS: tuple[str, ...] = (
     "thermal_drift",
     "calibration_profile",
     "causal_receipt",
-    # .rfpack.zip v3 unified optional payloads (§15.1, backward-compatible schema_version="1.0")
-    "formal_proof",
-    "si_pi_com",
-    "pdn_signoff",
-    "xparam_nonlinear",
-    "quantum_epr",
-    "multiphysics_stress",
-    "multipactor_margin",
-    "hil_measurement",
-    "merkle_lineage",
-    "tapeout_certificate",
 )
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 _WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:")
@@ -119,16 +108,6 @@ def export_rfpack(
     thermal_drift: Mapping[str, Any] | str | Path | None = None,
     calibration_profile: Mapping[str, Any] | str | Path | None = None,
     causal_receipt: Mapping[str, Any] | str | Path | None = None,
-    formal_proof: Mapping[str, Any] | str | Path | None = None,
-    si_pi_com: Mapping[str, Any] | str | Path | None = None,
-    pdn_signoff: Mapping[str, Any] | str | Path | None = None,
-    xparam_nonlinear: Mapping[str, Any] | str | Path | None = None,
-    quantum_epr: Mapping[str, Any] | str | Path | None = None,
-    multiphysics_stress: Mapping[str, Any] | str | Path | None = None,
-    multipactor_margin: Mapping[str, Any] | str | Path | None = None,
-    hil_measurement: Mapping[str, Any] | str | Path | None = None,
-    merkle_lineage: Mapping[str, Any] | str | Path | None = None,
-    tapeout_certificate: Mapping[str, Any] | str | Path | None = None,
     created_by: str = "rfauto-contract",
 ) -> Path:
     """Create a neutral ``.rfpack.zip`` (schema 1.0) with Touchstone SHA-256 manifest."""
@@ -155,16 +134,6 @@ def export_rfpack(
         "thermal_drift": thermal_drift,
         "calibration_profile": calibration_profile,
         "causal_receipt": causal_receipt,
-        "formal_proof": formal_proof,
-        "si_pi_com": si_pi_com,
-        "pdn_signoff": pdn_signoff,
-        "xparam_nonlinear": xparam_nonlinear,
-        "quantum_epr": quantum_epr,
-        "multiphysics_stress": multiphysics_stress,
-        "multipactor_margin": multipactor_margin,
-        "hil_measurement": hil_measurement,
-        "merkle_lineage": merkle_lineage,
-        "tapeout_certificate": tapeout_certificate,
     }
     files_map: dict[str, str] = {}
     encoded_json: dict[str, str] = {}

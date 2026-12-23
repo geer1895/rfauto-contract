@@ -19,8 +19,8 @@ I18N: dict[str, dict[str, str]] = {
     "nav_contract": {"zh": "契约", "en": "Contract"},
     # Topbar
     "search_ph": {
-        "zh": "搜索 2,580+ 样本、62 条规则、术语…",
-        "en": "Search 2,580+ files, 62 rules…",
+        "zh": "搜索 2,580+ 样本、40 条规则、术语…",
+        "en": "Search 2,580+ files, 40 rules…",
     },
     "search_empty": {"zh": "没有找到匹配项", "en": "No matching items"},
     "search_grp_ds": {"zh": "样本文件", "en": "Datasets"},
@@ -60,12 +60,12 @@ I18N: dict[str, dict[str, str]] = {
         "en": "Live passivity/reciprocity/causality LEDs, markers, and offline exports.",
     },
     "guide_s5_t": {
-        "zh": "5. 62 条物理极限与 27 条权衡曲线",
-        "en": "5. 62 Bounds & 27 Pareto Curves",
+        "zh": "5. 40 条物理极限与 27 条权衡曲线",
+        "en": "5. 40 Bounds & 27 Pareto Curves",
     },
     "guide_s5_d": {
-        "zh": "左侧检索全部 62 条规则，右侧动态绘制 Pareto 曲线与级联链路瀑布图。",
-        "en": "Browse all 62 rules with live Pareto curves and cascade waterfall plots.",
+        "zh": "左侧检索全部 40 条规则，右侧动态绘制 Pareto 曲线与级联链路瀑布图。",
+        "en": "Browse all 40 rules with live Pareto curves and cascade waterfall plots.",
     },
     "guide_s6_t": {
         "zh": "6. 2,581 样本库、YAML 契约与裁判自检",
@@ -79,11 +79,11 @@ I18N: dict[str, dict[str, str]] = {
     "home_title": {"zh": "精密射频物理契约检验台", "en": "Precision RF Contract Bench"},
     "home_desc": {
         "zh": (
-            "离线体检 Touchstone 波形、仿真前预审 62 条物理极限、"
+            "离线体检 Touchstone 波形、仿真前预审 40 条物理极限、"
             "跨求解器插值对齐、2,580+ 分层样本库与声明式 YAML 规格核验（全程只读）。"
         ),
         "en": (
-            "Offline S-parameter forensics, 62 pre-solve physics bounds, "
+            "Offline S-parameter forensics, 40 pre-solve physics bounds, "
             "cross-solver alignment, 2,580+ datasets, and declarative YAML spec checks."
         ),
     },
@@ -183,8 +183,8 @@ I18N: dict[str, dict[str, str]] = {
     # Bounds workspace
     "bounds_title": {"zh": "物理极限速算", "en": "Physics Bounds"},
     "bounds_desc": {
-        "zh": "62 条 SymPy 核验规则全部预置示例，含 27 条权衡曲线与级联链路瀑布图。",
-        "en": "62 SymPy-verified bounds, 27 live Pareto curves, and RF cascade waterfall.",
+        "zh": "40 条 SymPy 核验规则全部预置示例，含 27 条权衡曲线与级联链路瀑布图。",
+        "en": "40 SymPy-verified bounds, 27 live Pareto curves, and RF cascade waterfall.",
     },
     "bounds_search_ph": {"zh": "筛选规则…", "en": "Filter rules…"},
     "dom_all": {"zh": "全部", "en": "All"},
@@ -368,8 +368,8 @@ I18N: dict[str, dict[str, str]] = {
     "glossary_ph": {"zh": "筛选术语…", "en": "Filter terms…"},
     "foot_brand": {"zh": "rfauto · Contract", "en": "rfauto · Contract"},
     "foot_ver": {
-        "zh": "v3.0.0 · Bench Dark / Lab Paper",
-        "en": "v3.0.0 · Bench Dark / Lab Paper",
+        "zh": "v1.0.0 · Bench Dark / Lab Paper",
+        "en": "v1.0.0 · Bench Dark / Lab Paper",
     },
     "skip_main": {
         "zh": "跳至主内容",
@@ -392,11 +392,11 @@ I18N: dict[str, dict[str, str]] = {
     "guide_card_lead": {
         "zh": (
             "rfauto · Contract 是面向微波与射频工程师的只读物理契约检验台："
-            "无需安装 HFSS/ADS 即可体检 Touchstone 波形、预审 62 条物理极限与核验 YAML 规格。"
+            "无需安装 HFSS/ADS 即可体检 Touchstone 波形、预审 40 条物理极限与核验 YAML 规格。"
         ),
         "en": (
             "rfauto · Contract is a read-only RF physics contract verifier: "
-            "inspect Touchstone sweeps, screen 62 physics bounds, and verify YAML specs offline."
+            "inspect Touchstone sweeps, screen 40 physics bounds, and verify YAML specs offline."
         ),
     },
     "guide_card_s1": {
@@ -406,9 +406,9 @@ I18N: dict[str, dict[str, str]] = {
     "guide_card_s2": {
         "zh": (
             "进入「① 体检」查看记忆迹线叠加、Smith 探针、S 矩阵网格与根因建议，"
-            "或在「② 极限」预审 62 条规则。"
+            "或在「② 极限」预审 40 条规则。"
         ),
-        "en": "Open ① Inspect for memory trace, Smith probe & S-matrix, or ② Bounds for 62 rules.",
+        "en": "Open ① Inspect for memory trace, Smith probe & S-matrix, or ② Bounds for 40 rules.",
     },
     "guide_card_s3": {
         "zh": "用「③ 对比」对齐双文件残差，用「④ 契约」检索 2,580+ 样本并跑 6 项裁判自检。",
@@ -632,9 +632,9 @@ I18N: dict[str, dict[str, str]] = {
         "en": "Feasibility Polytope & Chebyshev Ball",
     },
     "poly_desc": {
-        "zh": "联合 62 条 SymPy 物理极限构建保守半空间，求解最大内接球并复核零误报。",
+        "zh": "联合 40 条 SymPy 物理极限构建保守半空间，求解最大内接球并复核零误报。",
         "en": (
-            "Synthesizes conservative half-spaces across all 62 SymPy bounds with "
+            "Synthesizes conservative half-spaces across all 40 SymPy bounds with "
             "max inscribed Chebyshev ball and zero-FP back-check."
         ),
     },
@@ -650,16 +650,16 @@ I18N: dict[str, dict[str, str]] = {
     "poly_lbl_loss": {"zh": "插损预算 (dB)", "en": "Loss Budget (dB)"},
     "poly_kpi_r": {"zh": "最大内接球半径", "en": "Chebyshev Radius"},
     "poly_kpi_hs": {"zh": "保守半空间数", "en": "Half-Spaces"},
-    "poly_kpi_bv": {"zh": "62 规则复核", "en": "62-Bound Check"},
+    "poly_kpi_bv": {"zh": "4 极限复核", "en": "4-Bound Check"},
     "poly_kpi_fp": {"zh": "误报数", "en": "False Positives"},
     "tip_polytope": {
         "zh": (
             "Chebyshev 球：可行域多胞体内能容纳的最大内接球，球心距离全部保守边界最远；"
-            "所有球心与顶点均回代 62 条原始规则复核。"
+            "所有球心与顶点均回代 40 条原始规则复核。"
         ),
         "en": (
             "Chebyshev Ball: largest inscribed ball inside the conservative polytope; "
-            "center and slice vertices are back-checked against all 62 bounds."
+            "center and slice vertices are back-checked against all 40 bounds."
         ),
     },
     "cnt_tab_rfpack": {"zh": "RFPack v2 证据包", "en": "RFPack v2 Bundle"},
@@ -685,81 +685,6 @@ I18N: dict[str, dict[str, str]] = {
         "en": (
             "RFPack Bundle: neutral .rfpack.zip archive carrying S-parameters, SHA-256 hash, "
             "contract report, accuracy certificate, and optional v2 payloads."
-        ),
-    },
-    # Loop Bench v5.x Suite keys
-    "nav_v5": {"zh": "签核", "en": "Signoff"},
-    "v5_title": {"zh": "Loop Bench v5.x 专项签核", "en": "Loop Bench v5.x Signoff Suite"},
-    "v5_sub": {
-        "zh": "只读 · SI/PI 瀑布 · 多物理场切片 · RFPack v3 · PDN · X-Param · Fleet · 形式化证明",
-        "en": "Read-only · Waterfall · Multiphysics · RFPack v3 · PDN · X-Param · Fleet · Proof",
-    },
-    "v5_tab_sipi": {"zh": "SI/PI PAM4", "en": "SI/PI PAM4"},
-    "v5_tab_mp": {"zh": "多物理场切片", "en": "Multiphysics Slice"},
-    "v5_tab_rpv3": {"zh": "RFPack v3（10 键）", "en": "RFPack v3 (10 Keys)"},
-    "v5_tab_pdn": {"zh": "PDN", "en": "PDN"},
-    "v5_tab_xparam": {"zh": "Load-Pull / X-Param", "en": "Load-Pull / X-Param"},
-    "v5_tab_fleet": {"zh": "Fleet 联合良率", "en": "Fleet Yield"},
-    "v5_tab_formal": {"zh": "formal_proof", "en": "formal_proof"},
-    "v5_btn_sipi": {"zh": "运行 112G PAM4 演示", "en": "Run 112G PAM4 Demo"},
-    "v5_btn_sipi_opt": {"zh": "高损通道联合均衡 + 瀑布图", "en": "Optimize EQ + Waterfall"},
-    "v5_tip_sipi": {"zh": "COM / ERL / 脉冲响应瀑布", "en": "COM / ERL / Pulse Waterfall"},
-    "v5_btn_mp_ok": {"zh": "合规切片示例", "en": "Valid Slice Demo"},
-    "v5_btn_mp_bad": {"zh": "击穿违约样例 (exit 2)", "en": "Breakdown Violation (exit 2)"},
-    "v5_mp_temp": {"zh": "温度", "en": "Temp"},
-    "v5_mp_vm": {"zh": "应力", "en": "Stress"},
-    "v5_mp_ruze": {"zh": "Ruze 形变", "en": "Ruze RMS"},
-    "v5_mp_mp": {"zh": "微放电裕量", "en": "Multipactor"},
-    "v5_btn_rpv3_ok": {"zh": "载入 10 键演示包", "en": "Load 10-Key Demo Bundle"},
-    "v5_btn_rpv3_bad": {"zh": "篡改与击穿负例 (exit 2)", "en": "Tamper / Breakdown (exit 2)"},
-    "v5_rpv3_kpi_keys": {"zh": "已存在键数", "en": "Keys Present"},
-    "v5_rpv3_kpi_status": {"zh": "整包判决", "en": "Overall Verdict"},
-    "v5_btn_pdn": {"zh": "运行 PDN 阻抗签核演示", "en": "Run PDN Signoff Demo"},
-    "v5_tip_pdn": {"zh": "目标阻抗与反谐振峰", "en": "Target Z & Anti-Resonance"},
-    "v5_btn_xp_ok": {"zh": "合法 X 参数样例", "en": "Valid X-Param Demo"},
-    "v5_btn_xp_bad": {"zh": "能量违约样例 (exit 2)", "en": "Energy Violation (exit 2)"},
-    "v5_btn_fleet": {"zh": "计算联合角点 + MC 良率", "en": "Run Joint Corner+MC Yield"},
-    "v5_tip_fleet": {"zh": "Clopper-Pearson 下置信界", "en": "Clopper-Pearson Lower Bound"},
-    "v5_btn_fp_ok": {"zh": "可行见证证明", "en": "Feasible Witness Proof"},
-    "v5_btn_fp_bad": {"zh": "不可行 UNSAT Core", "en": "Infeasible UNSAT Core"},
-    "tip_v5_signoff": {
-        "zh": (
-            "只读专项签核工作区：整合 SI/PI 均衡瀑布图、"
-            "热弹-Ruze-微放电切片及 RFPack v3 十键检视。"
-        ),
-        "en": (
-            "Read-only signoff suite: COM waterfall, "
-            "multiphysics slice, and RFPack v3 10-key view."
-        ),
-    },
-    "tip_com_waterfall": {
-        "zh": (
-            "脉冲响应瀑布图：上方对比均衡前后单比特脉冲，"
-            "下方展示前光标/主光标/后光标残余 ISI 幅度。"
-        ),
-        "en": (
-            "Pulse waterfall: top compares no-EQ vs equalized pulse; "
-            "bottom shows cursor ISI bars."
-        ),
-    },
-    "tip_mp_slice": {
-        "zh": (
-            "多物理场耦合切片：在同一 2D 网格查看温度、"
-            "von Mises 热应力、Ruze 表面形变及微放电安全裕量。"
-        ),
-        "en": (
-            "Coupled 2D slice of temperature, von Mises stress, "
-            "Ruze RMS, and multipactor margin."
-        ),
-    },
-    "tip_rfpack_v3": {
-        "zh": (
-            "RFPack v3 十键检视器：逐键校验 10 个扩展 JSON 载荷的 "
-            "SHA-256 指纹与硬物理判决（exit 2 禁绕过）。"
-        ),
-        "en": (
-            "RFPack v3 inspector: checks SHA-256 and exit-code verdicts "
-            "for all 10 §15.1 payloads."
         ),
     },
 }

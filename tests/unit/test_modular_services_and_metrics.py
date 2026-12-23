@@ -90,7 +90,7 @@ def test_metric_registry_plugin_and_new_metrics() -> None:
 
 def test_services_catalog_verification_and_chart_data(tmp_path: Path) -> None:
     cat = RuleCatalogService().summary()
-    assert cat["bounds_count"] == 62
+    assert cat["bounds_count"] == 40
     assert cat["metrics_count"] >= 26
 
     ds = DatasetCatalogService(DATASET_DIR)

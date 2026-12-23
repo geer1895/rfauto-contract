@@ -138,7 +138,7 @@ print(report.overall_status.value, report.exit_code)
 
 ---
 
-## 可视化 Web 工作台（`v3.0.0`，零外网、中英双语）
+## 可视化 Web 工作台（`v1.0.0`，零外网、中英双语）
 
 纯原生 HTML/CSS/Canvas JS 构建（零外部 CDN 请求、严格离线 CSP 头），提供**深色仪器台（Bench Dark）**与**浅色工程纸（Lab Paper）**双主题、`ZH` / `EN` 实时切换和 6 步交互式新手引导。
 
@@ -167,14 +167,14 @@ print(report.overall_status.value, report.exit_code)
 - **零耦合挂载 `rfauto`**：装在同一个 Python 环境即可自动注册 `rfauto.hooks`、`rfauto.exporters` 与 `rfauto.candidate_gates`；`src/rfauto_contract/` 内零行 `import rfauto`。
 
 <details>
-<summary><b>展开查看完整技术与数学规格（`v0.6.0`）</b></summary>
+<summary><b>展开查看完整技术与数学规格（`v1.0.0`）</b></summary>
 
-- **纯 NumPy 快速 Touchstone 1.0/2.0 加载器**（`io/touchstone_fast.py`）：热路径零 `skrf` 导入；遇到罕见 `Y`/`Z`/`H`/`G`、`[Mixed-Mode Order]` 或复数 `R` 时按需回退至 `skrf`。
-- **40 条经 SymPy 符号校验的 `RF-Bounds` 规则**（`30 core_rf` + `10 rf_system`）、**27 条实时 Pareto 权衡曲线**与 **26 项声明式插件指标**。
-- **两级因果性与物理取证**：功率波重归一化无源/互易检查、线程安全 `_VF_LOCK` 保护的 **Triverio 滤波色散（FDR）+ 因果有理拟合残差**因果检验、去时延 **AAA 网格间偏离度**欠采样检测、TDR 与根因诊断列表 `root_causes`。
+- **纯 NumPy 快速 Touchstone 1.0/2.0 加载器**（`io/touchstone_fast.py`）+ **统一 `.cti` / `.mdf` / TS 2.1 分发**（`io/touchstone.py`）。
+- **40 条经 SymPy 符号校验的 `RF-Bounds` 规则**（`30 core_rf` + `10 rf_system`；**6 条读取 `.sNp` 数据 + 34 条解析型事前估算**）、**27 条实时 Pareto 权衡曲线**与 **26 项声明式插件指标**。
+- **两级因果性、IEEE 370 夹具取证与仲裁**：功率波重归一化无源/互易检查、线程安全 `_VF_LOCK` 保护的 **Triverio 滤波色散（FDR）+ 因果有理拟合残差**因果检验、去时延 **AAA 网格间偏离度**欠采样检测、TDR、`fixture`（`2x-thru` / `1x-reflect` / `4n` / `deembed`）与根因诊断列表 `root_causes`。
 - **2,581 文件分级 Touchstone 语料库**（`datasets/`）：**241 个**真实开源文件（`scikit-rf`、`kit370`、`SQualCheck`，BSD-3-Clause / MIT；`241/241` 解析通过，**`0` 例因果性假阳性 `FAIL`**）+ **2,340 个**由 `datasets/build_physics_corpus.py` 确定性生成的合成对照文件（Apache-2.0）。完整署名见 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)。
 - **工艺角统计**：良率统计、精确单侧 **95% Clopper-Pearson 置信下界（`LCB95`）** 与 `Cpk`。
-- **可选只读 MCP Server**：源码目录执行 `pip install -e ".[mcp]"` 提供 4 个只读工具（`rf_check_bounds`、`rf_check_contract`、`rf_audit_sparam`、`rf_diff_sparams`）与 2 个目录资源。
+- **可选只读 MCP Server**：源码目录执行 `pip install -e ".[mcp]"` 提供 **13 个只读工具**（含 `rf_audit_fixture`）与 2 个目录资源。
 
 </details>
 
@@ -198,7 +198,7 @@ print(report.overall_status.value, report.exit_code)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {3.0.0},
+  version = {1.0.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ print(report.overall_status.value, report.exit_code)
 
 ## 更新日志
 
-更新日志：本次 18 个月终章签发版本（`v3.0.0`）正式将 `rfauto-contract` 从 `v3.0.0rc1` 定版至 `v3.0.0`，更新了包元数据、Loop Bench v5.x Web 工作台资源与四平台零 PyPI CI 模板（GitHub Actions、GitLab CI、Jenkins 与 Bazel `MODULE.bazel` `3.0.0`），优化了中英文图文技术概览 `docs/TECHNICAL_OVERVIEW*.md` 与变更日志，以及对于 Agent 技能卡与全套 22 份版本锚点单测实现了同步更改（完整保留 8 张 W22 双套双语双主题 SVG 逐字节校验、62 条 SymPy 已证规则 B1–B62、26 项指标、27 条 Pareto 曲线、12 个只读 MCP 工具 + 2 资源、10 大超级闭环 `exit_code == 2` 红队防线、8 支柱流片终签门、WCAG 2.1 AA、`< 3 MB` 离线 WASM 演示包、零 CDN 与零 PyPI 铁律）。目前版本 v3.0.0。
+更新日志：本次精简收敛版本（`v1.0.0`）移除了非核心扩展模块与空壳 JSON 载荷检查，收敛恢复 40 条高内聚 SymPy 已证 `RF-Bounds` 规则（`30 core_rf + 10 rf_system`，其中 6 条 `.sNp` 数据驱动 + 34 条解析型事前估算），优化了统一网络加载器（直接打通 `.cti`/`.mdf`/TS 2.1）与 SI/PI 简化解析 COM/ERL 诚实标注，以及对于 CLI `fixture` 子命令、MCP `rf_audit_fixture`（共 13 个只读工具 + 2 个资源）、Loop Bench 工作台与中英文文档实现了同步更改（保持零 CDN 与永久零 PyPI 铁律）。目前版本 v1.0.0。

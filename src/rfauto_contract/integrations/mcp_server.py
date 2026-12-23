@@ -1,4 +1,4 @@
-"""Optional read-only MCP server exposing 12 atomic tools + 2 catalog resources.
+"""Optional read-only MCP server exposing 13 atomic tools + 2 catalog resources.
 
 The tool & resource functions require zero MCP SDK dependency and can be imported directly.
 Installing ``pip install -e ".[mcp]"`` enables ``create_mcp_server()`` and
@@ -191,18 +191,10 @@ def rf_check_feasibility(
 def rf_inspect_rfpack(
     rfpack_path: str,
     contract_path: str | None = None,
-    *,
-    lineage_paths: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Validate and inspect a neutral .rfpack.zip v1/v2/v3 bundle (with Merkle lineage)."""
-    from rfauto_contract.checks.merkle_lineage import (
-        audit_merkle_lineage_chain,
-        compute_rfpack_merkle_root,
-    )
-
+    """Validate and inspect a neutral .rfpack.zip bundle (SHA-256 + optional contract check)."""
     try:
         loaded = load_rfpack(rfpack_path)
-        merkle_info = compute_rfpack_merkle_root(rfpack_path)
     except (FileNotFoundError, OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
         return {"error": str(exc), "exit_code": 3, "is_error": True}
 
@@ -213,21 +205,11 @@ def rf_inspect_rfpack(
         "touchstone_name": loaded["touchstone_name"],
         "touchstone_sha256": loaded["touchstone_sha256"],
         "sha256_verified": loaded["sha256_verified"],
-        "merkle_root": merkle_info["merkle_root"],
         "payload_keys": sorted(payloads.keys()),
         "payloads": payloads,
         "exit_code": 0 if loaded["sha256_verified"] else 2,
         "is_error": not bool(loaded["sha256_verified"]),
     }
-    if lineage_paths:
-        try:
-            lineage_audit = audit_merkle_lineage_chain([*lineage_paths, rfpack_path])
-        except (FileNotFoundError, OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
-            return {"error": str(exc), "exit_code": 3, "is_error": True}
-        out["merkle_lineage_audit"] = lineage_audit
-        if int(lineage_audit["exit_code"]) > int(out["exit_code"]):
-            out["exit_code"] = int(lineage_audit["exit_code"])
-            out["is_error"] = True
     if contract_path is not None:
         try:
             rep = ContractRunner().run_rfpack(rfpack_path, contract=contract_path)
@@ -340,39 +322,75 @@ def rf_audit_si_pi_channel(
 
 
 def rf_audit_pdn_signoff(
-    touchstone_path: str | None = None,
+    touchstone_path: str,
     *,
     vdd_v: float = 1.0,
     delta_i_max_a: float = 10.0,
     ripple_frac: float = 0.05,
-    pdn_payload: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Read-only PDN target-impedance, anti-resonance & optional 3D Q3D/IR-Drop signoff."""
+    """Read-only PDN target-impedance & anti-resonance signoff from a 1/2-port Touchstone file."""
     from rfauto_contract.checks.pdn_signoff import (
         PdnSignoffSpec,
-        check_pdn_signoff_payload,
         evaluate_pdn_signoff,
     )
 
-    if pdn_payload is not None:
-        res = check_pdn_signoff_payload(dict(pdn_payload))
-    elif touchstone_path is not None:
-        try:
-            net = load_touchstone(touchstone_path)
-            spec = PdnSignoffSpec(
-                vdd_v=vdd_v,
-                delta_i_max_a=delta_i_max_a,
-                ripple_frac=ripple_frac,
-            )
-        except (TouchstoneLoadError, ValueError) as exc:
-            return {"error": str(exc), "exit_code": 3, "is_error": True}
-        res = evaluate_pdn_signoff(net, spec)
-    else:
+    try:
+        net = load_touchstone(touchstone_path)
+        spec = PdnSignoffSpec(
+            vdd_v=vdd_v,
+            delta_i_max_a=delta_i_max_a,
+            ripple_frac=ripple_frac,
+        )
+    except (TouchstoneLoadError, ValueError) as exc:
+        return {"error": str(exc), "exit_code": 3, "is_error": True}
+    res = evaluate_pdn_signoff(net, spec)
+    out = res.model_dump(mode="json")
+    out["exit_code"] = (
+        2
+        if res.status == CheckStatus.FAIL and res.tier.value == "HARD_VIOLATION"
+        else 1
+        if res.status == CheckStatus.FAIL
+        else 0
+    )
+    out["is_error"] = out["exit_code"] != 0
+    json.dumps(out, allow_nan=False)
+    return out
+
+
+def rf_audit_fixture(
+    touchstone_path: str,
+    *,
+    mode: Literal["2x-thru", "1x-reflect", "4n", "deembed"] = "2x-thru",
+    port: int = 1,
+    z_ref_ohm: float = 50.0,
+) -> dict[str, Any]:
+    """Read-only IEEE Std 370 fixture & de-embedding quality forensics (.sNp/.cti/.mdf)."""
+    from rfauto_contract.checks.fixture_forensics import (
+        check_deembed_quality,
+        check_fixture_1x_reflect,
+        check_fixture_2x_thru,
+        check_fixture_4n,
+    )
+
+    mode_key = mode.strip().lower()
+    if mode_key not in ("2x-thru", "1x-reflect", "4n", "deembed"):
         return {
-            "error": "Provide either touchstone_path or pdn_payload.",
+            "error": f"Unsupported mode {mode!r}; expected 2x-thru|1x-reflect|4n|deembed.",
             "exit_code": 3,
             "is_error": True,
         }
+    try:
+        net = load_touchstone(touchstone_path)
+    except (TouchstoneLoadError, ValueError, FileNotFoundError) as exc:
+        return {"error": str(exc), "exit_code": 3, "is_error": True}
+    if mode_key == "2x-thru":
+        res = check_fixture_2x_thru(net, z_ref_ohm=z_ref_ohm)
+    elif mode_key == "1x-reflect":
+        res = check_fixture_1x_reflect(net, port=port, z_ref_ohm=z_ref_ohm)
+    elif mode_key == "4n":
+        res = check_fixture_4n(net, z_ref_ohm=z_ref_ohm)
+    else:
+        res = check_deembed_quality(net, z_ref_ohm=z_ref_ohm)
     out = res.model_dump(mode="json")
     out["exit_code"] = (
         2
@@ -387,7 +405,7 @@ def rf_audit_pdn_signoff(
 
 
 def rf_resource_bounds_catalog() -> str:
-    """Return JSON catalog of all 62 RF-Bounds rules (52 core_rf + 10 rf_system) and presets."""
+    """Return JSON catalog of all 40 RF-Bounds rules (30 core_rf + 10 rf_system) and presets."""
     from rfauto_contract.bounds.sympy_audit import BOUNDS_AUDIT_BY_RULE_ID
 
     summary = RuleCatalogService().summary()
@@ -428,7 +446,7 @@ def rf_resource_metrics_catalog() -> str:
 
 
 def create_mcp_server() -> Any:
-    """Instantiate a FastMCP server exposing 12 atomic tools + 2 read-only catalog resources."""
+    """Instantiate a FastMCP server exposing 13 atomic tools + 2 read-only catalog resources."""
     try:
         from mcp.server.fastmcp import FastMCP
     except ImportError as exc:
@@ -436,7 +454,7 @@ def create_mcp_server() -> Any:
             "Optional MCP dependency is not installed. "
             'Install it with: pip install -e ".[mcp]" '
             "(or from GitHub Release / "
-            "git+https://github.com/geer1895/rfauto-contract.git@v3.0.0#egg=rfauto-contract[mcp])"
+            "git+https://github.com/geer1895/rfauto-contract.git@v1.0.0#egg=rfauto-contract[mcp])"
         ) from exc
 
     server = FastMCP("rfauto-contract")
@@ -452,6 +470,7 @@ def create_mcp_server() -> Any:
     server.tool()(rf_synthesize_l_match)
     server.tool()(rf_audit_si_pi_channel)
     server.tool()(rf_audit_pdn_signoff)
+    server.tool()(rf_audit_fixture)
     server.resource("rfauto-contract://catalog/bounds")(rf_resource_bounds_catalog)
     server.resource("rfauto-contract://catalog/metrics")(rf_resource_metrics_catalog)
     return server

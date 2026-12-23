@@ -1,4 +1,4 @@
-/* rfauto · Contract v2.0.0 — Modular Loop Bench v5.0 Orchestrator */
+/* rfauto · Contract v1.0.0 — Modular Loop Bench Orchestrator */
 
 import { getJson, postJson } from "./api.js";
 import { exportSvgStandalone } from "./bench_tools.js";
@@ -49,7 +49,6 @@ import {
   setDatasetHandlers,
 } from "./view_contract.js";
 import { renderShowcase, updateHomeKpis } from "./view_home.js";
-import { bindV5Events, renderV5Multiphysics, renderV5RfpackV3, renderV5Sipi } from "./view_v5.js";
 import {
   renderInspectChecks,
   renderInspectPlots,
@@ -102,7 +101,7 @@ function applyQuickGuideState() {
 }
 
 function goWs(ws, pushUrl = true) {
-  const valid = ["home", "inspect", "bounds", "compare", "contract", "v5"];
+  const valid = ["home", "inspect", "bounds", "compare", "contract"];
   const target = valid.includes(ws) ? ws : "home";
   state.ws = target;
   document.body.setAttribute("data-ws", target);
@@ -237,9 +236,6 @@ function applyI18n() {
   if (state.budgetResp) renderLinkBudgetResult();
   if (state.feasResp) renderFeasibilityPolytope();
   if (state.rfpackResp) renderRfpackResult();
-  if (state.v5SipiResp) renderV5Sipi();
-  if (state.v5MpResp) renderV5Multiphysics();
-  if (state.v5RpV3Resp) renderV5RfpackV3();
   renderDatasetRows(_dsHandlers);
   if (guide && guide.isOpen()) guide.refresh();
 }
@@ -859,7 +855,6 @@ async function boot() {
     exportSvgStandalone($("batchCloudHost")?.querySelector("svg"), "rfauto_corners.svg")
   );
   $("selfTestBtn").addEventListener("click", runSelfTest);
-  bindV5Events();
 
   // Dataset Explorer facets & pagination
   let qTimer = null;

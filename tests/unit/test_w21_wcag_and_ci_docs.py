@@ -1,9 +1,8 @@
-"""Wave W21 tests: WCAG 2.1 AA contrast & a11y audit, full-stack CI templates, WASM & v3.0.0."""
+"""Wave W21 tests: WCAG 2.1 AA contrast & a11y audit, GitHub Action CI & v1.0.0 invariants."""
 
 from __future__ import annotations
 
 import re
-import subprocess
 from pathlib import Path
 
 import yaml
@@ -46,7 +45,7 @@ def test_w21_wcag_aa_dual_theme_contrast_and_copper_dim_guard() -> None:
     # Zero stale v0.9.0 CSS headers
     assert "v0.9.0" not in tokens_css
     assert "v0.9.0" not in comp_css
-    assert "v3.0.0" in tokens_css and "v3.0.0" in comp_css
+    assert "v1.0.0" in tokens_css and "v1.0.0" in comp_css
 
     dark_vars, light_vars = _parse_theme_vars(tokens_css)
     fg_tokens = (
@@ -100,10 +99,8 @@ def test_w21_html_a11y_skip_link_aria_and_focus_visible() -> None:
     assert "<" not in I18N["skip_main"]["zh"] and ">" not in I18N["skip_main"]["zh"]
     assert "<" not in I18N["skip_main"]["en"] and ">" not in I18N["skip_main"]["en"]
 
-    # Live status region, tablist/tabpanel roles, and icon-button label
+    # Live status region and icon-button label
     assert 'role="status" aria-live="polite"' in html
-    assert 'id="v5Tabs" role="tablist" aria-label=' in html
-    assert html.count('role="tabpanel"') >= 7
     assert 'id="glossaryClose" aria-label="Close glossary"' in html
 
     # Global focus-visible styling & skip-link styles
@@ -113,38 +110,25 @@ def test_w21_html_a11y_skip_link_aria_and_focus_visible() -> None:
     # Zero external CDN & zero banned term
     assert "http://" not in html and "https://" not in html
     assert "oscilloscope" not in html.lower()
-    assert "?v=3.0.0" in html
+    assert "?v=1.0.0" in html
 
 
 def test_w21_fullstack_ci_templates_wasm_and_invariants() -> None:
-    # 1. YAML syntax & version sync on GitHub Actions & GitLab CI
+    # 1. YAML syntax & version sync on GitHub Actions
     root_action = yaml.safe_load((REPO_ROOT / "action.yml").read_text(encoding="utf-8"))
-    assert root_action["inputs"]["version"]["default"] == "v3.0.0"
+    assert root_action["inputs"]["version"]["default"] == "v1.0.0"
     gate_action = yaml.safe_load(
         (REPO_ROOT / ".github/actions/rfauto-contract-gate/action.yml").read_text(encoding="utf-8")
     )
     assert gate_action["runs"]["using"] == "composite"
-    gitlab_ci = yaml.safe_load((REPO_ROOT / "ci/gitlab/.gitlab-ci.yml").read_text(encoding="utf-8"))
-    assert gitlab_ci["variables"]["RFCONTRACT_REF"] == "v3.0.0"
 
-    # 2. Jenkinsfile & Bazel MODULE.bazel version sync
-    jenkins = (REPO_ROOT / "ci/jenkins/Jenkinsfile").read_text(encoding="utf-8")
-    assert "RFCONTRACT_REF = 'v3.0.0'" in jenkins
-    bazel_mod = (REPO_ROOT / "ci/bazel/rules_rfcontract/MODULE.bazel").read_text(encoding="utf-8")
-    assert 'version = "3.0.0"' in bazel_mod
-
-    # 3. Full-stack docs & zero PyPI / zero Windows drive letters
+    # 2. Docs & zero PyPI / zero Windows drive letters
     gh_doc = (REPO_ROOT / "docs/GITHUB_ACTION.md").read_text(encoding="utf-8")
-    for token in ("GitLab CI", "Jenkins", "Bazel", "Offline WASM Demo", "v3.0.0"):
-        assert token in gh_doc, f"Missing {token} section in docs/GITHUB_ACTION.md"
+    assert "v1.0.0" in gh_doc
 
     for rel in (
         "action.yml",
         ".github/actions/rfauto-contract-gate/action.yml",
-        "ci/gitlab/.gitlab-ci.yml",
-        "ci/jenkins/Jenkinsfile",
-        "ci/bazel/rules_rfcontract/MODULE.bazel",
-        "ci/bazel/rules_rfcontract/BUILD.bazel",
         "docs/GITHUB_ACTION.md",
         "src/rfauto_contract/web/static/tokens.css",
         "src/rfauto_contract/web/static/components.css",
@@ -156,23 +140,11 @@ def test_w21_fullstack_ci_templates_wasm_and_invariants() -> None:
         assert _WIN_DRIVE_RE.search(txt) is None, f"Drive letter leaked in {rel}"
         assert _BARE_PYPI_RE.search(txt) is None, f"Bare PyPI command leaked in {rel}"
 
-    # 4. Offline WASM bundle check (< 3 MB)
-    demo_dir = REPO_ROOT / "docs" / "web-demo"
-    total_bytes = sum(p.stat().st_size for p in demo_dir.rglob("*") if p.is_file())
-    assert total_bytes < 3 * 1024 * 1024, f"WASM demo exceeds 3 MB: {total_bytes}"
-    proc = subprocess.run(
-        ["node", "--test", str(REPO_ROOT / "tests/js/test_offline_wasm_demo.mjs")],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-
-    # 5. Version & catalog invariants
-    assert __version__ == "3.0.0"
+    # 3. Version & catalog invariants
+    assert __version__ == "1.0.0"
     cat = RuleCatalogService().summary()
-    assert cat["bounds_count"] == 62
-    assert cat["core_rf_count"] == 52
+    assert cat["bounds_count"] == 40
+    assert cat["core_rf_count"] == 30
     assert cat["rf_system_count"] == 10
     assert cat["metrics_count"] == 26
     assert cat["pareto_count"] == 27
@@ -184,7 +156,7 @@ def test_w21_fullstack_ci_templates_wasm_and_invariants() -> None:
     res_fns = [
         n for n, o in vars(mcp_server).items() if n.startswith("rf_resource_") and callable(o)
     ]
-    assert len(tool_fns) == 12
+    assert len(tool_fns) == 13
     assert len(res_fns) == 2
 
     s1 = (REPO_ROOT / "skills/rfauto-contract/SKILL.md").read_bytes()

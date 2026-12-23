@@ -792,33 +792,12 @@ def rfpack_inspect(
     bundle: Annotated[Path, typer.Argument(help="Path to neutral .rfpack.zip bundle.")],
     as_json: Annotated[bool, typer.Option("--json", help="Emit JSON summary.")] = False,
     html_out: Annotated[
-        Path | None, typer.Option("--html", help="Optional .rfproof HTML output path.")
-    ] = None,
-    lineage: Annotated[
-        list[Path] | None,
-        typer.Option("--lineage", help="Parent .rfpack.zip bundle(s) for Merkle lineage audit."),
+        Path | None, typer.Option("--html", help="Optional standalone HTML report output path.")
     ] = None,
 ) -> None:
     """Validate and inspect a neutral RFAuto Portable Bundle (.rfpack.zip)."""
-    from rfauto_contract.checks.merkle_lineage import (
-        audit_merkle_lineage_chain,
-        compute_rfpack_merkle_root,
-    )
-    from rfauto_contract.reporters.rfproof_html import (
-        collect_v3_key_rows,
-        compute_dual_proof_hashes,
-        render_rfproof_html,
-    )
-
     try:
         loaded = load_rfpack(bundle)
-        merkle_info = compute_rfpack_merkle_root(bundle)
-        chain_paths: list[Path] = [*(lineage or []), bundle]
-        lineage_audit = (
-            audit_merkle_lineage_chain(chain_paths)
-            if lineage or isinstance(loaded["payloads"].get("merkle_lineage"), dict)
-            else None
-        )
     except (
         FileNotFoundError,
         zipfile.BadZipFile,
@@ -841,27 +820,37 @@ def rfpack_inspect(
             rep = ContractReport.model_validate(raw_cr)
         else:
             rep = ContractRunner().run_rfpack(bundle)
-        key_rows = collect_v3_key_rows(bundle, loaded, rep, lineage_audit=lineage_audit)
-        dual = compute_dual_proof_hashes(bundle, loaded, rep, key_rows, lineage_audit=lineage_audit)
         if html_out is not None:
             html_out.parent.mkdir(parents=True, exist_ok=True)
+            reporter = SingleFileHtmlReporter()
             html_out.write_text(
-                render_rfproof_html(
-                    bundle,
-                    report=rep,
-                    loaded=loaded,
-                    lineage_audit=lineage_audit,
+                reporter.render(
+                    rep,
+                    nominal=net,
+                    touchstone_sha256=loaded["touchstone_sha256"],
+                    touchstone_name=loaded["touchstone_name"],
+                    accuracy_certificate=payloads.get("accuracy_certificate")
+                    if isinstance(payloads.get("accuracy_certificate"), dict)
+                    else None,
+                    extra_payloads=payloads,
                     svg_plot=render_mask_svg(net, include_xmlns=False, use_css_tokens=True),
                     smith_svg=render_smith_svg(net, include_xmlns=False, use_css_tokens=True),
                     tdr_svg=render_tdr_svg(net, include_xmlns=False, use_css_tokens=True),
                 ),
                 encoding="utf-8",
             )
-            typer.echo(f"Wrote RFPack .rfproof HTML to {html_out}", err=True)
+            typer.echo(f"Wrote RFPack HTML report to {html_out}", err=True)
     finally:
         tmp_ts.unlink(missing_ok=True)
 
-    overall_exit = int(dual["overall_exit_code"])
+    overall_exit = 0 if loaded["sha256_verified"] else 2
+    if int(rep.exit_code) > overall_exit:
+        overall_exit = int(rep.exit_code)
+    overall_status = (
+        "HARD_VIOLATION"
+        if overall_exit == 2
+        else rep.overall_status.value
+    )
     summary: dict[str, Any] = {
         "valid": True,
         "manifest": loaded["manifest"],
@@ -869,123 +858,72 @@ def rfpack_inspect(
         "touchstone_sha256": loaded["touchstone_sha256"],
         "sha256_verified": loaded["sha256_verified"],
         "payload_keys": sorted(payloads.keys()),
-        "merkle_root": merkle_info["merkle_root"],
-        "bundle_manifest_sha256": dual["bundle_manifest_sha256"],
-        "proof_envelope_sha256": dual["proof_envelope_sha256"],
-        "v3_keys_present": sum(1 for r in key_rows if r["present"]),
-        "v3_keys_total": len(key_rows),
-        "overall_status": dual["overall_status"],
+        "overall_status": overall_status,
         "exit_code": overall_exit,
     }
-    if lineage_audit is not None:
-        summary["merkle_lineage_audit"] = lineage_audit
 
     if as_json:
         typer.echo(json.dumps(summary, indent=2, ensure_ascii=False, allow_nan=False))
     else:
         typer.echo(
-            f"RFPack {dual['overall_status']}: {loaded['touchstone_name']} "
+            f"RFPack {overall_status}: {loaded['touchstone_name']} "
             f"(sha256={loaded['touchstone_sha256'][:16]}..., "
-            f"merkle={merkle_info['merkle_root'][:12]}..., "
-            f"v3={summary['v3_keys_present']}/10, "
             f"files={', '.join(summary['payload_keys']) or 'none'})"
         )
     if overall_exit != 0:
         raise typer.Exit(code=overall_exit)
 
 
-@app.command("tapeout-signoff")
-def tapeout_signoff(
-    bundle: Annotated[Path, typer.Argument(help="Path to .rfpack.zip v3 bundle.")],
-    topology: Annotated[str, typer.Option("--topology", help="Target RF topology label.")] = (
-        "generic"
-    ),
-    lineage: Annotated[
-        list[Path] | None,
-        typer.Option("--lineage", help="Parent .rfpack.zip bundle(s) for Merkle lineage audit."),
-    ] = None,
-    lock_sha256: Annotated[
-        str | None,
-        typer.Option("--lock-sha256", help="64-hex tamper lock SHA-256."),
-    ] = None,
-    expected_lock_sha256: Annotated[
-        str | None,
-        typer.Option("--expected-lock-sha256", help="Expected 64-hex lock SHA-256 to match."),
-    ] = None,
-    require_lock: Annotated[
-        bool,
-        typer.Option("--require-lock/--no-require-lock", help="Require tamper lock_sha256."),
-    ] = True,
-    drc_json: Annotated[
-        Path | None,
-        typer.Option("--drc-json", help="Optional IPC-2581 / Gerber X3 fab_drc JSON file."),
-    ] = None,
-    out_cert: Annotated[
-        Path | None,
-        typer.Option("--out", help="Output path for tapeout_certificate.json."),
-    ] = None,
-    html_out: Annotated[
-        Path | None,
-        typer.Option("--html", help="Optional .rfproof HTML output path."),
-    ] = None,
-    as_json: Annotated[bool, typer.Option("--json", help="Emit certificate JSON.")] = False,
+@app.command("fixture")
+def fixture_cmd(
+    artifact: Annotated[Path, typer.Argument(help="Touchstone / CITIfile / MDIF network file.")],
+    mode: Annotated[
+        str,
+        typer.Option("--mode", help="Fixture audit mode: 2x-thru | 1x-reflect | 4n | deembed."),
+    ] = "2x-thru",
+    port: Annotated[int, typer.Option("--port", help="Port index for 1x-reflect mode.")] = 1,
+    z_ref_ohm: Annotated[
+        float, typer.Option("--z-ref", help="Reference impedance in Ohm.")
+    ] = 50.0,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
 ) -> None:
-    """Evaluate all 8 pre-tapeout signoff pillars and issue tapeout_certificate.json."""
-    from rfauto_contract.checks.merkle_lineage import audit_merkle_lineage_chain
-    from rfauto_contract.checks.tapeout_gate import evaluate_tapeout_signoff_gate
-    from rfauto_contract.reporters.rfproof_html import render_rfproof_html
+    """Run read-only IEEE Std 370 fixture & de-embedding quality forensics."""
+    from rfauto_contract.checks.fixture_forensics import (
+        check_deembed_quality,
+        check_fixture_1x_reflect,
+        check_fixture_2x_thru,
+        check_fixture_4n,
+    )
+    from rfauto_contract.core.enums import CheckStatus, VerdictTier
 
+    mode_key = mode.strip().lower()
+    if mode_key not in ("2x-thru", "1x-reflect", "4n", "deembed"):
+        typer.echo(
+            f"Unsupported fixture mode: {mode!r} (expected 2x-thru|1x-reflect|4n|deembed)",
+            err=True,
+        )
+        raise typer.Exit(code=3)
     try:
-        drc_data = _load_json_dict(drc_json, "drc-json") if drc_json is not None else None
-        cert = evaluate_tapeout_signoff_gate(
-            bundle,
-            topology=topology,
-            lineage_paths=lineage,
-            lock_sha256=lock_sha256,
-            expected_lock_sha256=expected_lock_sha256,
-            require_lock=require_lock,
-            fab_drc=drc_data,
-        )
-    except (FileNotFoundError, OSError, ValueError, zipfile.BadZipFile, json.JSONDecodeError) as e:
-        typer.echo(f"Tapeout signoff error: {e}", err=True)
-        raise typer.Exit(code=3) from e
+        net = load_touchstone(artifact)
+    except (TouchstoneLoadError, ValueError, FileNotFoundError) as exc:
+        typer.echo(f"Fixture load error: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
 
-    if out_cert is not None:
-        out_cert.parent.mkdir(parents=True, exist_ok=True)
-        out_cert.write_text(
-            json.dumps(cert, indent=2, ensure_ascii=False, allow_nan=False) + "\n",
-            encoding="utf-8",
-        )
-    if html_out is not None:
-        loaded = load_rfpack(bundle)
-        rep = ContractRunner().run_rfpack(bundle, verify_tapeout_cert=False)
-        lineage_audit = (
-            audit_merkle_lineage_chain([*(lineage or ()), bundle])
-            if lineage or isinstance(loaded["payloads"].get("merkle_lineage"), dict)
-            else None
-        )
-        html_out.parent.mkdir(parents=True, exist_ok=True)
-        html_out.write_text(
-            render_rfproof_html(
-                bundle,
-                report=rep,
-                loaded=loaded,
-                lineage_audit=lineage_audit,
-                tapeout_certificate=cert,
-            ),
-            encoding="utf-8",
-        )
+    if mode_key == "2x-thru":
+        res = check_fixture_2x_thru(net, z_ref_ohm=z_ref_ohm)
+    elif mode_key == "1x-reflect":
+        res = check_fixture_1x_reflect(net, port=port, z_ref_ohm=z_ref_ohm)
+    elif mode_key == "4n":
+        res = check_fixture_4n(net, z_ref_ohm=z_ref_ohm)
+    else:
+        res = check_deembed_quality(net, z_ref_ohm=z_ref_ohm)
 
     if as_json:
-        typer.echo(json.dumps(cert, indent=2, ensure_ascii=False, allow_nan=False))
+        typer.echo(json.dumps(res.model_dump(mode="json"), indent=2, allow_nan=False))
     else:
-        typer.echo(
-            f"Tapeout {cert['verdict']}: {cert['certificate_id']} "
-            f"(exit={cert['exit_code']}, hard={cert['hard_violation_pillars']}, "
-            f"fail={cert['failed_pillars']})"
-        )
-    if int(cert["exit_code"]) != 0:
-        raise typer.Exit(code=int(cert["exit_code"]))
+        typer.echo(f"{res.status.value}: {res.message}")
+    if res.status == CheckStatus.FAIL:
+        raise typer.Exit(code=2 if res.tier == VerdictTier.HARD_VIOLATION else 1)
 
 
 @app.command()
@@ -1210,16 +1148,12 @@ def si_pi_cmd(
     min_erl_db: Annotated[
         float | None, typer.Option("--min-erl-db", help="Optional minimum ERL (dB).")
     ] = None,
-    ami_file: Annotated[
-        Path | None,
-        typer.Option("--ami-file", help="Optional static read-only IBIS-AMI .ami file."),
-    ] = None,
     out: Annotated[
         Path | None, typer.Option("--out", help="Optional si_pi_com JSON output path.")
     ] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
 ) -> None:
-    """Run read-only SI/PI transient eye-diagram & PAM4 COM/ERL signoff on .sNp or .subckt."""
+    """Run read-only SI/PI transient eye & simplified analytical COM/ERL signoff."""
     from typing import Literal, cast
 
     from rfauto_contract.checks.si_pi_channel import SiPiChannelSpec, evaluate_si_pi_channel
@@ -1240,7 +1174,6 @@ def si_pi_cmd(
             min_eye_width_ui=min_eye_width_ui,
             min_com_db=min_com_db,
             min_erl_db=min_erl_db,
-            ami_file=str(ami_file) if ami_file is not None else None,
         )
         res = evaluate_si_pi_channel(channel, spec)
     except Exception as exc:

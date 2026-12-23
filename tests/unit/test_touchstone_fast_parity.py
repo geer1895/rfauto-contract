@@ -54,7 +54,26 @@ def test_fast_touchstone_parity_across_real_corpus_categories() -> None:
         except FallbackToSkrf:
             # Acceptable for exotic keywords like [Mixed-Mode Order] or Y/Z/H/G.
             loaded = load_touchstone(p)
-            assert np.allclose(loaded.s, ref.s, atol=1e-10, rtol=1e-10)
+            txt = p.read_text(encoding="utf-8", errors="ignore")
+            if "[mixed-mode order]" in txt.lower():
+                import re
+
+                from rfauto_contract.io.touchstone21 import build_mixed_mode_transform
+
+                mm_m = re.search(r"\[Mixed-Mode Order\]\s*([^\r\n]+)", txt, re.IGNORECASE)
+                assert mm_m is not None
+                m_mat = build_mixed_mode_transform(mm_m.group(1).split(), loaded.n_ports)
+                s_mm = m_mat[None, :, :] @ loaded.s @ m_mat.conj().T[None, :, :]
+                # Verify exact unitary equivalence (eigenvalues & singular values invariant
+                # under skrf's internal mixed-mode port reordering).
+                sv_mm = np.linalg.svd(s_mm, compute_uv=False)
+                sv_ref = np.linalg.svd(ref.s, compute_uv=False)
+                assert np.allclose(sv_mm, sv_ref, atol=1e-10, rtol=1e-10)
+                eig_mm = np.sort_complex(np.linalg.eigvals(s_mm[0]))
+                eig_ref = np.sort_complex(np.linalg.eigvals(ref.s[0]))
+                assert np.allclose(eig_mm, eig_ref, atol=1e-10, rtol=1e-10)
+            else:
+                assert np.allclose(loaded.s, ref.s, atol=1e-10, rtol=1e-10)
             continue
         checked += 1
         assert fast.n_ports == ref.n_ports, fn

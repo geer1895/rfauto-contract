@@ -138,7 +138,7 @@ print(report.overall_status.value, report.exit_code)
 
 ---
 
-## Visual Web Workbench (`v3.0.0`, Offline & Bilingual)
+## Visual Web Workbench (`v1.0.0`, Offline & Bilingual)
 
 Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers) with two themes (**Bench Dark** / **Lab Paper**), instant `ZH` / `EN` switching, and a 6-step interactive guide.
 
@@ -167,14 +167,14 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 - **Drop-in `rfauto` plugin (zero coupling)**: When installed alongside `rfauto`, registers `rfauto.hooks`, `rfauto.exporters`, and `rfauto.candidate_gates` automatically — with zero `import rfauto` in `src/rfauto_contract/`.
 
 <details>
-<summary><b>Expand deep technical & math specifications (`v0.6.0`)</b></summary>
+<summary><b>Expand deep technical & math specifications (`v1.0.0`)</b></summary>
 
-- **Pure-NumPy fast Touchstone 1.0/2.0 loader** (`io/touchstone_fast.py`): zero-`skrf` hot path with lazy `skrf` fallback for `Y`/`Z`/`H`/`G`, `[Mixed-Mode Order]`, or complex `R` tokens.
-- **40 SymPy-verified `RF-Bounds` rules** (`30 core_rf` + `10 rf_system`), **27 live Pareto curves**, and **26 declarative plugin metrics**.
-- **Two-stage causality & forensics**: power-wave renormalized passivity/reciprocity, thread-safe `_VF_LOCK` **Triverio filtered dispersion (FDR) + causal VF residual** causality, delay-detrended **AAA inter-grid gap** undersampling, TDR, and `root_causes` synthesis.
+- **Pure-NumPy fast Touchstone 1.0/2.0 loader** (`io/touchstone_fast.py`) + **unified `.cti` / `.mdf` / TS 2.1 dispatch** (`io/touchstone.py`).
+- **40 SymPy-verified `RF-Bounds` rules** (`30 core_rf` + `10 rf_system`; **6 `.sNp` data-driven + 34 analytical pre-flight**), **27 live Pareto curves**, and **26 declarative plugin metrics**.
+- **Two-stage causality, IEEE 370 fixture forensics & arbitration**: power-wave renormalized passivity/reciprocity, thread-safe `_VF_LOCK` **Triverio filtered dispersion (FDR) + causal VF residual** causality, delay-detrended **AAA inter-grid gap** undersampling, TDR, `fixture` (`2x-thru` / `1x-reflect` / `4n` / `deembed`), and `root_causes` synthesis.
 - **2,581-file tiered Touchstone corpus** (`datasets/`): **241** real open-source files (`scikit-rf`, `kit370`, `SQualCheck`; BSD-3-Clause / MIT; `241/241` parsed, **`0` causality false-positive `FAIL`s**) + **2,340** deterministic synthetic controls (`datasets/build_physics_corpus.py`, Apache-2.0). Full attribution in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
 - **Corner statistics**: PVT yield rate, exact one-sided **95% Clopper-Pearson lower confidence bound (`LCB95`)**, and `Cpk`.
-- **Optional MCP Server**: `pip install -e ".[mcp]"` (from a clone) exposes 4 read-only tools (`rf_check_bounds`, `rf_check_contract`, `rf_audit_sparam`, `rf_diff_sparams`) + 2 catalog resources.
+- **Optional MCP Server**: `pip install -e ".[mcp]"` (from a clone) exposes **13 read-only tools** (including `rf_audit_fixture`) + 2 catalog resources.
 
 </details>
 
@@ -198,7 +198,7 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {3.0.0},
+  version = {1.0.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 
 ## Release Notes
 
-Release Notes: This 18-month grand signoff release (`v3.0.0`) finalizes `rfauto-contract` from `v3.0.0rc1` to stable `v3.0.0` across package metadata, Loop Bench v5.x Web Workbench assets, full-stack zero-PyPI CI templates (GitHub Actions, GitLab CI, Jenkins, and Bazel `MODULE.bazel` `3.0.0`), Agent skills, illustrated `docs/TECHNICAL_OVERVIEW*.md` guides, and all 22 version-pinned tests (preserving all 8 W22 bilingual dual-theme SVGs byte-for-byte, 62 SymPy-verified bounds B1–B62, 26 metrics, 27 Pareto curves, 12 read-only MCP tools + 2 resources, 10 super-loops `exit_code == 2` red-team defense, 8-pillar pre-tapeout signoff gate, WCAG 2.1 AA, `< 3 MB` offline WASM demo, zero-CDN, and zero-PyPI guarantees). Current version: `v3.0.0`.
+Release Notes: This focused `v1.0.0` release removes non-core speculative modules and JSON-shell payload checks, restores 40 cohesive SymPy-verified `RF-Bounds` rules (`30 core_rf + 10 rf_system`; 6 `.sNp` data-driven + 34 analytical pre-flight), wires `.cti`/`.mdf`/TS 2.1 directly into `load_touchstone()`, exposes IEEE 370 fixture forensics via CLI (`rfauto-contract fixture`) and MCP (`rf_audit_fixture`, 13 read-only tools + 2 resources), labels SI/PI COM/ERL honestly as simplified analytical approximations, keeps zero-CDN WCAG 2.1 AA Loop Bench, and preserves strictly zero PyPI distribution. Current version: `v1.0.0`.

@@ -2,6 +2,20 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [1.0.0] - 2026-12-24
+
+### Changed (Debloat & Honest Convergence)
+- **Reset public version to `1.0.0`** following surgical debloat ("去伪存真 · 大瘦身与缺陷根治").
+- Removed speculative / non-core modules and JSON-shell `.rfpack.zip v3` payload checkers (`xparam_xnp`, `xparam_forensics`, `multiphysics_signoff`, `quantum_signoff`, `tapeout_gate`, `merkle_lineage`, `rfproof_html`, `broadband_synthesis`, `cryo_quantum`, `emc_esd`, `pa_phase_isac`, `array_mimo_ruze`, `v5_routes`, `view_v5`, offline WASM demo, GitLab/Jenkins/Bazel templates, and static IBIS-AMI S-expression parser).
+- Restored **40 cohesive SymPy-verified `RF-Bounds` rules** (`30 core_rf + 10 rf_system`, B1–B40; honestly documenting **6 `.sNp` data-driven** vs **34 analytical pre-flight** rules).
+- Replaced 62-rule polytope padding with the 4 genuinely coupled canonical constraints (`bode_fano_canonical`, `chu_harrington`, `cohn_filter_loss`, `friis_noise`).
+- Labeled SI/PI COM/ERL outputs honestly as simplified analytical approximations (not full standards-certified COM/ERL simulation).
+- Removed JSON-only `check_pdn_signoff_payload`; PDN signoff requires real 1/2-port Touchstone files.
+
+### Added (Wired B-Tier Gold)
+- Unified `.cti` (CITIfile), `.mdf` (MDIF), and Touchstone 2.1 `[Mixed-Mode Order]` dispatch directly inside `io/touchstone.py:load_touchstone()`.
+- Exposed IEEE Std 370 fixture forensics (`2x-thru`, `1x-reflect`, `4n`, `deembed`) via CLI `rfauto-contract fixture` and read-only MCP tool `rf_audit_fixture` (**13 tools + 2 resources**).
+
 ## [3.0.0] - 2026-12-23
 
 ### Released
