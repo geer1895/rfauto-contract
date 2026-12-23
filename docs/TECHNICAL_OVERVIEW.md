@@ -1,4 +1,4 @@
-# `rfauto-contract` Technical Overview (`v3.0.0rc1`)
+# `rfauto-contract` Technical Overview (`v3.0.0`)
 
 <p align="center">
   <picture>
@@ -8,7 +8,7 @@
   </picture>
 </p>
 
-This guide explains **how `rfauto-contract` (`v3.0.0rc1`) verifies RF/microwave designs, Touchstone `.sNp` files, and neutral `.rfpack.zip v3` bundles without running any EM solver or LLM**. For the full B1–B62 SymPy proof matrix and honest blind spots, see [`FIDELITY.md`](FIDELITY.md); for exact formulas, see [`MATHEMATICAL_SPEC.md`](MATHEMATICAL_SPEC.md).
+This guide explains **how `rfauto-contract` (`v3.0.0`) verifies RF/microwave designs, Touchstone `.sNp` files, and neutral `.rfpack.zip v3` bundles without running any EM solver or LLM**. For the full B1–B62 SymPy proof matrix and honest blind spots, see [`FIDELITY.md`](FIDELITY.md); for exact formulas, see [`MATHEMATICAL_SPEC.md`](MATHEMATICAL_SPEC.md).
 
 ---
 
@@ -35,10 +35,10 @@ Crucially, **missing physical preconditions never become fake passes or fake fai
 - **SI/PI, PDN, X-Param & Quantum signoff**: IEEE 802.3ck/dj 112G/224G PAM4 **COM + ERL + IBIS-AMI** with joint CTLE/Tx-FFE/Rx-DFE optimization and multi-aggressor FEXT/NEXT crosstalk (`checks/si_pi_channel.py`); **PDN** target impedance & 3D Q3D IR-Drop (`checks/pdn_signoff.py`); nonlinear `.xnp`/`.lp` energy conservation (`checks/xparam_forensics.py`); thermo-elastic Ruze & multipactor/Paschen breakdown (`checks/multiphysics_signoff.py`); and cryogenic EPR/Foster sum rules (`checks/quantum_signoff.py`).
 - **Uncertainty & corners**: GUM (JCGM 100/101/102) complex MC, ILAC-G8 `GUARD_BAND_WARN`, adjoint-guided WCC (`CORNER_COVERAGE_GAP`), `Cpk`, and exact one-sided 95% Clopper-Pearson `LCB95`.
 
-## 4. `.rfpack.zip v3` 10 Super-Loops, Pre-Tapeout Gate, 12-Tool MCP & Loop Bench v5.x (`v3.0.0rc1`)
+## 4. `.rfpack.zip v3` 10 Super-Loops, Pre-Tapeout Gate, 12-Tool MCP & Loop Bench v5.x (`v3.0.0`)
 
 - **Exit codes**: `0` pass / `WARN` / `OUT_OF_SCOPE`, `1` spec/yield fail or Tier-2 conditional breach, **`2` Tier-1 hard axiom violation / tamper-lock mismatch / silent clamping / red-team rejection**, `3` schema/I/O error.
 - **10 Super-Loops & Anti-Forgery Defense**: `ContractRunner.run_rfpack()` deterministically enforces all 10 §15.1 `.rfpack.zip v3` keys (`formal_proof`, `si_pi_com`, `pdn_signoff`, `xparam_nonlinear`, `quantum_epr`, `multiphysics_stress`, `multipactor_margin`, `hil_measurement`, `merkle_lineage`, `tapeout_certificate`) — including single-bundle Merkle root recomputation & self-loop rejection, spoofed `si_pi_com` aggressor/non-finite checks, `hil_measurement` passivity guards, and contradictory `formal_proof` rejection.
 - **8-Pillar Pre-Tapeout Signoff Gate (`tapeout-signoff`)**: `checks/tapeout_gate.py` aggregates all 8 engineering pillars and issues tamper-evident `tapeout_certificate.json` (deep-scanning nested `pillars` to block forged approvals) rendered inside zero-CDN dual-signed **`.rfproof` HTML reports**.
-- **12-tool read-only MCP & Loop Bench v5.x**: optional lazy-imported `FastMCP` server exposing **12 atomic read-only tools + 2 catalog resources** (GitHub-only `@v3.0.0rc1`, zero PyPI); zero-CDN bilingual **`Bench Dark` / `Lab Paper`** Web Workbench meeting **WCAG 2.1 AA** (`>= 5.60:1` Dark / `>= 4.86:1` Light text contrast, skip-link, `:focus-visible`, ARIA roles) plus a `< 3 MB` offline WASM demo and full-stack zero-PyPI CI templates (GitHub Actions, GitLab CI, Jenkins, Bazel `MODULE.bazel` `3.0.0-rc.1`; see [`GITHUB_ACTION.md`](GITHUB_ACTION.md)).
+- **12-tool read-only MCP & Loop Bench v5.x**: optional lazy-imported `FastMCP` server exposing **12 atomic read-only tools + 2 catalog resources** (GitHub-only `@v3.0.0`, zero PyPI); zero-CDN bilingual **`Bench Dark` / `Lab Paper`** Web Workbench meeting **WCAG 2.1 AA** (`>= 5.60:1` Dark / `>= 4.86:1` Light text contrast, skip-link, `:focus-visible`, ARIA roles) plus a `< 3 MB` offline WASM demo and full-stack zero-PyPI CI templates (GitHub Actions, GitLab CI, Jenkins, Bazel `MODULE.bazel` `3.0.0`; see [`GITHUB_ACTION.md`](GITHUB_ACTION.md)).
 - **Read-only guarantees**: never modifies source `.sNp` / `.subckt` / `.ami` / `.xnp` / `.lp` / `.rfpack.zip` files and **never performs silent passivity enforcement**.

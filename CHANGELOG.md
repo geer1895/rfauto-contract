@@ -2,6 +2,13 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [3.0.0] - 2026-12-23
+
+### Released
+- **18-Month Grand Signoff Final Release (`3.0.0`, Wave `W24`)**:
+  - Finalized `rfauto-contract` from `3.0.0rc1` to **`3.0.0`** across package metadata, Web Workbench assets, MCP install guidance, all 4 CI platforms (GitHub Actions, GitLab CI, Jenkins, Bazel `MODULE.bazel` `"3.0.0"`), Agent skills, illustrated technical overviews, and all 22 version-pinned tests.
+  - Preserves all 8 refreshed W22 bilingual dual-theme SVGs byte-for-byte, `62` SymPy-verified `RF-Bounds` rules (`52 core_rf + 10 rf_system`, B1–B62, `coverage_ratio=1.0`), `26` plugin metrics, `27` live Pareto curves, `12` atomic read-only MCP tools + `2` catalog resources, `10` super-loops non-bypassable `exit_code == 2` red-team defense, 8-pillar pre-tapeout final signoff gate, WCAG 2.1 AA Loop Bench v5.x, `< 3 MB` offline WASM demo, zero CDN, and strictly zero PyPI.
+
 ## [3.0.0rc1] - 2026-12-23
 
 ### Changed

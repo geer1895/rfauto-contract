@@ -433,7 +433,7 @@ def test_w20_loop10_hil_measurement_redteam(
 
 
 def test_w20_v280_invariants_and_hygiene() -> None:
-    assert __version__ == "3.0.0rc1"
+    assert __version__ == "3.0.0"
     cat = RuleCatalogService().summary()
     assert cat["bounds_count"] == 62
     assert cat["core_rf_count"] == 52

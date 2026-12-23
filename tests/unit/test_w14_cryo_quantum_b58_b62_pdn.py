@@ -270,7 +270,7 @@ def test_quantum_epr_and_3d_pdn_rfpack_exit_codes(tmp_path: Path) -> None:
     assert r3.tier == VerdictTier.HARD_VIOLATION and r3.status == CheckStatus.FAIL
 
     # 5. Version, catalog counts & byte-identical SKILL.md mirrors
-    assert __version__ == "3.0.0rc1"
+    assert __version__ == "3.0.0"
     cat = RuleCatalogService().summary()
     assert cat["bounds_count"] == 62
     assert cat["core_rf_count"] == 52

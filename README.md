@@ -138,7 +138,7 @@ print(report.overall_status.value, report.exit_code)
 
 ---
 
-## Visual Web Workbench (`v3.0.0rc1`, Offline & Bilingual)
+## Visual Web Workbench (`v3.0.0`, Offline & Bilingual)
 
 Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers) with two themes (**Bench Dark** / **Lab Paper**), instant `ZH` / `EN` switching, and a 6-step interactive guide.
 
@@ -198,7 +198,7 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {3.0.0rc1},
+  version = {3.0.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 
 ## Release Notes
 
-Release Notes: This Q6 release candidate (`v3.0.0rc1`) converges package metadata, Web Workbench assets, full-stack zero-PyPI CI templates (GitHub Actions, GitLab CI, Jenkins, and Bazel `MODULE.bazel` SemVer `3.0.0-rc.1`), Agent skills, and illustrated `docs/TECHNICAL_OVERVIEW*.md` guides onto the full 18-month architecture, refreshes all 8 bilingual dual-theme ecosystem and architecture SVGs byte-for-byte with the family SHA-256 baseline, and adds `tests/unit/test_w22_rc1_convergence.py` (preserving 62 SymPy-verified bounds B1–B62, 26 metrics, 27 Pareto curves, 12 read-only MCP tools + 2 resources, 10 super-loops `exit_code == 2` red-team defense, 8-pillar pre-tapeout gate, WCAG 2.1 AA Loop Bench v5.x, `< 3 MB` offline WASM demo, zero-CDN, and zero-PyPI guarantees). Current version: `v3.0.0rc1`.
+Release Notes: This 18-month grand signoff release (`v3.0.0`) finalizes `rfauto-contract` from `v3.0.0rc1` to stable `v3.0.0` across package metadata, Loop Bench v5.x Web Workbench assets, full-stack zero-PyPI CI templates (GitHub Actions, GitLab CI, Jenkins, and Bazel `MODULE.bazel` `3.0.0`), Agent skills, illustrated `docs/TECHNICAL_OVERVIEW*.md` guides, and all 22 version-pinned tests (preserving all 8 W22 bilingual dual-theme SVGs byte-for-byte, 62 SymPy-verified bounds B1–B62, 26 metrics, 27 Pareto curves, 12 read-only MCP tools + 2 resources, 10 super-loops `exit_code == 2` red-team defense, 8-pillar pre-tapeout signoff gate, WCAG 2.1 AA, `< 3 MB` offline WASM demo, zero-CDN, and zero-PyPI guarantees). Current version: `v3.0.0`.

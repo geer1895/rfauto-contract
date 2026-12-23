@@ -1,4 +1,4 @@
-"""Wave W22 Q6 RC convergence guard: 3.0.0rc1, 8 SVGs SHA-256, B1-B62, WCAG AA & WASM."""
+"""Wave W22 Q6 RC convergence guard: 3.0.0, 8 SVGs SHA-256, B1-B62, WCAG AA & WASM."""
 
 from __future__ import annotations
 
@@ -39,12 +39,12 @@ _ARCH_SVGS: tuple[str, ...] = (
 
 
 def test_w22_version_and_bazel_semver_convergence() -> None:
-    assert __version__ == "3.0.0rc1"
+    assert __version__ == "3.0.0"
     pyproj = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "3.0.0rc1"' in pyproj
+    assert 'version = "3.0.0"' in pyproj
     bazel = (REPO_ROOT / "ci/bazel/rules_rfcontract/MODULE.bazel").read_text(encoding="utf-8")
-    assert 'version = "3.0.0-rc.1"' in bazel
-    assert "rfauto-contract v3.0.0rc1" in bazel
+    assert 'version = "3.0.0"' in bazel
+    assert "rfauto-contract v3.0.0" in bazel
 
     for rel in (
         "AGENTS.md",
@@ -61,13 +61,13 @@ def test_w22_version_and_bazel_semver_convergence() -> None:
         "ci/jenkins/Jenkinsfile",
     ):
         txt = (REPO_ROOT / rel).read_text(encoding="utf-8")
-        assert "3.0.0rc1" in txt, f"Missing 3.0.0rc1 in {rel}"
+        assert "3.0.0" in txt, f"Missing 3.0.0 in {rel}"
         assert _WIN_DRIVE_RE.search(txt) is None, f"Drive letter leaked in {rel}"
         assert _BARE_PYPI_RE.search(txt) is None, f"Bare PyPI command leaked in {rel}"
 
     # Fixed changelog sentence at tail of README_zh.md
     zh_readme = (REPO_ROOT / "README_zh.md").read_text(encoding="utf-8")
-    assert "目前版本 v3.0.0rc1。" in zh_readme
+    assert "目前版本 v3.0.0。" in zh_readme
 
 
 def test_w22_eight_svgs_sha256_and_zero_external_links() -> None:
@@ -117,7 +117,7 @@ def test_w22_rc1_family_invariants_sympy_mcp_and_skill_mirrors() -> None:
 
     s1 = (REPO_ROOT / "skills/rfauto-contract/SKILL.md").read_bytes()
     s2 = (REPO_ROOT / ".agents/skills/rfauto-contract/SKILL.md").read_bytes()
-    assert s1 == s2 and b"v3.0.0rc1" in s1
+    assert s1 == s2 and b"v3.0.0" in s1
 
     demo_dir = REPO_ROOT / "docs" / "web-demo"
     total_bytes = sum(p.stat().st_size for p in demo_dir.rglob("*") if p.is_file())

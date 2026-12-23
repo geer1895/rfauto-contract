@@ -138,7 +138,7 @@ print(report.overall_status.value, report.exit_code)
 
 ---
 
-## 可视化 Web 工作台（`v3.0.0rc1`，零外网、中英双语）
+## 可视化 Web 工作台（`v3.0.0`，零外网、中英双语）
 
 纯原生 HTML/CSS/Canvas JS 构建（零外部 CDN 请求、严格离线 CSP 头），提供**深色仪器台（Bench Dark）**与**浅色工程纸（Lab Paper）**双主题、`ZH` / `EN` 实时切换和 6 步交互式新手引导。
 
@@ -198,7 +198,7 @@ print(report.overall_status.value, report.exit_code)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {3.0.0rc1},
+  version = {3.0.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ print(report.overall_status.value, report.exit_code)
 
 ## 更新日志
 
-更新日志：本次 Q6 预发布收敛版本（`v3.0.0rc1`）更新了 8 张 W22 双套双语双主题生态与架构 SVG 资产（与家族权威 SHA-256 逐字节一致）、新增收敛守护单测 `tests/unit/test_w22_rc1_convergence.py`，优化并大一统了中英文图文技术概览 `docs/TECHNICAL_OVERVIEW*.md` 与全栈零 PyPI CI 文档，以及对于包版本、Web 工作台资源、四平台 CI 模板（Bazel `MODULE.bazel` 为合法 SemVer `3.0.0-rc.1`）、Agent 技能卡与全套 20 份版本锚点单测实现了同步更改（保持 62 条 SymPy 已证规则 B1–B62、26 项指标、27 条 Pareto 曲线、12 个只读 MCP 工具 + 2 资源、10 大超级闭环 `exit_code == 2` 红队防线、8 支柱流片终签门、WCAG 2.1 AA Loop Bench v5.x、`< 3 MB` 离线 WASM 演示包、零 CDN 与零 PyPI 铁律不变）。目前版本 v3.0.0rc1。
+更新日志：本次 18 个月终章签发版本（`v3.0.0`）正式将 `rfauto-contract` 从 `v3.0.0rc1` 定版至 `v3.0.0`，更新了包元数据、Loop Bench v5.x Web 工作台资源与四平台零 PyPI CI 模板（GitHub Actions、GitLab CI、Jenkins 与 Bazel `MODULE.bazel` `3.0.0`），优化了中英文图文技术概览 `docs/TECHNICAL_OVERVIEW*.md` 与变更日志，以及对于 Agent 技能卡与全套 22 份版本锚点单测实现了同步更改（完整保留 8 张 W22 双套双语双主题 SVG 逐字节校验、62 条 SymPy 已证规则 B1–B62、26 项指标、27 条 Pareto 曲线、12 个只读 MCP 工具 + 2 资源、10 大超级闭环 `exit_code == 2` 红队防线、8 支柱流片终签门、WCAG 2.1 AA、`< 3 MB` 离线 WASM 演示包、零 CDN 与零 PyPI 铁律）。目前版本 v3.0.0。
