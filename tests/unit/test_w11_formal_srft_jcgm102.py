@@ -51,11 +51,12 @@ def test_w11_jcgm102_complex_mc_euramet_ota_and_joint_yield() -> None:
     assert ota["gum"]["u_expanded"] > 0.5
 
     unc = UncertaintyBudget(components=[UncertaintyComponent(name="vna", std_uncertainty=0.1)])
+    # Honest N=3 independent corners: exact 95% Clopper-Pearson LCB for 3/3 is 0.05**(1/3) ~= 0.368.
     y_ok = evaluate_joint_corner_mc_yield(
-        [-18.0, -17.5, -17.0], -15.0, op="<=", uncertainty=unc, n_samples=1500, min_yield=0.95
+        [-18.0, -17.5, -17.0], -15.0, op="<=", uncertainty=unc, n_samples=1500, min_yield=0.35
     )
     assert y_ok["status"] == "PASS" and y_ok["exit_code"] == 0
-    assert y_ok["clopper_pearson_lower"] >= 0.95
+    assert abs(y_ok["clopper_pearson_lower"] - 0.05 ** (1.0 / 3.0)) < 1e-4
     y_fail = evaluate_joint_corner_mc_yield(
         [-15.0, -14.8], -15.0, op="<=", uncertainty=unc, n_samples=1500, min_yield=0.90
     )

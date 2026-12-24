@@ -99,12 +99,23 @@ def compute_fsv_metrics(
 
     # Feature Difference Measure (FDM): 1st deriv of Lo + 1st & 2nd deriv of Hi.
     # Floor denominators at 1e-2 to suppress numerical ripple noise on flat ~0 dB lines.
-    d_lo1 = np.gradient(lo1)
-    d_lo2 = np.gradient(lo2)
-    d_hi1 = np.gradient(hi1)
-    d_hi2 = np.gradient(hi2)
-    d2_hi1 = np.gradient(d_hi1)
-    d2_hi2 = np.gradient(d_hi2)
+    if np.all(np.diff(f_arr) > 0.0):
+        # Scale frequency to normalized [0, N-1] range so FDM scale matches IEEE 1597.1.
+        f_span = float(f_arr[-1] - f_arr[0])
+        x_coord = (f_arr - float(f_arr[0])) / max(f_span, 1e-30) * float(n - 1)
+        d_lo1 = np.gradient(lo1, x_coord)
+        d_lo2 = np.gradient(lo2, x_coord)
+        d_hi1 = np.gradient(hi1, x_coord)
+        d_hi2 = np.gradient(hi2, x_coord)
+        d2_hi1 = np.gradient(d_hi1, x_coord)
+        d2_hi2 = np.gradient(d_hi2, x_coord)
+    else:
+        d_lo1 = np.gradient(lo1)
+        d_lo2 = np.gradient(lo2)
+        d_hi1 = np.gradient(hi1)
+        d_hi2 = np.gradient(hi2)
+        d2_hi1 = np.gradient(d_hi1)
+        d2_hi2 = np.gradient(d_hi2)
 
     fdm1 = np.abs(d_lo1 - d_lo2) / max(float(np.mean(np.abs(d_lo1) + np.abs(d_lo2))), 1e-2)
     fdm2 = np.abs(d_hi1 - d_hi2) / max(float(np.mean(np.abs(d_hi1) + np.abs(d_hi2))), 1e-2)

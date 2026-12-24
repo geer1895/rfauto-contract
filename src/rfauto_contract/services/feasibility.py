@@ -438,13 +438,19 @@ def compute_feasibility_polytope(
         if short_key == "bode_fano_canonical":
             cfg.update(
                 {
-                    "f_low_hz": f0_hz * (1.0 - 0.5 * center_dict["fbw"]),
-                    "f_high_hz": f0_hz * (1.0 + 0.5 * center_dict["fbw"]),
-                    "target_max_s11_db": -center_dict["rl_db"],
+                    "f_low": f0_hz * (1.0 - 0.5 * center_dict["fbw"]),
+                    "f_high": f0_hz * (1.0 + 0.5 * center_dict["fbw"]),
+                    "target_s11_db": -center_dict["rl_db"],
                 }
             )
         elif short_key == "cohn_filter_loss":
-            cfg.update({"fbw": center_dict["fbw"], "qu": qu_ref})
+            cfg.update(
+                {
+                    "f_low": f0_hz * (1.0 - 0.5 * center_dict["fbw"]),
+                    "f_high": f0_hz * (1.0 + 0.5 * center_dict["fbw"]),
+                    "qu": qu_ref,
+                }
+            )
         elif short_key == "friis_noise":
             cfg.update({"target_system_nf_db": max(2.0, center_dict["il_db"] + 1.5)})
         spec_obj = ContractSpec.model_validate(

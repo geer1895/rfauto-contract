@@ -40,11 +40,29 @@ def compute_leeson_phase_noise_dbc_hz(
 def integrate_phase_noise_to_jitter_s(
     f0_hz: float, offsets_hz: list[float], dbc_per_hz: list[float]
 ) -> float:
-    """Exact trapezoidal log-space integration from SSB L(f) [dBc/Hz] to RMS jitter [s]."""
+    """Exact piecewise power-law (log-log) integration from SSB L(f) [dBc/Hz] to RMS jitter [s]."""
     f_arr = np.asarray(offsets_hz, dtype=np.float64)
     l_lin = 10.0 ** (np.asarray(dbc_per_hz, dtype=np.float64) / 10.0)
-    area_rad2 = 2.0 * float(np.trapezoid(l_lin, f_arr))
-    return float(math.sqrt(max(area_rad2, 0.0)) / (2.0 * math.pi * f0_hz))
+    if f_arr.size < 2 or f0_hz <= 0.0:
+        return 0.0
+    integral = 0.0
+    for i in range(f_arr.size - 1):
+        f_a, f_b = float(f_arr[i]), float(f_arr[i + 1])
+        l_a, l_b = float(l_lin[i]), float(l_lin[i + 1])
+        if f_b <= f_a:
+            continue
+        if f_a <= 0.0 or l_a <= 0.0 or l_b <= 0.0:
+            integral += 0.5 * (l_a + l_b) * (f_b - f_a)
+            continue
+        log_f = math.log(f_b / f_a)
+        slope = math.log(l_b / l_a) / log_f
+        p = slope + 1.0
+        if abs(p * log_f) < 1e-6:
+            integral += l_a * f_a * log_f * (1.0 + 0.5 * p * log_f)
+        else:
+            integral += l_a * f_a * math.expm1(p * log_f) / p
+    area_rad2 = 2.0 * max(integral, 0.0)
+    return float(math.sqrt(area_rad2) / (2.0 * math.pi * f0_hz))
 
 
 class PhaseNoiseLeesonJitterRule:

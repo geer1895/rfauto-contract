@@ -157,11 +157,9 @@ def handle_post_contract_route(
             return json_resp(400, {"error": "Provide at least one corner dataset or upload."})
         corner_res = evaluate_corners(loaded.spec, nets)
         details = corner_res.details or {}
-        per_corner_status = {
-            str(entry.get("corner")): entry for entry in (details.get("corners") or [])
-        }
+        corner_entries = list(details.get("corners") or [])
         envelopes: list[dict[str, Any]] = []
-        for net in nets:
+        for c_idx, net in enumerate(nets):
             lbl = net.source_path.name if net.source_path is not None else (net.name or "corner")
             n_f = net.n_freqs
             idx = np.linspace(0, n_f - 1, min(n_f, 120), dtype=int)
@@ -178,7 +176,7 @@ def handle_post_contract_route(
                 if net.n_ports >= 2
                 else None
             )
-            st = per_corner_status.get(lbl, {})
+            st = corner_entries[c_idx] if c_idx < len(corner_entries) else {}
             wm = st.get("worst_margin")
             envelopes.append(
                 {

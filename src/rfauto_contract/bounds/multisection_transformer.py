@@ -44,7 +44,9 @@ def compute_multisection_max_fbw(
 
     ln_ratio = abs(math.log(zl_ohm / z0_ohm))
     if proto == "binomial":
-        a_coeff = (2.0 ** (-n_sections)) * ln_ratio
+        # Pozar Eq. (5.56): Gamma(theta) = 2^(-N-1) * ln(ZL/Z0) * (2 cos theta)^N
+        #                = 0.5 * ln(ZL/Z0) * cos^N(theta).
+        a_coeff = (2.0 ** (-(n_sections + 1))) * ln_ratio
         if a_coeff <= 0.0:
             return 2.0
         cos_theta = 0.5 * ((max_gamma / a_coeff) ** (1.0 / n_sections))

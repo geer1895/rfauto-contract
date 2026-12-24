@@ -383,14 +383,12 @@ def estimate_yield_subset_simulation(
                 if len(new_u) >= n_per_level:
                     break
                 cand_u = rng.normal(loc=0.5 * cur_u, scale=math.sqrt(1.0 - 0.25))
-                # Metropolis accept ratio simplifies to 1 for symmetric proposal preserving N(0,I)
-                log_acc = -0.5 * (float(np.sum(cand_u**2)) - float(np.sum(cur_u**2)))
-                if math.log(max(float(rng.random()), 1e-30)) <= min(0.0, log_acc):
-                    cand_g = float(np.asarray(margins_fn((mu + sd * cand_u)[None, :]))[0])
-                    n_evals += 1
-                    if cand_g <= b_lvl:
-                        cur_u = cand_u
-                        cur_g = cand_g
+                # OU/Crank-Nicolson proposal already preserves N(0,I) with acceptance ratio = 1.
+                cand_g = float(np.asarray(margins_fn((mu + sd * cand_u)[None, :]))[0])
+                n_evals += 1
+                if cand_g <= b_lvl:
+                    cur_u = cand_u
+                    cur_g = cand_g
                 new_u.append(cur_u.copy())
                 new_g.append(cur_g)
         u = np.asarray(new_u[:n_per_level], dtype=np.float64)

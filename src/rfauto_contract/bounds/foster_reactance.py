@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any
 
@@ -90,9 +91,38 @@ class FosterReactanceRule:
                 message="Abstained: requires finite strictly ascending 1-port .s1p (>= 3 pts).",
             )
 
-        freqs = net.freq_hz
+        from rfauto_contract.core.renorm import renormalize_network
+
+        ren = renormalize_network(net, z_ref=50.0)
+        freqs = ren.freq_hz
         w = 2.0 * np.pi * freqs
-        s11 = net.s[:, 0, 0]
+        s11 = ren.s[:, 0, 0]
+        # Verify lossless precondition (|S11| ~= 1); return OUT_OF_SCOPE if lossy.
+        if float(np.min(np.abs(s11))) < 0.90:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.HARD_VIOLATION,
+                status=CheckStatus.OUT_OF_SCOPE,
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=(
+                    "Abstained: network is not lossless "
+                    f"(min |S11|={float(np.min(np.abs(s11))):.3f} < 0.90)."
+                ),
+            )
+        # Guard coarse phase jumps (> 150 deg/step) that can alias np.unwrap.
+        raw_step = np.abs(np.angle(s11[1:] * np.conj(s11[:-1])))
+        if float(np.max(raw_step)) > math.radians(150.0):
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.HARD_VIOLATION,
+                status=CheckStatus.OUT_OF_SCOPE,
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message="Abstained: coarse phase step > 150 deg prevents unambiguous unwrapping.",
+            )
         # Equivalent lossless phase check: reflection phase must monotonically decrease with w.
         unwrapped = np.unwrap(np.angle(s11))
         dphi_dw = np.diff(unwrapped) / np.diff(w)

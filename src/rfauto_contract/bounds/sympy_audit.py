@@ -630,19 +630,48 @@ def run_b1_b40_sympy_audit() -> dict[str, Any]:
         return out
 
     proofs = _prove_all()
+    # Cross-check live Python implementations for key numerical bounds (not tautologies alone).
+    from rfauto_contract.bounds.multisection_transformer import compute_multisection_max_fbw
+
+    live_checks: dict[str, bool] = {
+        "B29": math.isclose(
+            compute_multisection_max_fbw(50.0, 100.0, 2, 0.1, prototype="binomial"),
+            2.0 - (4.0 / math.pi) * math.acos(0.5 * ((0.1 / (math.log(2.0) / 8.0)) ** 0.5)),
+            rel_tol=1e-9,
+        ),
+        "B40": math.isclose(
+            EXACT_CUBIC_IIP3_MINUS_IP1DB_DB,
+            float((10 * sp.log(1 / (1 - 10 ** (-sp.Rational(1, 20))), 10)).evalf()),
+            abs_tol=1e-6,
+        ),
+    }
+
     entries: list[dict[str, Any]] = []
     failed: list[str] = []
     for meta in BOUNDS_AUDIT_CATALOG:
-        ok, detail = proofs.get(meta["b_code"], (False, "missing proof"))
+        b_code = meta["b_code"]
+        sym_ok, detail = proofs.get(b_code, (False, "missing proof"))
+        live_ok = live_checks.get(b_code)
+        ok = bool(sym_ok) and (live_ok is None or bool(live_ok))
         if not ok:
-            failed.append(meta["b_code"])
-        entries.append({**meta, "verified": bool(ok), "proof_detail": detail})
+            failed.append(b_code)
+        entries.append(
+            {
+                **meta,
+                "verified": ok,
+                "symbolic_checked": bool(sym_ok),
+                "live_impl_checked": live_ok,
+                "proof_detail": detail,
+            }
+        )
 
     verified = sum(1 for e in entries if e["verified"])
     total = len(entries)
     return {
         "total": total,
         "verified": verified,
+        "symbolic_checked_count": sum(1 for e in entries if e["symbolic_checked"]),
+        "live_impl_checked_count": sum(1 for e in entries if e["live_impl_checked"] is True),
         "failed": failed,
         "coverage_ratio": verified / total if total else 0.0,
         "entries": entries,

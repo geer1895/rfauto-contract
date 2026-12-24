@@ -63,11 +63,13 @@ def _compute_residual_trace(base_net: Any, cand_net: Any) -> dict[str, Any] | No
     if f_lo >= f_hi:
         return None
     grid = np.linspace(f_lo, f_hi, min(200, max(20, base_net.n_freqs)))
-    idx_b = np.clip(np.searchsorted(base_net.freq_hz, grid), 0, base_net.n_freqs - 1)
-    idx_c = np.clip(np.searchsorted(cand_net.freq_hz, grid), 0, cand_net.n_freqs - 1)
     pi, pj = (1, 0) if base_net.n_ports >= 2 else (0, 0)
-    mb = 20.0 * np.log10(np.maximum(np.abs(base_net.s[idx_b, pi, pj]), 1e-15))
-    mc = 20.0 * np.log10(np.maximum(np.abs(cand_net.s[idx_c, pi, pj]), 1e-15))
+    sb_re = np.interp(grid, base_net.freq_hz, base_net.s[:, pi, pj].real)
+    sb_im = np.interp(grid, base_net.freq_hz, base_net.s[:, pi, pj].imag)
+    sc_re = np.interp(grid, cand_net.freq_hz, cand_net.s[:, pi, pj].real)
+    sc_im = np.interp(grid, cand_net.freq_hz, cand_net.s[:, pi, pj].imag)
+    mb = 20.0 * np.log10(np.maximum(np.hypot(sb_re, sb_im), 1e-15))
+    mc = 20.0 * np.log10(np.maximum(np.hypot(sc_re, sc_im), 1e-15))
     return {
         "pair": f"S{pi + 1}{pj + 1}",
         "freq_ghz": [round(float(x / 1e9), 5) for x in grid],

@@ -69,7 +69,24 @@ class PaThermalJunctionRule:
         else:
             p_out_w = 10.0 ** ((parse_db(config["p_out_dbm"]) - 30.0) / 10.0)
         raw_pae = parse_dimensionless(config["pae"])
-        pae = raw_pae / 100.0 if raw_pae > 1.0 else raw_pae
+        if 1.0 < raw_pae <= 1.5 or raw_pae > 100.0:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.HARD_VIOLATION,
+                status=CheckStatus.FAIL,
+                measured=raw_pae,
+                limit=1.0,
+                margin=1.0 - raw_pae,
+                units="ratio",
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=(
+                    f"Invalid pae={raw_pae:g}: expected fraction in (0, 1] or percentage "
+                    "in (1.5, 100]."
+                ),
+            )
+        pae = raw_pae / 100.0 if raw_pae > 1.5 else raw_pae
         r_th = parse_dimensionless(config["r_th_c_per_w"])
         t_amb = parse_dimensionless(config["t_ambient_c"])
         t_j_max = parse_dimensionless(config["t_j_max_c"])

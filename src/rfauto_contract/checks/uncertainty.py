@@ -372,8 +372,14 @@ def evaluate_joint_corner_mc_yield(
     joint_yield = tot_pass / tot_n
     worst_yield = min(per_corner_yields)
     alpha = 1.0 - confidence_level
+    # Never inflate i.i.d. sample count by pooling correlated MC draws across distinct corners.
+    n_indep = int(arr.size)
+    if u_c == 0.0:
+        k_indep = int(sum(1 for y in per_corner_yields if y >= 1.0 - 1e-12))
+    else:
+        k_indep = int(math.floor(joint_yield * n_indep))
     cp_lower = (
-        0.0 if tot_pass == 0 else float(beta_dist.ppf(alpha, tot_pass, tot_n - tot_pass + 1))
+        0.0 if k_indep == 0 else float(beta_dist.ppf(alpha, k_indep, n_indep - k_indep + 1))
     )
     passed = cp_lower >= min_yield
     return {

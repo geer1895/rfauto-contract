@@ -120,7 +120,10 @@ def load_net_from_payload(payload: dict[str, Any], ds_svc: DatasetCatalogService
         p = ds_svc.resolve_dataset_file(ds_name)
         return load_touchstone(p)
     if payload.get("content") is not None:
-        fname = Path(str(payload.get("filename") or "upload.s2p")).name
+        raw_name = str(payload.get("filename") or "upload.s2p").strip()
+        fname = Path(raw_name).name
+        if not fname or fname in (".", ".."):
+            raise ValueError(f"Invalid upload filename: {raw_name!r}")
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp) / fname
             tmp_path.write_text(str(payload["content"]), encoding="utf-8")
