@@ -2,6 +2,22 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [1.1.0] - 2026-12-24
+
+### Added (`C-110CT-SYMPY40`)
+- Upgraded `bounds/sympy_audit.py` from `2/40` to **`40/40` genuine bidirectional SymPy <-> production live cross-checks** (`symbolic_checked_count=40`, `live_impl_checked_count=40`, `failed=[]`), covering all 34 analytical pre-flight bounds and all 6 `.sNp` data-driven bounds (`B3`, `B5`, `B8`, `B11`, `B13`, `B14`) with synthetic Touchstone artifacts and negative controls in `tests/unit/test_sympy_audit_40.py`.
+- Added read-only `NoiseData.integrity_issues()` forensics (NaN/Inf, duplicate/non-ascending frequencies, `nfmin_db < 0`, `|gamma_opt| >= 1`, `rn_ohm <= 0`) surfaced as `checks.forensics.noise_integrity` and `metadata.noise_integrity` in `services/diagnosis.py`.
+- Added comprehensive `tests/unit/test_enh04_multiport_noise.py` regression suite (39 tests covering 4/8/12-port mixed-mode, non-50 Ω noise renorm, corrupt noise blocks, multi-line TS 2.1 noise, >4 KB headers, `[Begin Information]`, hyphenated tokens, and partial `measured_mask`).
+
+### Fixed (`ENH-04` & SymPy Discrepancies)
+- **SymPy/production calibration (6 discrepancies)**: exact `10/ln(10)` Cohn coefficient (`B7`), denominator `|1 + Gamma_opt|^2` in `B13` audit, exact `20*pi/ln(10)` dielectric loss coefficient in `bounds/skin_effect_loss.py` (`B15`), piecewise `w/h < 1` + higher-order mode cutoffs in `B21`, exact Bessel derivative root check `J1'(ka)Y1'(kb) - J1'(kb)Y1'(ka) == 0` in `B30` (`sym_b30_coax_te11_bessel_root`), and exact Gaussian phase-noise EVM floor in `B39` (`sym_b39_evm_gaussian_pn`). Fixed docstring `run_b1_b62_sympy_audit` -> `run_b1_b40_sympy_audit`.
+- **[CRITICAL]** Preserved `net.noise` in `core/renorm.py:renormalize_network()` instead of silently dropping `noise=None`.
+- **[CRITICAL]** Möbius-transformed a 50 Ω source into the `NoiseData.z0_ohm` reference frame in `checks/metrics.py` (`nf_50ohm_db`) and `bounds/noise_circles.py` (`source_gamma_in_noise_frame`).
+- Refused silent flat-clamp extrapolation in `checks/metrics.py:_make_noise_fn()`, added frequency-proximity guard in `reporters/charts.py`, and guarded non-finite `nfmin_db` in `web/routes/common.py`.
+- Hardened Touchstone 2.1 parsing (`io/touchstone.py`, `io/touchstone21.py`, `io/touchstone_fast.py`): streaming header sniff past 4 KB (16 MB cap), aligned default 2-port order (`21_12`), skipped `[Begin Information]..[End Information]`, accepted hyphenated `D1-2` mixed-mode tokens, preserved mode-consistency warning (`Z_D != 4*Z_C`) on `[Reference]`, and parsed multi-line wrapped `[Noise Data]` with `[Number of Noise Frequencies]` and non-finite retention.
+- Generalized mixed-mode transformations and metrics to **4/8/12 ports** (`K >= 1` differential pairs) across `core/models.py`, `checks/mask_assertions.py`, `checks/metrics.py`, `checks/si_pi_channel.py` (with 50 Ω renorm before mixed-mode), and `reporters/charts.py` (fixing `scd21_db` previously reading `Sdc21`).
+- Honored partial `measured_mask` BEFORE renormalization across `checks/forensics.py` (`check_integrity`, `check_passivity`, `check_reciprocity`) and `services/diagnosis.py`, preventing zero-fill contamination.
+
 ## [1.0.0] - 2026-12-24
 
 ### Changed (Debloat & Honest Convergence)

@@ -341,26 +341,48 @@ def extract_interactive_chart_data(
     series["pairs"] = pairs_map
     series["pair_names"] = list(pairs_map.keys())
 
-    # 4-port mixed-mode traces (assuming differential pairs (1,2) and (3,4)).
-    if n_p == 4:
-        sm = nominal.s[idx]
-        sdd11 = 0.5 * (sm[:, 0, 0] - sm[:, 0, 1] - sm[:, 1, 0] + sm[:, 1, 1])
-        sdd21 = 0.5 * (sm[:, 2, 0] - sm[:, 2, 1] - sm[:, 3, 0] + sm[:, 3, 1])
-        sdd22 = 0.5 * (sm[:, 2, 2] - sm[:, 2, 3] - sm[:, 3, 2] + sm[:, 3, 3])
-        scd21 = 0.5 * (sm[:, 2, 0] + sm[:, 2, 1] - sm[:, 3, 0] - sm[:, 3, 1])
-        series["mixed_mode"] = {
-            "sdd11_db": [round(float(20.0 * np.log10(max(abs(c), 1e-15))), 3) for c in sdd11],
-            "sdd21_db": [round(float(20.0 * np.log10(max(abs(c), 1e-15))), 3) for c in sdd21],
-            "sdd22_db": [round(float(20.0 * np.log10(max(abs(c), 1e-15))), 3) for c in sdd22],
-            "scd21_db": [round(float(20.0 * np.log10(max(abs(c), 1e-15))), 3) for c in scd21],
-        }
+    # Mixed-mode traces for 4/8/12-port networks: declared device.differential_pairs when
+    # available, else sequential pairs (1,2),(3,4),...; computed after 50 Ohm renorm.
+    mm_pairs: list[tuple[int, int]] | None = None
+    if spec is not None and spec.device.differential_pairs:
+        mm_pairs = [(int(p[0]), int(p[1])) for p in spec.device.differential_pairs]
+    elif n_p >= 4 and n_p % 2 == 0:
+        mm_pairs = [(2 * k + 1, 2 * k + 2) for k in range(n_p // 2)]
+    if mm_pairs is not None and len(mm_pairs) >= 2 and nominal.is_finite:
+        from rfauto_contract.checks.mask_assertions import compute_mixed_mode_s
+        from rfauto_contract.core.renorm import needs_renormalization, renormalize_network
+
+        try:
+            mm_net = (
+                renormalize_network(nominal, z_ref=50.0)
+                if needs_renormalization(nominal.z0_matrix(), 50.0)
+                else nominal
+            )
+            mm = compute_mixed_mode_s(mm_net.s[idx], mm_pairs)
+        except (ValueError, np.linalg.LinAlgError):
+            mm = None
+        if mm is not None:
+            k_p = len(mm_pairs)
+
+            def _mm_db(col: np.ndarray) -> list[float | None]:
+                return [_safe_float(20.0 * np.log10(max(abs(c), 1e-15)), 3) for c in col]
+
+            series["mixed_mode"] = {
+                "n_pairs": k_p,
+                "pairs": [list(p) for p in mm_pairs],
+                "sdd11_db": _mm_db(mm[:, 0, 0]),
+                "sdd21_db": _mm_db(mm[:, 1, 0]),
+                "sdd22_db": _mm_db(mm[:, 1, 1]),
+                # Scd21 = common-mode out at pair 2 / differential in at pair 1.
+                "scd21_db": _mm_db(mm[:, k_p + 1, 0]),
+            }
 
     if nominal.noise is not None:
-        series["gamma_opt_re"] = [round(float(c.real), 4) for c in nominal.noise.gamma_opt]
-        series["gamma_opt_im"] = [round(float(c.imag), 4) for c in nominal.noise.gamma_opt]
-        series["nfmin_db"] = [round(float(v), 3) for v in nominal.noise.nfmin_db]
+        series["gamma_opt_re"] = [_safe_float(c.real, 4) for c in nominal.noise.gamma_opt]
+        series["gamma_opt_im"] = [_safe_float(c.imag, 4) for c in nominal.noise.gamma_opt]
+        series["nfmin_db"] = [_safe_float(v, 3) for v in nominal.noise.nfmin_db]
         series["noise"] = {
-            "freq_ghz": [round(float(x / 1e9), 5) for x in nominal.noise.freq_hz],
+            "freq_ghz": [_safe_float(x / 1e9, 5) for x in nominal.noise.freq_hz],
             "fmin_db": series["nfmin_db"],
             "g_opt_re": series["gamma_opt_re"],
             "g_opt_im": series["gamma_opt_im"],
@@ -405,11 +427,28 @@ def extract_interactive_chart_data(
                 "s22_mag": [_safe_float(abs(c), 4) for c in s_sub[:, 1, 1]],
             },
         }
-        if nominal.noise is not None and nominal.noise.nfmin_db.size > 0:
+        if (
+            nominal.noise is not None
+            and nominal.noise.nfmin_db.size > 0
+            and not nominal.noise.integrity_issues()
+        ):
             nf_obj = nominal.noise
+            nf_f = nf_obj.freq_hz
+            # Nearest-neighbour guard: never draw a circle from a noise point farther than
+            # half the local noise grid spacing (or 1% of f for a single-point block).
+            nf_steps = np.diff(nf_f) if nf_f.size > 1 else np.empty(0)
             nf_circles: list[list[dict[str, float | None]]] = []
             for f_hz in f_sub:
-                ni = int(np.argmin(np.abs(nf_obj.freq_hz - f_hz)))
+                ni = int(np.argmin(np.abs(nf_f - f_hz)))
+                if nf_steps.size:
+                    left = float(nf_steps[ni - 1]) if ni > 0 else float(nf_steps[0])
+                    right = float(nf_steps[ni]) if ni < nf_steps.size else float(nf_steps[-1])
+                    max_gap = 0.5 * max(left, right) * (1.0 + 1e-9)
+                else:
+                    max_gap = 0.01 * max(abs(float(f_hz)), 1.0)
+                if abs(float(nf_f[ni]) - float(f_hz)) > max_gap:
+                    nf_circles.append([])
+                    continue
                 fmin_val = float(nf_obj.nfmin_db[ni])
                 gopt_val = complex(nf_obj.gamma_opt[ni])
                 rn_val = float(nf_obj.rn_ohm[ni])

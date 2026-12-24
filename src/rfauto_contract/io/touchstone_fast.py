@@ -90,13 +90,8 @@ def _build_noise_data(
     ang = np.deg2rad(arr[:, 3])
     g_opt = mag * (np.cos(ang) + 1j * np.sin(ang))
     rn_ohm = arr[:, 4] * z0_norm
-    if not (
-        np.all(np.isfinite(f_noise))
-        and np.all(np.isfinite(nfmin_db))
-        and np.all(np.isfinite(g_opt))
-        and np.all(np.isfinite(rn_ohm))
-    ):
-        return None
+    # Non-finite entries are preserved (never silently dropped) so read-only forensics
+    # (NoiseData.integrity_issues) can report them; noise metrics refuse corrupt blocks.
     return NoiseData(
         freq_hz=f_noise,
         nfmin_db=nfmin_db,
@@ -222,11 +217,18 @@ def _parse_ts1(lines: list[str], path: Path) -> NetworkData:
 
 
 def _parse_ts2(lines: list[str], path: Path) -> NetworkData:
+    """Parse Touchstone 2.0 keyword files.
+
+    [Two-Port Data Order] is required by the TS 2.0 spec for 2-port files; when a
+    non-conforming file omits it, ``21_12`` (TS 1.x legacy order, scikit-rf default) is
+    assumed, identical to ``touchstone21.parse_touchstone_v21_text``.
+    """
     freq_scale = 1e9
     fmt = "MA"
     z0_default = 50.0
     n_ports: int | None = None
     n_freqs: int | None = None
+    n_noise_freqs: int | None = None
     two_port_order = "21_12"
     matrix_format = "FULL"
     ref_vals: list[float] = []
@@ -237,6 +239,10 @@ def _parse_ts2(lines: list[str], path: Path) -> NetworkData:
     for raw_line in lines:
         clean = _strip_comment(raw_line).strip()
         if not clean:
+            continue
+        if section == "INFO":
+            if clean.upper().startswith("[END INFORMATION]"):
+                section = "HEADER"
             continue
         if clean.startswith("#"):
             freq_scale, _, fmt, z0_default = _parse_option_tokens(clean[1:].split())
@@ -259,6 +265,7 @@ def _parse_ts2(lines: list[str], path: Path) -> NetworkData:
             elif kw == "NUMBER OF FREQUENCIES":
                 n_freqs = int(rest.split()[0])
             elif kw == "NUMBER OF NOISE FREQUENCIES":
+                n_noise_freqs = int(rest.split()[0])
                 continue
             elif kw == "REFERENCE":
                 section = "REFERENCE"
@@ -342,6 +349,15 @@ def _parse_ts2(lines: list[str], path: Path) -> NetworkData:
     else:
         raise FallbackToSkrf(f"Unexpected [Reference] length {len(ref_vals)} for {n_ports}P.")
 
+    if (
+        n_noise_freqs is not None
+        and noise_tokens
+        and len(noise_tokens) % 5 == 0
+        and len(noise_tokens) // 5 != n_noise_freqs
+    ):
+        raise FallbackToSkrf(
+            f"TS2 declared {n_noise_freqs} noise freqs, found {len(noise_tokens) // 5}."
+        )
     noise = _build_noise_data(noise_tokens, freq_scale, z0_noise) if n_ports == 2 else None
     return NetworkData(
         freq_hz=freqs,

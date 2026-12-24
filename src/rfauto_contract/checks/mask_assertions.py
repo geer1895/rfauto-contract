@@ -32,21 +32,36 @@ def _is_satisfied(margin: float, op: ComparisonOp) -> bool:
 def compute_mixed_mode_s(
     s: npt.NDArray[np.complex128], pairs: list[tuple[int, int]]
 ) -> npt.NDArray[np.complex128]:
-    """Convert 4-port single-ended S to mixed-mode matrix [Sdd, Sdc; Scd, Scc]."""
-    p1p, p1n = pairs[0][0] - 1, pairs[0][1] - 1
-    p2p, p2n = pairs[1][0] - 1, pairs[1][1] - 1
-    order = [p1p, p1n, p2p, p2n]
-    s_ord = s[:, order, :][:, :, order]
+    """Convert single-ended S to the mixed-mode matrix [Sdd, Sdc; Scd, Scc] for K pairs.
+
+    ``pairs`` lists K (positive, negative) 1-based port pairs (K=2 for 4-port, 4 for
+    8-port, 6 for 12-port). The result has shape (F, 2K, 2K) with differential rows/cols
+    0..K-1 (in pair order) followed by common-mode rows/cols K..2K-1, computed as
+    S_mm = M S_ord M^-1 with the real orthogonal M (M^-1 = M^T) of Bockelman-Eisenstadt.
+    Ports not listed in ``pairs`` are excluded (block-diagonal identity leaves them out).
+    Assumes a uniform real reference impedance on all paired ports (renormalize first).
+    """
+    n_pairs = len(pairs)
+    if n_pairs < 1:
+        raise ValueError("compute_mixed_mode_s requires at least one differential pair.")
+    s_arr = np.asarray(s, dtype=np.complex128)
+    n_ports = int(s_arr.shape[-1])
+    order: list[int] = []
+    for p_pos, p_neg in pairs:
+        order.extend((int(p_pos) - 1, int(p_neg) - 1))
+    if len(set(order)) != len(order) or any(p < 0 or p >= n_ports for p in order):
+        raise ValueError(
+            f"Invalid differential pairs {pairs!r} for a {n_ports}-port network "
+            "(ports must be unique and 1-based in range)."
+        )
+    s_ord = s_arr[:, order, :][:, :, order]
     inv_sqrt2 = 1.0 / math.sqrt(2.0)
-    m_mat = inv_sqrt2 * np.array(
-        [
-            [1.0, -1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, -1.0],
-            [1.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 1.0],
-        ],
-        dtype=np.complex128,
-    )
+    m_mat = np.zeros((2 * n_pairs, 2 * n_pairs), dtype=np.complex128)
+    for k in range(n_pairs):
+        m_mat[k, 2 * k] = inv_sqrt2
+        m_mat[k, 2 * k + 1] = -inv_sqrt2
+        m_mat[n_pairs + k, 2 * k] = inv_sqrt2
+        m_mat[n_pairs + k, 2 * k + 1] = inv_sqrt2
     return np.asarray(m_mat @ s_ord @ m_mat.T, dtype=np.complex128)
 
 

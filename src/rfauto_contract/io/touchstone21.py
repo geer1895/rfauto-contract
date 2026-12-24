@@ -1,15 +1,23 @@
 """Read-only Touchstone 2.0 / 2.1 parser with full Mixed-Mode unitary transform.
 
 Supports [Version], [Number of Ports], [Two-Port Data Order] (12_21 / 21_12),
-[Number of Frequencies], [Reference], [Matrix Format] (Full / Lower / Upper),
-[Mixed-Mode Order] (e.g. D1,2 D3,4 C1,2 C3,4 with exact S_se = M^H S_mm M),
-[Network Data], [Noise Data], and [End]. Never mutates source files.
+[Number of Frequencies], [Number of Noise Frequencies], [Reference], [Matrix Format]
+(Full / Lower / Upper), [Mixed-Mode Order] (e.g. ``D1,2 D3,4 C1,2 C3,4`` or the
+hyphenated ``D1-2`` spelling, with exact S_se = M^H S_mm M), [Begin Information] ..
+[End Information] (skipped verbatim), [Network Data], multi-line wrapped [Noise Data],
+and [End]. Never mutates source files.
+
+Two-port default order: the Touchstone 2.0/2.1 specification makes [Two-Port Data
+Order] *required* for 2-port files. When a non-conforming file omits it, both this
+parser and ``touchstone_fast`` assume ``21_12`` (the Touchstone 1.x legacy column order
+S11 S21 S12 S22, also scikit-rf's default), so the two loaders never disagree.
 """
 
 from __future__ import annotations
 
 import math
 import re
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -24,8 +32,12 @@ _FREQ_SCALE: dict[str, float] = {
     "MHZ": 1.0e6,
     "GHZ": 1.0e9,
 }
-_MM_TOKEN_RE = re.compile(r"^([SDC])(\d+)(?:,(\d+))?$", re.IGNORECASE)
+_MM_TOKEN_RE = re.compile(r"^([SDC])(\d+)(?:[,\-](\d+))?$", re.IGNORECASE)
 _KW_RE = re.compile(r"^\[([^\]]+)\]\s*(.*)$")
+
+
+class TouchstoneConsistencyWarning(UserWarning):
+    """Non-fatal Touchstone header inconsistency (data is still loaded read-only)."""
 
 
 def _to_complex(a: float, b: float, fmt: str) -> complex:
@@ -116,8 +128,9 @@ def parse_touchstone_v21_text(
     """Parse Touchstone 2.0/2.1 content string into an immutable NetworkData object."""
     version = ""
     n_ports: int | None = None
-    two_port_order = "12_21"
+    two_port_order = "21_12"
     n_freqs_declared: int | None = None
+    n_noise_declared: int | None = None
     matrix_format = "FULL"
     ref_values: list[float] = []
     mm_tokens: list[str] = []
@@ -128,11 +141,16 @@ def parse_touchstone_v21_text(
 
     section = ""
     net_nums: list[float] = []
-    noise_rows: list[list[float]] = []
+    noise_nums: list[float] = []
+    in_info = False
 
     for raw_line in text.splitlines():
         line = raw_line.split("!", 1)[0].strip()
         if not line:
+            continue
+        if in_info:
+            if line.lower().startswith("[end information]"):
+                in_info = False
             continue
         if line.startswith("#") and not option_seen:
             f_scale, fmt, default_z0 = _parse_option_line(line)
@@ -168,6 +186,16 @@ def parse_touchstone_v21_text(
                         f"Invalid [Number of Frequencies]: {n_freqs_declared}"
                     )
                 section = ""
+            elif kw == "number of noise frequencies":
+                n_noise_declared = int(rest)
+                if n_noise_declared < 1:
+                    raise TouchstoneLoadError(
+                        f"Invalid [Number of Noise Frequencies]: {n_noise_declared}"
+                    )
+                section = ""
+            elif kw == "begin information":
+                in_info = True
+                section = ""
             elif kw == "matrix format":
                 matrix_format = rest.upper()
                 if matrix_format not in ("FULL", "LOWER", "UPPER"):
@@ -188,7 +216,7 @@ def parse_touchstone_v21_text(
             elif kw == "noise data":
                 section = "noise"
                 if rest:
-                    noise_rows.append([float(x) for x in rest.split()])
+                    noise_nums.extend(float(x) for x in rest.split())
             elif kw == "end":
                 break
             else:
@@ -202,9 +230,8 @@ def parse_touchstone_v21_text(
         elif section == "network":
             net_nums.extend(float(x) for x in line.split())
         elif section == "noise":
-            vals = [float(x) for x in line.split()]
-            if len(vals) >= 5:
-                noise_rows.append(vals[:5])
+            # Wrapped rows are legal: accumulate a token stream, reshape to 5-tuples later.
+            noise_nums.extend(float(x) for x in line.split())
 
     if not version:
         raise TouchstoneLoadError("Missing required [Version] 2.0/2.1 header.")
@@ -283,9 +310,17 @@ def parse_touchstone_v21_text(
         # Exact inverse unitary transform: S_se = M^H @ S_mm @ M
         m_h = m_mat.conj().T
         s_mat = np.asarray(m_h[None, :, :] @ s_mat @ m_mat[None, :, :], dtype=np.complex128)
-        # Convert mixed-mode reference impedances back to single-ended per-port z0.
+        # Reference impedances. Touchstone 2.x lists [Reference] per *single-ended* port
+        # (port order), with implied mode references Z_D = 2 Z_se, Z_C = Z_se / 2, i.e.
+        # Z_D = 4 Z_C. Some writers instead list one reference per mixed-mode row; that
+        # legacy layout is recognised only when every (D, C) pair is mode-consistent
+        # (Z_D == 4 Z_C per row), in which case Z_se = Z_D / 2 = 2 Z_C. Otherwise the
+        # spec-conforming per-port reading is used, and a pair whose single-ended
+        # references differ (ill-defined Z_D != 4 Z_C) raises a consistency warning.
         z0_se = np.empty(n_ports, dtype=np.complex128)
         z0_assigned = np.zeros(n_ports, dtype=bool)
+        pair_refs: dict[tuple[int, int], dict[str, complex]] = {}
+        row_single: dict[int, complex] = {}
         for row_i, raw_tok in enumerate(mm_tokens):
             mt = _MM_TOKEN_RE.match(raw_tok.strip())
             if not mt:
@@ -293,23 +328,60 @@ def parse_touchstone_v21_text(
             kind = mt.group(1).upper()
             p1 = int(mt.group(2)) - 1
             if kind == "S":
-                z0_se[p1] = z0[row_i]
-                z0_assigned[p1] = True
+                row_single[p1] = complex(z0[row_i])
             else:
                 p2 = int(mt.group(3)) - 1
-                z_pair = 0.5 * z0[row_i] if kind == "D" else 2.0 * z0[row_i]
-                if not z0_assigned[p1]:
-                    z0_se[p1] = z_pair
-                    z0_assigned[p1] = True
-                if not z0_assigned[p2]:
-                    z0_se[p2] = z_pair
-                    z0_assigned[p2] = True
-        if np.all(z0_assigned):
-            z0 = z0_se
+                pair_refs.setdefault((min(p1, p2), max(p1, p2)), {})[kind] = complex(z0[row_i])
+
+        def _mode_consistent(refs: dict[str, complex]) -> bool:
+            if "D" not in refs or "C" not in refs:
+                return False
+            z_d, z_c = refs["D"], refs["C"]
+            return abs(z_d - 4.0 * z_c) <= 1e-9 * max(abs(z_d), 1.0)
+
+        legacy_rows = (
+            len(ref_values) == n_ports
+            and bool(pair_refs)
+            and all(_mode_consistent(r) for r in pair_refs.values())
+        )
+        if legacy_rows:
+            for p_se, z_s in row_single.items():
+                z0_se[p_se] = z_s
+                z0_assigned[p_se] = True
+            for (pa, pb), refs in pair_refs.items():
+                z0_se[pa] = z0_se[pb] = 0.5 * refs["D"]
+                z0_assigned[pa] = z0_assigned[pb] = True
+            if np.all(z0_assigned):
+                z0 = z0_se
+        else:
+            for pa, pb in sorted(pair_refs):
+                if abs(z0[pa] - z0[pb]) > 1e-9 * max(abs(z0[pa]), 1.0):
+                    z_d = complex(z0[pa] + z0[pb])
+                    z_c = complex(z0[pa] * z0[pb] / (z0[pa] + z0[pb]))
+                    warnings.warn(
+                        f"[Reference] inconsistency for pair ({pa + 1},{pb + 1}): asymmetric "
+                        f"single-ended references {z0[pa].real:g}/{z0[pb].real:g} Ohm give "
+                        f"Z_D={z_d.real:g} Ohm != 4*Z_C={4.0 * z_c.real:g} Ohm; the uncoupled "
+                        "mixed-mode reference is ill-defined.",
+                        TouchstoneConsistencyWarning,
+                        stacklevel=2,
+                    )
 
     noise_data: NoiseData | None = None
-    if noise_rows:
-        n_arr = np.asarray(noise_rows, dtype=np.float64)
+    if noise_nums:
+        if len(noise_nums) % 5 != 0:
+            raise TouchstoneLoadError(
+                f"[Noise Data] token count {len(noise_nums)} is not a multiple of 5 "
+                "(freq, NFmin, |Gamma_opt|, angle, Rn)."
+            )
+        n_arr = np.asarray(noise_nums, dtype=np.float64).reshape(-1, 5)
+        if n_noise_declared is not None and n_arr.shape[0] != n_noise_declared:
+            raise TouchstoneLoadError(
+                f"Declared [Number of Noise Frequencies]={n_noise_declared}, "
+                f"parsed {n_arr.shape[0]}."
+            )
+        # Non-finite noise entries are preserved (not silently dropped) so read-only
+        # forensics (NoiseData.integrity_issues) can report them; metrics refuse them.
         nf_f = n_arr[:, 0] * f_scale
         nf_min = n_arr[:, 1]
         g_mag = n_arr[:, 2]
@@ -345,7 +417,7 @@ def load_touchstone_v21(
     if not src.is_file():
         raise TouchstoneLoadError(f"Touchstone 2.1 file not found: {src}")
     return parse_touchstone_v21_text(
-        src.read_text(encoding="utf-8"),
+        src.read_text(encoding="utf-8-sig"),
         source_path=src,
         convert_mixed_mode_to_se=convert_mixed_mode_to_se,
     )

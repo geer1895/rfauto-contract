@@ -37,6 +37,19 @@ def compute_noise_factor_at_gamma(
     return float(fmin_lin + (4.0 * rn_norm * abs(gamma_s - gamma_opt) ** 2) / denom)
 
 
+def source_gamma_in_noise_frame(z_source_ohm: float, z0_ohm: float) -> complex:
+    """Reflection coefficient of a real source impedance in the noise reference frame z0.
+
+    Moebius map Gamma_s = (Z_s - Z0) / (Z_s + Z0); equals 0 only when Z_s == Z0. Used to
+    evaluate the 50-Ohm NF when noise parameters are referenced to e.g. 75 Ohm.
+    """
+    if z0_ohm <= 0.0 or not math.isfinite(z0_ohm):
+        raise ValueError(f"z0_ohm must be positive finite, got {z0_ohm!r}")
+    if z_source_ohm < 0.0 or not math.isfinite(z_source_ohm):
+        raise ValueError(f"z_source_ohm must be non-negative finite, got {z_source_ohm!r}")
+    return complex((z_source_ohm - z0_ohm) / (z_source_ohm + z0_ohm))
+
+
 def compute_noise_circle(
     nfmin_db: float,
     gamma_opt: complex,
@@ -135,6 +148,21 @@ class NoiseCirclesMatchRule:
                     message=f"Abstained: Touchstone file {sp_path.name} contains no noise block.",
                 )
             nf = net.noise
+            nf_issues = nf.integrity_issues()
+            if nf_issues:
+                return CheckResult(
+                    rule_id=self.rule_id,
+                    category="bound",
+                    tier=VerdictTier.CONDITIONAL_BOUND,
+                    status=CheckStatus.OUT_OF_SCOPE,
+                    assumptions_checked=assumptions,
+                    provenance=self.provenance,
+                    message=(
+                        f"Abstained: noise block in {sp_path.name} fails integrity "
+                        f"({'; '.join(nf_issues)})."
+                    ),
+                    details={"noise_integrity_issues": nf_issues},
+                )
             freqs = nf.freq_hz
             nfmin_arr = nf.nfmin_db
             gopt_arr = nf.gamma_opt
@@ -169,8 +197,9 @@ class NoiseCirclesMatchRule:
             rn_w = parse_impedance_ohm(config["rn_ohm"])
             worst_f = None
 
+        # 50-Ohm source mapped into the noise reference frame z0 (Moebius; 0 iff z0 == 50).
         nf_50_lin = compute_noise_factor_at_gamma(
-            fmin_worst, gopt_w, rn_w, 0.0 + 0.0j, z0_ohm=z0
+            fmin_worst, gopt_w, rn_w, source_gamma_in_noise_frame(50.0, z0), z0_ohm=z0
         )
         nf_50_db = 10.0 * math.log10(max(nf_50_lin, 1e-12))
         margin = target_nf_db - fmin_worst

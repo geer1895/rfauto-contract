@@ -1,4 +1,4 @@
-/* rfauto · Contract v1.0.0 — Precision RF Engineering Tools & Renderers
+/* rfauto · Contract v1.1.0 — Precision RF Engineering Tools & Renderers
  * Zero external deps, zero CDN URLs, pure CSS-token SVG & complex algebra.
  *   - computeImpedanceReadout: exact Γ -> Z, Y, VSWR, RL, L_eq / C_eq
  *   - renderStabilityGainSvg: dual-pane μ/μ'/K + MAG/MSG/Mason U/NFmin

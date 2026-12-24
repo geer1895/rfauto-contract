@@ -338,6 +338,23 @@ def compute_effective_return_loss_db(
     return float(min(60.0, -20.0 * math.log10(max(rho_eff, 1e-3))))
 
 
+def _mixed_mode_at_50(
+    net: NetworkData, pairs: list[tuple[int, int]]
+) -> npt.NDArray[np.complex128]:
+    """Mixed-mode S after 50 Ohm power-wave renormalization (M S M^T needs uniform z0)."""
+    from rfauto_contract.core.renorm import needs_renormalization, renormalize_network
+
+    if len(pairs) < 2:
+        raise ValueError("Differential SDD21 channel extraction requires >= 2 differential pairs.")
+    eff = net
+    if net.is_finite and needs_renormalization(net.z0_matrix(), 50.0):
+        try:
+            eff = renormalize_network(net, z_ref=50.0)
+        except np.linalg.LinAlgError as exc:
+            raise ValueError(f"50 Ohm power-wave renormalization failed: {exc}") from exc
+    return compute_mixed_mode_s(eff.s, pairs)
+
+
 def _extract_channel_transfer(
     net: NetworkData, spec: SiPiChannelSpec
 ) -> tuple[npt.NDArray[np.complex128], npt.NDArray[np.complex128], float, float | None, str]:
@@ -347,11 +364,14 @@ def _extract_channel_transfer(
     f_nyq_hz = 0.5 * f_baud_gbps * 1e9
     idx_nyq = int(np.argmin(np.abs(net.freq_hz - f_nyq_hz)))
     if is_diff and net.n_ports >= 4:
-        mm = compute_mixed_mode_s(net.s, spec.diff_pairs)
+        mm = _mixed_mode_at_50(net, spec.diff_pairs)
+        n_pairs = len(spec.diff_pairs)
         h_f = mm[:, 1, 0]  # SDD21
         s_refl = mm[:, 0, 0]  # SDD11
         rl_nyq = float(-20.0 * math.log10(max(abs(complex(s_refl[idx_nyq])), 1e-12)))
-        scd_nyq = float(20.0 * math.log10(max(abs(complex(mm[idx_nyq, 3, 0])), 1e-12)))
+        scd_nyq = float(
+            20.0 * math.log10(max(abs(complex(mm[idx_nyq, n_pairs + 1, 0])), 1e-12))
+        )
         return (
             np.asarray(h_f, dtype=np.complex128),
             np.asarray(s_refl, dtype=np.complex128),
@@ -512,7 +532,7 @@ def evaluate_multi_aggressor_crosstalk(
                 )
             is_diff = (net.n_ports >= 4) if differential is None else differential
             if is_diff and net.n_ports >= 4:
-                mm = compute_mixed_mode_s(net.s, pairs)
+                mm = _mixed_mode_at_50(net, pairs)
                 h_agg = np.asarray(mm[:, 1, 0], dtype=np.complex128)
             else:
                 h_agg = np.asarray(net.s[:, 1, 0], dtype=np.complex128)
@@ -773,7 +793,18 @@ def evaluate_si_pi_channel(
             },
         )
 
-    h_raw, s_refl, rl_nyq_db, scd21_nyq_db, mode_label = _extract_channel_transfer(net, cfg)
+    try:
+        h_raw, s_refl, rl_nyq_db, scd21_nyq_db, mode_label = _extract_channel_transfer(
+            net, cfg
+        )
+    except ValueError as exc:
+        return CheckResult(
+            rule_id="checks.si_pi.channel",
+            category="si_pi",
+            tier=VerdictTier.SPEC_ASSERTION,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message=f"Abstained: channel transfer extraction failed ({exc}).",
+        )
     erl_db = compute_effective_return_loss_db(
         net.freq_hz,
         s_refl,

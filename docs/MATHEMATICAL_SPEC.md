@@ -109,7 +109,7 @@
 ### 规则 B7（Tier 3 参考）：Cohn 窄带有限 $Q_u$ 滤波器插损理想参考（`bounds.cohn_filter_loss`）
 - **层级**：`Tier 3 (MODEL_BENCHMARK)`（仅 `WARN`，绝不判失败）
 - **文献出处**：S. B. Cohn, *Proc. IRE*, 1959; Matthaei-Young-Jones.
-- **精确公式**：$\text{IL}_0\,(\text{dB}) \approx 4.343 \cdot \frac{\sum_{i=1}^N g_i}{\text{FBW} \cdot Q_u}$。
+- **精确公式**：$\text{IL}_0\,(\text{dB}) = \frac{10}{\ln 10} \cdot \frac{\sum_{i=1}^N g_i}{\text{FBW} \cdot Q_u}$。
 - **前置条件**：`topology_class == "filter"`, $\text{FBW} \le 0.15$，给定阶数 $N$、标准原型与估计 $Q_u$。
 - **自检测试**：$Q_u \to \infty \Rightarrow \text{IL}_0 \to 0$；3 阶巴特沃斯 $\sum g_i = 4$ 精确验证。
 
@@ -160,7 +160,7 @@
 1. **增补规则 B13–B18（规则库总计 18 条）**：
    - `B13 bounds.noise_circles_match`（Tier 1）：精确噪声因子 $F(\Gamma_s) = F_{\min} + \frac{4R_n}{Z_0}\frac{|\Gamma_s-\Gamma_{\text{opt}}|^2}{(1-|\Gamma_s|^2)|1+\Gamma_{\text{opt}}|^2}$、50 Ω 噪声系数与等噪声圆 $(C_F, R_F)$。
    - `B14 bounds.stability_circles`（Tier 1/2）：源/载稳定圆 $(C_S, R_S, C_L, R_L)$、Edwards-Sinsky $\mu/\mu'$ 与 50 Ω 原点振荡风险检验。
-   - `B15 bounds.skin_effect_loss`（Tier 2/3）：$\alpha_d = 27.3\sqrt{\varepsilon_{\text{eff}}}\tan\delta/\lambda_0$ 介质损耗 + 趋肤深度 $\delta_s$ + Hammerstad-Jensen 粗糙度系数 $K_{SR}=1+\frac{2}{\pi}\arctan(1.4(R_q/\delta_s)^2)$。
+   - `B15 bounds.skin_effect_loss`（Tier 2/3）：$\alpha_d = \frac{20\pi}{\ln 10}\sqrt{\varepsilon_{\text{eff}}}\tan\delta/\lambda_0$ 介质损耗 + 趋肤深度 $\delta_s$ + Hammerstad-Jensen 粗糙度系数 $K_{SR}=1+\frac{2}{\pi}\arctan(1.4(R_q/\delta_s)^2)$。
    - `B16 bounds.harmonic_filter_order`（Tier 1）：Butterworth / Chebyshev（$\text{acosh}$）/ Elliptic（完全椭圆积分比）精确最低阶数 $N_{\min}$。
    - `B17 bounds.link_budget_shannon`（Tier 1）：FSPL + $k_B T B$ 热噪声底 + 香农容量 $C = B\log_2(1+\text{SNR})$。
    - `B18 bounds.coupled_line_directivity`（Tier 1）：无源 4 端口定向耦合器最小直通插损 $\text{IL}_{\text{thru,min}} = -10\log_{10}(1 - 10^{-C_{\text{dB}}/10})$。

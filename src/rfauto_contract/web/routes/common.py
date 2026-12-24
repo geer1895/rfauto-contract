@@ -155,7 +155,7 @@ def _network_to_showcase_item(
         s12 = [round(float(s12_full[i]), 2) for i in idx]
         metrics["max_s21_db"] = round(float(np.max(s21_full)), 2)
         metrics["min_s21_db"] = round(float(np.min(s21_full)), 2)
-    if net.noise is not None:
+    if net.noise is not None and bool(np.all(np.isfinite(net.noise.nfmin_db))):
         metrics["nfmin_min_db"] = round(float(np.min(net.noise.nfmin_db)), 2)
     return {
         "filename": filename,

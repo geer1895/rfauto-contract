@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,10 @@ def _extract_noise_data(ntwk: Any) -> NoiseData | None:
         z0_val = float(z0_arr[0, 0].real) if z0_arr.ndim == 2 else float(z0_arr[0].real)
         if not np.isfinite(z0_val) or z0_val <= 0.0:
             z0_val = 50.0
+        # scikit-rf re-derives (nfmin, g_opt, rn) from its internal noise-correlation
+        # matrices, which can yield NaN artifacts unrelated to the file content (e.g.
+        # ts_ex_17.ts). Such skrf-derived blocks are dropped here; the native parsers
+        # (touchstone_fast / touchstone21) preserve raw corrupt blocks for forensics.
         if f_noise.size == 0 or not (
             np.all(np.isfinite(f_noise))
             and np.all(np.isfinite(nfmin_db))
@@ -81,6 +86,53 @@ def from_skrf_network(ntwk: Any, *, source_path: Path | None = None) -> NetworkD
     )
 
 
+_VERSION_RE = re.compile(r"^\[version\]\s*([0-9.]+)", re.IGNORECASE)
+_SNIFF_MAX_BYTES = 16 * 1024 * 1024
+
+
+def _sniff_needs_v21(file_path: Path) -> bool:
+    """Stream the header (not just the first 4 KB) to detect TS 2.1 / mixed-mode files.
+
+    Scans line by line, skipping comments and [Begin Information] blocks, and stops at
+    the first [Network Data] / [Noise Data] keyword or bare numeric data row (TS 1.x),
+    with a hard 16 MB safety cap. Matches ``[Version] 2.1`` exactly (a stray "2.1" in a
+    comment no longer misroutes the file).
+    """
+    read = 0
+    in_info = False
+    seen_keyword = False
+    with file_path.open("r", encoding="utf-8-sig", errors="ignore") as fh:
+        for raw in fh:
+            read += len(raw)
+            if read > _SNIFF_MAX_BYTES:
+                break
+            line = raw.split("!", 1)[0].strip().lower()
+            if not line:
+                continue
+            if in_info:
+                if line.startswith("[end information]"):
+                    in_info = False
+                continue
+            if line.startswith("[begin information]"):
+                in_info = True
+                continue
+            if line.startswith("["):
+                seen_keyword = True
+            m_ver = _VERSION_RE.match(line)
+            if m_ver:
+                if m_ver.group(1) == "2.1":
+                    return True
+                continue
+            if line.startswith("[mixed-mode order]"):
+                return True
+            if line.startswith(("[network data]", "[noise data]", "[end]")):
+                break
+            if not seen_keyword and (line[0].isdigit() or line[0] in "+-."):
+                # TS 1.x data row reached (TS 2.x numeric [Reference] rows keep scanning).
+                break
+    return False
+
+
 def load_touchstone(path: str | Path) -> NetworkData:
     """Load `.sNp` / `.ts` (v1/v2/v2.1 mixed-mode), CITIFILE `.cti`, or MDIF `.mdf` read-only."""
     file_path = Path(path).resolve()
@@ -104,10 +156,10 @@ def load_touchstone(path: str | Path) -> NetworkData:
 
     # Dispatch Touchstone 2.1 / mixed-mode headers directly to touchstone21 parser.
     try:
-        head = file_path.read_text(encoding="utf-8", errors="ignore")[:4096].lower()
+        needs_v21 = _sniff_needs_v21(file_path)
     except OSError as exc:
         raise TouchstoneLoadError(f"Failed to read {file_path}: {exc}") from exc
-    if ("[version]" in head and "2.1" in head) or "[mixed-mode order]" in head:
+    if needs_v21:
         from rfauto_contract.io.touchstone21 import load_touchstone_v21
 
         return load_touchstone_v21(file_path)

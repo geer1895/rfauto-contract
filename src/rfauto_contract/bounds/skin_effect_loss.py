@@ -17,6 +17,8 @@ from rfauto_contract.core.units import (
 
 _C0 = 299_792_458.0
 _MU0 = 4.0e-7 * math.pi
+# Exact dielectric attenuation coefficient: pi * (20 / ln 10) dB/Np = 27.2875... (formerly 27.3).
+_ALPHA_D_DB_COEFF = 20.0 * math.pi / math.log(10.0)
 
 
 def compute_dielectric_loss_db_per_m(
@@ -26,7 +28,7 @@ def compute_dielectric_loss_db_per_m(
     if freq_hz <= 0.0 or er_eff <= 0.0:
         raise ValueError("freq_hz and er_eff must be strictly positive.")
     lam0 = _C0 / freq_hz
-    return float(27.3 * math.sqrt(er_eff) * tan_delta / lam0)
+    return float(_ALPHA_D_DB_COEFF * math.sqrt(er_eff) * tan_delta / lam0)
 
 
 def compute_hammerstad_roughness_factor(

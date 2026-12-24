@@ -16,10 +16,51 @@ from rfauto_contract.checks.forensics import (
 )
 from rfauto_contract.checks.time_domain import check_tdr_profile
 from rfauto_contract.checks.undersampling import check_undersampling
-from rfauto_contract.core.enums import CheckStatus
-from rfauto_contract.core.models import ContractReport, NetworkData
+from rfauto_contract.core.enums import CheckStatus, VerdictTier
+from rfauto_contract.core.models import CheckResult, ContractReport, NetworkData
 from rfauto_contract.engine.cache import ResultCache, hash_file_sha256
 from rfauto_contract.io.touchstone import load_touchstone
+
+
+def _noise_integrity_result(net: NetworkData, issues: list[str]) -> CheckResult:
+    """Read-only forensic verdict on the 2-port [Noise Data] block (never mutates it)."""
+    nf = net.noise
+    assert nf is not None
+    details: dict[str, Any] = {
+        "n_noise_freqs": int(nf.freq_hz.shape[0]),
+        "noise_z0_ohm": float(nf.z0_ohm),
+        "issues": issues,
+    }
+    finite_f = nf.freq_hz[np.isfinite(nf.freq_hz)]
+    if finite_f.size:
+        details["noise_f_min_ghz"] = float(np.min(finite_f) / 1e9)
+        details["noise_f_max_ghz"] = float(np.max(finite_f) / 1e9)
+    if issues:
+        return CheckResult(
+            rule_id="checks.forensics.noise_integrity",
+            category="forensics",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.FAIL,
+            message=f"Noise-parameter integrity violation: {'; '.join(issues)}.",
+            remediation_hint=(
+                "Re-export the [Noise Data] block with finite, strictly ascending frequencies, "
+                "Fmin >= 0 dB, |Gamma_opt| < 1 and Rn > 0; noise metrics (nfmin_db, "
+                "nf_50ohm_db) refuse to evaluate corrupted blocks."
+            ),
+            interpretation=(
+                "Fmin < 0 dB, |Gamma_opt| >= 1 or Rn <= 0 are physically impossible for a "
+                "linear noisy 2-port; the noise block is corrupt or mis-normalized."
+            ),
+            details=details,
+        )
+    return CheckResult(
+        rule_id="checks.forensics.noise_integrity",
+        category="forensics",
+        tier=VerdictTier.HARD_VIOLATION,
+        status=CheckStatus.PASS,
+        message=f"Noise-parameter integrity verified ({details['n_noise_freqs']} points).",
+        details=details,
+    )
 
 
 def diagnose_network(
@@ -29,9 +70,14 @@ def diagnose_network(
     name: str | None = None,
     measured_mask: np.ndarray | None = None,
 ) -> ContractReport:
-    """Run zero-YAML X-Ray triage on an in-memory NetworkData object."""
-    r_int = check_integrity(net)
-    r_pas = check_passivity(net, artifact_origin=origin)
+    """Run zero-YAML X-Ray triage on an in-memory NetworkData object.
+
+    ``measured_mask`` (rfauto partial-measurement discipline) is threaded consistently
+    into integrity, passivity, and reciprocity so zero/NaN placeholders for unmeasured
+    S_ij never contaminate measured entries (no renormalization across the mask).
+    """
+    r_int = check_integrity(net, measured_mask=measured_mask)
+    r_pas = check_passivity(net, artifact_origin=origin, measured_mask=measured_mask)
     is_active = r_pas.status == CheckStatus.FAIL and net.n_ports == 2
     if is_active:
         # Keep status=FAIL for strict read-only triage, but avoid mislabeling normal active devices.
@@ -50,6 +96,10 @@ def diagnose_network(
             }
         )
     results = [r_int, r_pas]
+    noise_issues: list[str] | None = None
+    if net.noise is not None:
+        noise_issues = net.noise.integrity_issues()
+        results.append(_noise_integrity_result(net, noise_issues))
     if net.n_ports >= 2:
         results.append(
             check_reciprocity(net, artifact_origin=origin, measured_mask=measured_mask)
@@ -95,8 +145,10 @@ def diagnose_network(
             "max_mason_u_db": float(np.nanmax(u_vals)) if np.any(np.isfinite(u_vals)) else 0.0,
         }
         if net.noise is not None:
-            active_summary["nfmin_min_db"] = float(np.min(net.noise.nfmin_db))
-            active_summary["nfmin_max_db"] = float(np.max(net.noise.nfmin_db))
+            nfmin_arr = np.asarray(net.noise.nfmin_db, dtype=np.float64)
+            if np.any(np.isfinite(nfmin_arr)):
+                active_summary["nfmin_min_db"] = float(np.nanmin(nfmin_arr))
+                active_summary["nfmin_max_db"] = float(np.nanmax(nfmin_arr))
 
     label = name or (net.source_path.name if net.source_path else net.name or "network")
     overall = (
@@ -112,6 +164,12 @@ def diagnose_network(
         "f_min_ghz": f_min,
         "f_max_ghz": f_max,
         "has_noise": net.noise is not None,
+        "noise_integrity": (
+            None
+            if noise_issues is None
+            else {"clean": not noise_issues, "issues": noise_issues}
+        ),
+        "measured_mask_applied": measured_mask is not None,
         "detected_active": is_active,
         "artifact_origin": origin,
         "active_summary": active_summary,

@@ -1,4 +1,4 @@
-"""Unit tests for v1.0.0 L-match synthesis, 15 Pareto curves, and 2-port stability/noise JSON."""
+"""Unit tests for v1.1.0 L-match synthesis, 15 Pareto curves, and 2-port stability/noise JSON."""
 
 from __future__ import annotations
 

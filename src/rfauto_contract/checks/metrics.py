@@ -286,14 +286,22 @@ def _make_mixed_mode_fn(metric: str) -> MetricFn:
             raise ValueError(
                 f"Mixed-mode metric {metric!r} requires device.differential_pairs declaration."
             )
-        if net.n_ports < 4:
-            raise ValueError(f"Mixed-mode metric {metric!r} requires >= 4 ports.")
+        n_pairs = len(pairs)
+        if n_pairs < 1 or net.n_ports < 2 * n_pairs:
+            raise ValueError(
+                f"Mixed-mode metric {metric!r} requires >= {2 * max(n_pairs, 1)} ports "
+                f"for {n_pairs} differential pair(s), got {net.n_ports}."
+            )
         s_mm = compute_mixed_mode_s(net.s[mask], pairs)
-        block_offset = {"sdd": (0, 0), "sdc": (0, 2), "scd": (2, 0), "scc": (2, 2)}[metric[:3]]
-        po = (rule.port_out - 1) if rule.port_out is not None else 1
+        k = n_pairs
+        block_offset = {"sdd": (0, 0), "sdc": (0, k), "scd": (k, 0), "scc": (k, k)}[metric[:3]]
+        po = (rule.port_out - 1) if rule.port_out is not None else min(1, k - 1)
         pi = (rule.port_in - 1) if rule.port_in is not None else 0
-        if po not in (0, 1) or pi not in (0, 1):
-            raise ValueError(f"Mixed-mode port indices must be 1 or 2, got ({po+1},{pi+1}).")
+        if not (0 <= po < k) or not (0 <= pi < k):
+            raise ValueError(
+                f"Mixed-mode port indices must lie in [1, {k}] (number of differential "
+                f"pairs), got ({po + 1},{pi + 1})."
+            )
         entry = s_mm[:, block_offset[0] + po, block_offset[1] + pi]
         if metric.endswith("_mag"):
             return (
@@ -340,18 +348,39 @@ def _make_noise_fn(metric: str) -> MetricFn:
         if net.noise is None:
             raise ValueError(f"Metric {metric!r} requires noise parameters in Touchstone file.")
         nf = net.noise
+        issues = nf.integrity_issues()
+        if issues:
+            raise ValueError(
+                f"Metric {metric!r} refused: noise block fails integrity ({'; '.join(issues)})."
+            )
         sub_f = net.freq_hz[mask]
-        n_mask = (nf.freq_hz >= float(sub_f[0])) & (nf.freq_hz <= float(sub_f[-1]))
-        if not np.any(n_mask):
-            raise ValueError(f"No noise parameter frequencies in band for {metric!r}.")
+        f_lo_req = float(sub_f[0])
+        f_hi_req = float(sub_f[-1])
+        nf_lo = float(nf.freq_hz[0])
+        nf_hi = float(nf.freq_hz[-1])
+        tol_lo = max(1.0, 1e-6 * abs(f_lo_req))
+        tol_hi = max(1.0, 1e-6 * abs(f_hi_req))
+        if f_lo_req < nf_lo - tol_lo or f_hi_req > nf_hi + tol_hi:
+            # Never flat-clamp (np.interp edge hold) noise parameters outside their coverage.
+            raise ValueError(
+                f"Metric {metric!r} refused: band samples [{f_lo_req / 1e9:.6g}, "
+                f"{f_hi_req / 1e9:.6g}] GHz extend beyond noise-parameter coverage "
+                f"[{nf_lo / 1e9:.6g}, {nf_hi / 1e9:.6g}] GHz (extrapolation forbidden)."
+            )
         if metric == "nfmin_db":
             return (
-                np.asarray(np.interp(sub_f, nf.freq_hz[n_mask], nf.nfmin_db[n_mask]), dtype=float),
+                np.asarray(np.interp(sub_f, nf.freq_hz, nf.nfmin_db), dtype=np.float64),
                 parse_db(rule.limit),
                 "dB",
             )
-        from rfauto_contract.bounds.noise_circles import compute_noise_factor_at_gamma
+        from rfauto_contract.bounds.noise_circles import (
+            compute_noise_factor_at_gamma,
+            source_gamma_in_noise_frame,
+        )
 
+        # A 50-Ohm source expressed in the noise-parameter reference frame nf.z0_ohm
+        # (Moebius map; equals 0 only when nf.z0_ohm == 50 Ohm).
+        gamma_50 = source_gamma_in_noise_frame(50.0, nf.z0_ohm)
         nf50_vals = np.array(
             [
                 10.0
@@ -361,18 +390,18 @@ def _make_noise_fn(metric: str) -> MetricFn:
                             float(nf.nfmin_db[idx]),
                             complex(nf.gamma_opt[idx]),
                             float(nf.rn_ohm[idx]),
-                            0.0 + 0.0j,
+                            gamma_50,
                             z0_ohm=nf.z0_ohm,
                         ),
                         1e-12,
                     )
                 )
-                for idx in np.where(n_mask)[0]
+                for idx in range(nf.freq_hz.shape[0])
             ],
             dtype=np.float64,
         )
         return (
-            np.asarray(np.interp(sub_f, nf.freq_hz[n_mask], nf50_vals), dtype=np.float64),
+            np.asarray(np.interp(sub_f, nf.freq_hz, nf50_vals), dtype=np.float64),
             parse_db(rule.limit),
             "dB",
         )
@@ -459,7 +488,7 @@ def create_default_metric_registry() -> MetricRegistry:
             _make_mixed_mode_fn(mm),
             category="mixed_mode",
             units=u,
-            description=f"4-port mixed-mode {mm.upper()}",
+            description=f"Mixed-mode {mm.upper()} (N-pair: 4/8/12-port)",
         )
     reg.register(
         "stability_k", _make_active_fn("stability_k", "k"), category="active", units="k"

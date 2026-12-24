@@ -1,4 +1,4 @@
-"""Operation Agent-Native Polish regression tests for rfauto-contract v1.0.0."""
+"""Operation Agent-Native Polish regression tests for rfauto-contract v1.1.0."""
 
 from __future__ import annotations
 

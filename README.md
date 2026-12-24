@@ -78,7 +78,7 @@ cd rfauto-contract
 pip install -e ".[mcp]"   # or: pip install -e .  /  pip install -e ".[dev]"
 
 # Direct pinned install from GitHub tag (e.g. CI or family integration)
-pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.0.0"
+pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.1.0"
 ```
 
 When installed alongside `rfauto`, `rfauto-kb`, or `rfauto-helm`, zero cross-repo Python imports are required — packages interoperate via neutral `v1.0` files (`.rfpack.zip`, `contract_mask.json`, `corner_manifest.json`, `spec_targets.json`) and optional `entry_points`.
@@ -138,7 +138,7 @@ print(report.overall_status.value, report.exit_code)
 
 ---
 
-## Visual Web Workbench (`v1.0.0`, Offline & Bilingual)
+## Visual Web Workbench (`v1.1.0`, Offline & Bilingual)
 
 Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers) with two themes (**Bench Dark** / **Lab Paper**), instant `ZH` / `EN` switching, and a 6-step interactive guide.
 
@@ -167,7 +167,7 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 - **Drop-in `rfauto` plugin (zero coupling)**: When installed alongside `rfauto`, registers `rfauto.hooks`, `rfauto.exporters`, and `rfauto.candidate_gates` automatically — with zero `import rfauto` in `src/rfauto_contract/`.
 
 <details>
-<summary><b>Expand deep technical & math specifications (`v1.0.0`)</b></summary>
+<summary><b>Expand deep technical & math specifications (`v1.1.0`)</b></summary>
 
 - **Pure-NumPy fast Touchstone 1.0/2.0 loader** (`io/touchstone_fast.py`) + **unified `.cti` / `.mdf` / TS 2.1 dispatch** (`io/touchstone.py`).
 - **40 SymPy-verified `RF-Bounds` rules** (`30 core_rf` + `10 rf_system`; **6 `.sNp` data-driven + 34 analytical pre-flight**), **27 live Pareto curves**, and **26 declarative plugin metrics**.
@@ -198,7 +198,7 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {1.0.0},
+  version = {1.1.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 
 ## Release Notes
 
-Release Notes: This focused `v1.0.0` release removes non-core speculative modules and JSON-shell payload checks, restores 40 cohesive SymPy-verified `RF-Bounds` rules (`30 core_rf + 10 rf_system`; 6 `.sNp` data-driven + 34 analytical pre-flight), wires `.cti`/`.mdf`/TS 2.1 directly into `load_touchstone()`, exposes IEEE 370 fixture forensics via CLI (`rfauto-contract fixture`) and MCP (`rf_audit_fixture`, 13 read-only tools + 2 resources), labels SI/PI COM/ERL honestly as simplified analytical approximations, keeps zero-CDN WCAG 2.1 AA Loop Bench, and preserves strictly zero PyPI distribution. Current version: `v1.0.0`.
+Release Notes: This `v1.1.0` release upgrades the SymPy audit to genuine 40/40 bidirectional live cross-checks (`symbolic_checked_count=40`, `live_impl_checked_count=40`) that call every production bound function or rule on synthetic Touchstone artifacts, calibrates exact constants (`10/ln10` Cohn loss, `20*pi/ln10` dielectric loss, exact Bessel TE11 root, exact Gaussian EVM, piecewise microstrip `eps_eff`, `|1+Gamma_opt|^2` noise factor), preserves `NoiseData` through power-wave renormalization with Mobius-correct non-50 Ohm `nf_50ohm_db`, adds read-only noise-block integrity forensics, hardens Touchstone 2.1 parsing (large headers, `[Begin Information]`, hyphenated mixed-mode tokens, multi-line `[Noise Data]`), generalizes mixed-mode metrics to 4/8/12 ports, and honors partial `measured_mask` before renormalization, while keeping 40 bounds, 26 metrics, 13 read-only MCP tools, zero CDN, and strictly zero PyPI distribution. Current version: `v1.1.0`.

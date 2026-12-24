@@ -70,7 +70,12 @@ def renormalize_s(
 
 
 def renormalize_network(net: NetworkData, z_ref: float = 50.0) -> NetworkData:
-    """Return a NetworkData renormalized to uniform real z_ref (or net itself if unchanged)."""
+    """Return a NetworkData renormalized to uniform real z_ref (or net itself if unchanged).
+
+    Noise parameters (``net.noise``) are preserved unchanged: they are referenced to their
+    own ``NoiseData.z0_ohm`` (independent of the S-parameter port impedances), and every
+    downstream consumer maps source reflections into that frame via a Moebius transform.
+    """
     if not net.is_finite:
         return net
     z0_mat = net.z0_matrix()
@@ -86,4 +91,5 @@ def renormalize_network(net: NetworkData, z_ref: float = 50.0) -> NetworkData:
         z0=z0_new,
         source_path=net.source_path,
         name=net.name,
+        noise=net.noise,
     )

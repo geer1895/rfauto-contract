@@ -6,7 +6,7 @@ import numpy as np
 
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec, NetworkData
-from rfauto_contract.core.renorm import renormalize_network
+from rfauto_contract.core.renorm import needs_renormalization, renormalize_network
 from rfauto_contract.core.units import parse_frequency_hz
 
 # Default tolerances keyed by artifact_origin (IEEE Std 370-2020 aligned).
@@ -149,13 +149,68 @@ def compute_rqmi_percent(rec_err: np.ndarray) -> float:
     return float(max(0.0, min(100.0, 100.0 * (1.0 - float(np.mean(rec_err))))))
 
 
-def check_integrity(net: NetworkData) -> CheckResult:
-    """Verify finite entries and strictly ascending frequency grid."""
+def _normalize_measured_mask(
+    net: NetworkData, measured_mask: np.ndarray | None
+) -> tuple[np.ndarray | None, bool]:
+    """Return (bool mask or None, is_partial). Raises ValueError on shape mismatch.
+
+    A mask that marks every entry as measured is equivalent to no mask.
+    """
+    if measured_mask is None:
+        return None, False
+    m = np.asarray(measured_mask, dtype=bool)
+    if m.shape != (net.n_ports, net.n_ports):
+        raise ValueError(
+            f"measured_mask shape {m.shape} does not match ({net.n_ports}, {net.n_ports})."
+        )
+    return m, not bool(np.all(m))
+
+
+def _zero_fill_unmeasured(net: NetworkData, m: np.ndarray) -> NetworkData:
+    """Copy of net with unmeasured entries set to 0 (keeps NaN fill out of measured math)."""
+    s_m = np.where(m[np.newaxis, :, :], net.s, 0.0 + 0.0j)
+    return NetworkData(
+        freq_hz=net.freq_hz,
+        s=s_m,
+        z0=net.z0,
+        source_path=net.source_path,
+        name=net.name,
+        noise=net.noise,
+    )
+
+
+def check_integrity(net: NetworkData, *, measured_mask: np.ndarray | None = None) -> CheckResult:
+    """Verify finite entries and strictly ascending frequency grid.
+
+    With a ``measured_mask`` (rfauto partial-measurement discipline), only measured S
+    entries are required to be finite; unmeasured placeholders (NaN or 0) are ignored.
+    """
     issues: list[str] = []
-    if not net.is_finite:
+    try:
+        m, partial = _normalize_measured_mask(net, measured_mask)
+        mask_error: str | None = None
+    except ValueError as exc:
+        m, partial = None, False
+        mask_error = str(exc)
+    if m is not None and partial:
+        finite = bool(
+            np.all(np.isfinite(net.freq_hz))
+            and np.all(np.isfinite(net.z0))
+            and np.all(np.isfinite(net.s[:, m]))
+        )
+    else:
+        finite = net.is_finite
+    if not finite:
         issues.append("contains NaN or Inf values")
     if not net.is_freq_strictly_ascending:
         issues.append("frequency vector is not strictly ascending")
+    mask_details: dict[str, object] = (
+        {"measured_mask_applied": True, "measured_entries": int(np.sum(m))}
+        if m is not None and partial
+        else {}
+    )
+    if mask_error is not None:
+        mask_details["measured_mask_ignored"] = mask_error
 
     if issues:
         return CheckResult(
@@ -172,6 +227,7 @@ def check_integrity(net: NetworkData) -> CheckResult:
                 "Invalid numerical entries corrupt all downstream physical and spec checks; "
                 "re-export the Touchstone file before interpreting any metric."
             ),
+            details=mask_details,
         )
     return CheckResult(
         rule_id="checks.forensics.integrity",
@@ -179,6 +235,7 @@ def check_integrity(net: NetworkData) -> CheckResult:
         tier=VerdictTier.HARD_VIOLATION,
         status=CheckStatus.PASS,
         message=f"Data integrity verified ({net.n_freqs} points, {net.n_ports} ports).",
+        details=mask_details,
     )
 
 
@@ -242,8 +299,36 @@ def check_passivity(
     tol: float | None = None,
     artifact_origin: str = "em_simulation",
     z_ref_ohm: float = 50.0,
+    measured_mask: np.ndarray | None = None,
 ) -> CheckResult:
-    """Check max_f sigma_max(S(f)) <= 1 + tol after power-wave renormalization to real z_ref."""
+    """Check max_f sigma_max(S(f)) <= 1 + tol after power-wave renormalization to real z_ref.
+
+    Partial ``measured_mask`` (some S_ij never measured, zero/NaN placeholders): the
+    renormalization S' = A^-1 (S - R^H)(I - R S)^-1 A^H mixes every entry, so zero-filled
+    placeholders would contaminate measured ones. Power-wave passivity ||S|| <= 1 holds in
+    any reference with Re(z0) > 0, so the check is evaluated in the native frame (no
+    renormalization) on the sound necessary condition sigma_max(S) >= max over measured
+    sub-columns/sub-rows of their 2-norm. Zero-filled sigma_max itself is NOT used: zeroing
+    entries can raise or lower the spectral norm.
+    """
+    try:
+        m, partial = _normalize_measured_mask(net, measured_mask)
+    except ValueError as exc:
+        return CheckResult(
+            rule_id="checks.forensics.passivity",
+            category="forensics",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message=f"Abstained: {exc}",
+        )
+    if m is not None and partial:
+        return _check_passivity_partial_mask(
+            net,
+            m,
+            tol=tol,
+            artifact_origin=artifact_origin,
+            z_ref_ohm=z_ref_ohm,
+        )
     if not net.is_finite:
         return CheckResult(
             rule_id="checks.forensics.passivity",
@@ -321,6 +406,108 @@ def check_passivity(
     )
 
 
+def _check_passivity_partial_mask(
+    net: NetworkData,
+    m: np.ndarray,
+    *,
+    tol: float | None,
+    artifact_origin: str,
+    z_ref_ohm: float,
+) -> CheckResult:
+    """Necessary-condition passivity on measured entries only (no renormalization)."""
+    rule_id = "checks.forensics.passivity"
+    base_details: dict[str, object] = {
+        "measured_mask_applied": True,
+        "measured_entries": int(np.sum(m)),
+        "renorm_applied": False,
+        "renorm_skipped_reason": (
+            "partial measured_mask: power-wave renormalization would mix zero-filled "
+            "unmeasured entries into measured ones"
+        ),
+        "passivity_bound": "measured_subcolumn_subrow_norm_lower_bound",
+        "renorm_z_ref_ohm": z_ref_ohm,
+    }
+    finite = bool(
+        np.all(np.isfinite(net.freq_hz))
+        and np.all(np.isfinite(net.z0))
+        and np.all(np.isfinite(net.s[:, m]))
+    )
+    if not finite:
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message="Abstained: measured S-parameter entries are non-finite.",
+            details=base_details,
+        )
+    if not bool(np.any(m)):
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message="Abstained: measured_mask marks no S-parameter entry as measured.",
+            details=base_details,
+        )
+    if bool(np.any(net.z0_matrix().real <= 0.0)):
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message="Abstained: power-wave passivity requires Re(z0) > 0 on every port.",
+            details=base_details,
+        )
+    eff_tol = _DEFAULT_PASSIVITY_TOL.get(artifact_origin, 1e-3) if tol is None else tol
+    p2 = np.where(m[np.newaxis, :, :], np.abs(net.s) ** 2, 0.0)
+    col_norm = np.sqrt(np.sum(p2, axis=1))  # (F, N): measured part of each column
+    row_norm = np.sqrt(np.sum(p2, axis=2))  # (F, N): measured part of each row
+    sigma_lb = np.maximum(np.max(col_norm, axis=1), np.max(row_norm, axis=1))
+    worst_idx = int(np.argmax(sigma_lb))
+    worst_sigma = float(sigma_lb[worst_idx])
+    worst_freq = float(net.freq_hz[worst_idx])
+    limit = 1.0 + eff_tol
+    margin = limit - worst_sigma
+    passed = margin >= 0.0
+    return CheckResult(
+        rule_id=rule_id,
+        category="forensics",
+        tier=VerdictTier.HARD_VIOLATION,
+        status=CheckStatus.PASS if passed else CheckStatus.FAIL,
+        measured=worst_sigma,
+        limit=limit,
+        margin=margin,
+        units="sigma_max_lower_bound",
+        worst_freq_hz=worst_freq,
+        assumptions_checked=[
+            "device.passive == True",
+            f"artifact_origin == {artifact_origin}",
+            "measured_mask_applied == True",
+            "native power-wave frame (Re(z0) > 0), no renormalization",
+        ],
+        provenance=(
+            "Conservation of energy: ||S(jw)||_2 <= 1 in any power-wave reference with "
+            "Re(z0) > 0; any sub-column/sub-row 2-norm lower-bounds ||S||_2."
+        ),
+        message=(
+            f"Passivity necessary-condition check on measured entries ({artifact_origin}): "
+            f"max sub-column/sub-row norm = {worst_sigma:.6f} at {worst_freq/1e9:.4g} GHz "
+            f"(limit <= {limit:.6f}; unmeasured entries excluded, so PASS is necessary-only)."
+        ),
+        remediation_hint=(
+            None
+            if passed
+            else (
+                f"Measured entries alone already carry artificial gain (>= {worst_sigma:.5f}) "
+                f"at {worst_freq/1e9:.4g} GHz. Check calibration/port setup. Do NOT silently "
+                "enforce passivity to hide bugs."
+            )
+        ),
+        details=base_details,
+    )
+
+
 def check_reciprocity(
     net: NetworkData,
     *,
@@ -329,7 +516,14 @@ def check_reciprocity(
     z_ref_ohm: float = 50.0,
     measured_mask: np.ndarray | None = None,
 ) -> CheckResult:
-    """Check max_f ||S(f) - S(f)^T||_inf <= tol after power-wave renormalization."""
+    """Check max_f ||S(f) - S(f)^T||_inf <= tol after power-wave renormalization.
+
+    Partial ``measured_mask``: renormalization would mix zero-filled unmeasured entries
+    into measured ones, so it is skipped. With real (possibly non-uniform) port
+    references the power-wave S of a reciprocal network is symmetric in the native
+    frame (S = I - 2 R^1/2 (Z + R)^-1 R^1/2), so S - S^T is evaluated there on measured
+    pairs only; complex references abstain (OUT_OF_SCOPE) with an explicit reason.
+    """
     if net.n_ports < 2:
         return CheckResult(
             rule_id="checks.forensics.reciprocity",
@@ -338,7 +532,15 @@ def check_reciprocity(
             status=CheckStatus.OUT_OF_SCOPE,
             message="Abstained: reciprocity is trivially satisfied for 1-port networks.",
         )
-    if not net.is_finite:
+    try:
+        m_norm, partial = _normalize_measured_mask(net, measured_mask)
+    except ValueError:
+        m_norm, partial = None, False
+    eval_net = net
+    renorm_skipped = False
+    if m_norm is not None and partial:
+        eval_net = _zero_fill_unmeasured(net, m_norm)
+    if not eval_net.is_finite:
         return CheckResult(
             rule_id="checks.forensics.reciprocity",
             category="forensics",
@@ -348,8 +550,24 @@ def check_reciprocity(
         )
 
     eff_tol = _DEFAULT_RECIPROCITY_TOL.get(artifact_origin, 1e-3) if tol is None else tol
+    if partial and needs_renormalization(eval_net.z0_matrix(), z_ref_ohm):
+        if bool(np.any(np.abs(eval_net.z0_matrix().imag) > 0.0)):
+            return CheckResult(
+                rule_id="checks.forensics.reciprocity",
+                category="forensics",
+                tier=VerdictTier.HARD_VIOLATION,
+                status=CheckStatus.OUT_OF_SCOPE,
+                assumptions_checked=["measured_mask_applied == True"],
+                message=(
+                    "Abstained: partial measured_mask with complex port references; "
+                    "renormalization would mix zero-filled unmeasured entries and S = S^T "
+                    "does not hold in a complex power-wave frame."
+                ),
+                details={"measured_mask_applied": True, "renorm_applied": False},
+            )
+        renorm_skipped = True
     try:
-        renorm = renormalize_network(net, z_ref=z_ref_ohm)
+        renorm = eval_net if renorm_skipped else renormalize_network(eval_net, z_ref=z_ref_ohm)
     except (ValueError, np.linalg.LinAlgError) as exc:
         return CheckResult(
             rule_id="checks.forensics.reciprocity",
@@ -415,6 +633,10 @@ def check_reciprocity(
     ]
     if mask_applied:
         assumptions.append("measured_mask_applied == True")
+    if renorm_skipped:
+        assumptions[-2 if mask_applied else -1] = (
+            "native real-reference power-wave frame (renorm skipped: partial measured_mask)"
+        )
 
     return CheckResult(
         rule_id="checks.forensics.reciprocity",
@@ -451,6 +673,7 @@ def check_reciprocity(
             "renorm_z_ref_ohm": z_ref_ohm,
             "measured_mask_applied": mask_applied,
             "measured_pairs": measured_pairs if mask_applied else None,
+            "renorm_applied": renorm is not eval_net,
         },
     )
 
@@ -474,7 +697,7 @@ class ForensicsCheck:
             return []
 
         origin = spec.device.artifact_origin
-        results: list[CheckResult] = [check_integrity(nominal)]
+        results: list[CheckResult] = [check_integrity(nominal, measured_mask=measured_mask)]
 
         max_step_hz = (
             parse_frequency_hz(spec.forensics.max_freq_step)
@@ -496,6 +719,7 @@ class ForensicsCheck:
                         nominal,
                         tol=spec.forensics.passivity_tol,
                         artifact_origin=origin,
+                        measured_mask=measured_mask,
                     )
                 )
             else:

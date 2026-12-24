@@ -49,6 +49,39 @@ class NoiseData:
         object.__setattr__(self, "gamma_opt", g_arr)
         object.__setattr__(self, "rn_ohm", rn_arr)
 
+    def integrity_issues(self) -> list[str]:
+        """Return read-only physical/numerical integrity issues (empty list means clean).
+
+        Checks: non-finite entries, non-ascending or duplicate frequencies, Fmin < 0 dB
+        (noise factor below unity), |Gamma_opt| >= 1 (optimum source outside the passive
+        Smith disc), and Rn <= 0. Construction never raises on these so forensics can
+        report them instead of crashing at I/O time.
+        """
+        issues: list[str] = []
+        finite_f = np.isfinite(self.freq_hz)
+        if not bool(np.all(finite_f)):
+            issues.append("noise freq_hz contains NaN/Inf")
+        if not bool(np.all(np.isfinite(self.nfmin_db))):
+            issues.append("nfmin_db contains NaN/Inf")
+        if not bool(np.all(np.isfinite(self.gamma_opt))):
+            issues.append("gamma_opt contains NaN/Inf")
+        if not bool(np.all(np.isfinite(self.rn_ohm))):
+            issues.append("rn_ohm contains NaN/Inf")
+        if self.freq_hz.shape[0] > 1 and bool(np.all(finite_f)):
+            steps = np.diff(self.freq_hz)
+            if bool(np.any(steps == 0.0)):
+                issues.append("noise freq_hz contains duplicate frequencies")
+            if bool(np.any(steps < 0.0)):
+                issues.append("noise freq_hz is not ascending")
+        with np.errstate(invalid="ignore"):
+            if bool(np.any(self.nfmin_db < 0.0)):
+                issues.append("nfmin_db < 0 dB (noise factor below unity)")
+            if bool(np.any(np.abs(self.gamma_opt) >= 1.0)):
+                issues.append("|gamma_opt| >= 1 (outside passive Smith disc)")
+            if bool(np.any(self.rn_ohm <= 0.0)):
+                issues.append("rn_ohm <= 0")
+        return issues
+
 
 @dataclass(frozen=True, slots=True)
 class NetworkData:
@@ -152,12 +185,14 @@ class DeviceCapabilities(BaseModel):
     def _validate_differential_pairs(self) -> DeviceCapabilities:
         if self.differential_pairs is None:
             return self
-        if len(self.differential_pairs) != 2:
-            raise ValueError("differential_pairs must specify exactly 2 pairs for 4-port Sdd/Scd.")
+        n_pairs = len(self.differential_pairs)
+        if n_pairs < 1:
+            raise ValueError("differential_pairs must specify at least 1 (p, n) pair.")
         flat = [p for pair in self.differential_pairs for p in pair]
-        if len(set(flat)) != 4 or any(p < 1 or p > self.num_ports for p in flat):
+        if len(set(flat)) != 2 * n_pairs or any(p < 1 or p > self.num_ports for p in flat):
             raise ValueError(
-                f"differential_pairs must contain 4 unique port indices in [1, {self.num_ports}]."
+                f"differential_pairs must contain {2 * n_pairs} unique port indices in "
+                f"[1, {self.num_ports}] (e.g. 2 pairs for 4-port, 4 for 8-port, 6 for 12-port)."
             )
         return self
 
