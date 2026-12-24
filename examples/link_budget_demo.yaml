@@ -1,0 +1,53 @@
+schema_version: "0.1"
+name: "5.8 GHz ISM Receiver Chain"
+description: "Minimal runnable cascaded link budget demo (try: rfauto-contract schema --kind budget)."
+temp_k: 290.0
+bandwidth: "20 MHz"
+band: ["5.725 GHz", "5.875 GHz"]
+input_power_dbm: -65.0
+stages:
+  - name: "Antenna"
+    kind: "antenna"
+    gain_db: 2.0
+    temp_k: 290.0
+  - name: "BPF"
+    kind: "filter"
+    loss_db: 1.8
+    temp_k: 290.0
+  - name: "LNA"
+    kind: "lna"
+    gain_db: 18.0
+    nf_db: 1.1
+    iip3_dbm: 2.0
+  - name: "Mixer"
+    kind: "mixer"
+    loss_db: 6.5
+    nf_db: 7.5
+    iip3_dbm: 12.0
+  - name: "IF Amp"
+    kind: "lna"
+    gain_db: 32.0
+    nf_db: 3.5
+    oip3_dbm: 42.0
+    op1db_dbm: 32.4
+    memoryless_cubic_compressive: true
+  - name: "Pad"
+    kind: "attenuator"
+    loss_db: 3.0
+    temp_k: 290.0
+  - name: "ADC"
+    kind: "adc"
+    gain_db: 0.0
+    n_bits: 14
+    jitter: "150 fs"
+    full_scale_dbm: 10.0
+    f_in: "200 MHz"
+    iip3_dbm: 28.0
+targets:
+  max_nf_db: 5.0
+  min_gain_db: 35.0
+  min_iip3_dbm: -19.0
+  min_sfdr_db: 54.0
+  min_adc_headroom_db: 10.0
+  max_evm_pct: 5.0
+  rms_phase_noise_deg: 1.0

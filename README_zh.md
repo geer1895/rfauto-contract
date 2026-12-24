@@ -46,7 +46,7 @@
 - 想管 **本地离线历史工程资产与设计先验** → 安装 `rfauto-kb`。
 - 想用 **开源高速频域电磁扫频引擎** → 安装 `rfauto-helm`。
 
-> 🤖 **用 AI Coding Agent 操作本仓库？** 下载后直接把仓库交给 Claude Code、Codex CLI、Cursor、Gemini CLI 或 Antigravity，让它先读 [`AGENTS.md`](AGENTS.md)（另附 [`llms.txt`](llms.txt)）—— 里面整理好了高频命令速查表、退出码含义、Python 调用模板和 5 条安全红线。更完整的技能说明见 [`skills/rfauto-contract/SKILL.md`](skills/rfauto-contract/SKILL.md)（另提供可选 4 工具只读 MCP Server）。
+> 🤖 **用 AI Coding Agent 操作本仓库？** 下载后直接把仓库交给 Claude Code、Codex CLI、Cursor、Gemini CLI 或 Antigravity，让它先读 [`AGENTS.md`](AGENTS.md)（另附 [`llms.txt`](llms.txt)）—— 里面整理好了高频命令速查表、退出码含义、Python 调用模板和 5 条安全红线。更完整的技能说明见 [`skills/rfauto-contract/SKILL.md`](skills/rfauto-contract/SKILL.md)（另提供可选 **13 工具**只读 MCP Server）。
 
 ---
 
@@ -60,9 +60,9 @@
   </picture>
 </p>
 
-- **严格校验与快速读取**：Pydantic v2 禁未知键校验与显式 SI 单位解析，热路径走纯 NumPy Touchstone 加载（零急切 `skrf` 导入）。
-- **40 条事前物理极限**：经 SymPy 符号校验的三级理论界（Bode-Fano、Chu-Harrington、Cohn、Friis、有源 `K/μ`），前提缺失时诚实返回 `OUT_OF_SCOPE`。
-- **取证、良率与仲裁**：功率波无源 SVD、`#314 measured_mask` 互易纪律、Triverio-FDR 因果检验、去时延 AAA 欠采样、`LCB95`/`Cpk` 良率与端口参考面去嵌建议。
+- **核心 S 参数裁判**：Pydantic v2 禁未知键校验、显式 SI 单位解析、纯 NumPy Touchstone 快速加载（含 `.cti`/`.mdf`/TS 2.1 分发）、功率波无源 SVD、`#314 measured_mask` 互易纪律、Triverio-FDR 因果检验、去时延 AAA 欠采样、IEEE 370 `fixture` 取证、`LCB95`/`Cpk` 良率与端口参考面去嵌建议。
+- **40 条事前物理极限**：经 SymPy 符号校验的三级理论界（`30 core_rf + 10 rf_system`；**6 条 `.sNp` 数据驱动 + 34 条解析型事前估算**），前提缺失时诚实返回 `OUT_OF_SCOPE`。
+- **高级系统 / 通道计算器**：级联链路 `budget`（`examples/link_budget_demo.yaml`、`schema --kind budget`）、`feasibility` 可行域多胞体（4 条耦合极限）、`spurious` 区间混频规划、`pdn` 目标阻抗签核及 `si-pi` 简化解析眼图/COM/ERL 近似。
 - **延伸阅读**：查看图文版 [核心架构与技术细节概览](docs/TECHNICAL_OVERVIEW_zh.md)（完整边界见 [FIDELITY.md](docs/FIDELITY.md) 与 [MATHEMATICAL_SPEC.md](docs/MATHEMATICAL_SPEC.md)）。
 
 ---
@@ -78,7 +78,7 @@ cd rfauto-contract
 pip install -e ".[mcp]"   # 或：pip install -e .  /  pip install -e ".[dev]"
 
 # 从 GitHub Tag 固定版本直装（适合 CI 或家族环境联调）
-pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v0.6.0"
+pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.0.0"
 ```
 
 与 `rfauto`、`rfauto-kb`、`rfauto-helm` 共装时无需任何硬性跨仓导入，既支持中性 `v1.0` 便携文件（`.rfpack.zip`、`contract_mask.json`、`corner_manifest.json`、`spec_targets.json`），也自动注册 `entry_points`。

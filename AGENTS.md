@@ -16,13 +16,13 @@ Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Tou
 | Launch local zero-CDN Web Workbench (`zh`/`en`, dark/light) | `rfauto-contract web --host 127.0.0.1 --port 8765` |
 | Pre-flight feasibility radar map (4 coupled canonical bounds) | `rfauto-contract feasibility --f-ghz 3.5 --bw-frac 0.06 --out rf_reports/feas.json --html rf_reports/feas.html` |
 | Validate & inspect neutral `.rfpack.zip` bundle | `rfauto-contract rfpack-inspect bundle.rfpack.zip --json --html rf_reports/report.html` |
-| Evaluate cascaded RF link budget (Gain/NF/IIP3/SFDR/MDS/EVM/ADC) | `rfauto-contract budget link.yaml --markdown --html rf_reports/budget.html --emit-contracts-dir rf_reports/stages/` |
+| Evaluate cascaded RF link budget (Gain/NF/IIP3/SFDR/MDS/EVM/ADC) | `rfauto-contract budget examples/link_budget_demo.yaml --markdown --html rf_reports/budget.html --emit-contracts-dir rf_reports/stages/` |
 | SI/PI transient eye & simplified analytical COM/ERL signoff (`.s2p`/`.s4p`/`.subckt`) | `rfauto-contract si-pi channel.s4p --bit-rate-gbps 112 --modulation pam4 --json` |
 | PDN target impedance & anti-resonance signoff (`.s1p`/`.s2p`) | `rfauto-contract pdn pdn.s2p --vdd-v 1.0 --delta-i-max-a 10 --json` |
 | Mixer spurious planning (interval arithmetic) | `rfauto-contract spurious --f-rf-min-ghz 2.4 --f-rf-max-ghz 2.5 --f-if-min-ghz 0.4 --f-if-max-ghz 0.45 --json` |
 | Referee self-test (6 positive/negative physics controls) | `rfauto-contract self-test` |
 
-Other utilities: `rfauto-contract rules --json` (`40` bounds = `6` `.sNp` data-driven + `34` analytical pre-flight, `26` metrics), `rfauto-contract schema --out schema.json`, `rfauto-contract lock <file.yaml>`, `rfauto-contract validate-suite benchmarks/suite_v1 --strict`, `rfauto-contract version`.
+Other utilities: `rfauto-contract rules --json` (`40` bounds = `6` `.sNp` data-driven + `34` analytical pre-flight, `26` metrics), `rfauto-contract schema --kind contract|budget --out schema.json`, `rfauto-contract lock <file.yaml>`, `rfauto-contract validate-suite benchmarks/suite_v1 --strict`, `rfauto-contract version`.
 
 ## Exit Code Contract
 

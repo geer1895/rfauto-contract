@@ -33,6 +33,22 @@ def diagnose_network(
     r_int = check_integrity(net)
     r_pas = check_passivity(net, artifact_origin=origin)
     is_active = r_pas.status == CheckStatus.FAIL and net.n_ports == 2
+    if is_active:
+        # Keep status=FAIL for strict read-only triage, but avoid mislabeling normal active devices.
+        r_pas = r_pas.model_copy(
+            update={
+                "remediation_hint": (
+                    "2-port network exhibits power gain (sigma_max > 1). This is expected for an "
+                    "active amplifier/transistor (e.g. LNA/PA); declare device.passive: false and "
+                    "check mu/stability circles. If this DUT is meant to be passive, inspect mesh "
+                    "convergence, port calibration, or radiation boundaries (never silently clamp)."
+                ),
+                "interpretation": (
+                    "Active gain detected (detected_active=True): sigma_max > 1 alone does NOT "
+                    "indicate a broken simulation when auditing an active 2-port device."
+                ),
+            }
+        )
     results = [r_int, r_pas]
     if net.n_ports >= 2:
         results.append(

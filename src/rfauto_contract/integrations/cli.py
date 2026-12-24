@@ -950,7 +950,11 @@ def budget(
         bool, typer.Option("--force", help="Overwrite existing output files if present.")
     ] = False,
 ) -> None:
-    """Evaluate a cascaded RF link budget (Gain, NF, IIP3, IP1dB, SFDR, MDS, EVM, ADC)."""
+    """Evaluate a cascaded RF link budget (Gain, NF, IIP3, IP1dB, SFDR, MDS, EVM, ADC).
+
+    Tip: run `rfauto-contract schema --kind budget` for the JSON Schema or try
+    `examples/link_budget_demo.yaml`.
+    """
     try:
         spec = load_budget_file(link_yaml)
     except LinkBudgetLoadError as exc:
@@ -1028,14 +1032,34 @@ def rules(
 
 @app.command()
 def schema(
+    kind: Annotated[
+        str,
+        typer.Option(
+            "--kind",
+            help="Schema target: 'contract' (default) or 'budget'.",
+        ),
+    ] = "contract",
     out: Annotated[Path | None, typer.Option("--out", help="Write JSON Schema to file.")] = None,
 ) -> None:
-    """Emit the canonical zero-drift JSON Schema generated from ContractSpec."""
-    rendered = json.dumps(export_contract_json_schema(), indent=2)
+    """Emit the canonical zero-drift JSON Schema generated from ContractSpec or LinkBudgetSpec."""
+    kind_norm = kind.strip().lower()
+    if kind_norm == "contract":
+        payload = export_contract_json_schema()
+    elif kind_norm == "budget":
+        from rfauto_contract.services.budget import LinkBudgetSpec
+
+        payload = LinkBudgetSpec.model_json_schema()
+    else:
+        typer.echo(
+            f"Unsupported --kind {kind!r}; expected 'contract' or 'budget'.",
+            err=True,
+        )
+        raise typer.Exit(code=3)
+    rendered = json.dumps(payload, indent=2)
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(rendered + "\n", encoding="utf-8")
-        typer.echo(f"Wrote JSON Schema to {out}", err=True)
+        typer.echo(f"Wrote JSON Schema ({kind_norm}) to {out}", err=True)
     else:
         typer.echo(rendered)
 

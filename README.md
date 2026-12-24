@@ -46,7 +46,7 @@ Think of **`rfauto-contract`** as **`pytest` plus a physical health checkup for 
 - Need **offline RF project memory** → install `rfauto-kb`.
 - Need **open-source EM sweep acceleration** → install `rfauto-helm`.
 
-> 🤖 **Using an AI coding agent?** Hand this repository straight to Claude Code, Codex CLI, Cursor, Gemini CLI, or Antigravity and point it to [`AGENTS.md`](AGENTS.md) (plus [`llms.txt`](llms.txt)) — a short rapid-start handbook with exact CLI commands, exit codes, Python recipes, and safety rules. Deep progressive skill docs live at [`skills/rfauto-contract/SKILL.md`](skills/rfauto-contract/SKILL.md) (with an optional 4-tool read-only MCP server).
+> 🤖 **Using an AI coding agent?** Hand this repository straight to Claude Code, Codex CLI, Cursor, Gemini CLI, or Antigravity and point it to [`AGENTS.md`](AGENTS.md) (plus [`llms.txt`](llms.txt)) — a short rapid-start handbook with exact CLI commands, exit codes, Python recipes, and safety rules. Deep progressive skill docs live at [`skills/rfauto-contract/SKILL.md`](skills/rfauto-contract/SKILL.md) (with an optional **13-tool** read-only MCP server).
 
 ---
 
@@ -60,9 +60,9 @@ Think of **`rfauto-contract`** as **`pytest` plus a physical health checkup for 
   </picture>
 </p>
 
-- **Strict schema & fast `.sNp` I/O**: Pydantic v2 validation (`extra="forbid"`, explicit SI units) paired with a pure-NumPy Touchstone loader (zero eager `skrf` import on hot paths).
-- **Pre-flight 40 RF-Bounds**: SymPy-verified 3-tier physical limits (Bode-Fano, Chu-Harrington, Cohn, Friis, active `K/μ`) that honestly return `OUT_OF_SCOPE` whenever required preconditions are absent.
-- **Forensics, corners & arbitration**: power-wave passivity SVD, `#314 measured_mask` reciprocity, Triverio-FDR causality, de-delayed AAA undersampling, `LCB95`/`Cpk` corner yield, and port-plane delay arbitration.
+- **Core S-Parameter Referee**: Pydantic v2 validation (`extra="forbid"`, explicit SI units), zero-`skrf` fast Touchstone loader (+ `.cti`/`.mdf`/TS 2.1 dispatch), power-wave passivity SVD, `#314 measured_mask` reciprocity, Triverio-FDR causality, de-delayed AAA undersampling, IEEE 370 `fixture` forensics, `LCB95`/`Cpk` corner yield, and port-plane delay arbitration.
+- **Pre-flight 40 RF-Bounds**: SymPy-verified 3-tier physical limits (`30 core_rf + 10 rf_system`; **6 `.sNp` data-driven + 34 analytical pre-flight**) that honestly return `OUT_OF_SCOPE` whenever required preconditions are absent.
+- **Advanced System / Channel Calculators**: cascaded RF link `budget` (`examples/link_budget_demo.yaml`, `schema --kind budget`), `feasibility` Chebyshev polytope (4 coupled bounds), `spurious` interval planner, `pdn` target-impedance signoff, and `si-pi` simplified analytical eye/COM/ERL approximation.
 - **Deep dive**: read the illustrated [Technical Overview](docs/TECHNICAL_OVERVIEW.md) (or [FIDELITY.md](docs/FIDELITY.md) and [MATHEMATICAL_SPEC.md](docs/MATHEMATICAL_SPEC.md)).
 
 ---
@@ -78,7 +78,7 @@ cd rfauto-contract
 pip install -e ".[mcp]"   # or: pip install -e .  /  pip install -e ".[dev]"
 
 # Direct pinned install from GitHub tag (e.g. CI or family integration)
-pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v0.6.0"
+pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.0.0"
 ```
 
 When installed alongside `rfauto`, `rfauto-kb`, or `rfauto-helm`, zero cross-repo Python imports are required — packages interoperate via neutral `v1.0` files (`.rfpack.zip`, `contract_mask.json`, `corner_manifest.json`, `spec_targets.json`) and optional `entry_points`.

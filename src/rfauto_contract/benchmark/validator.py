@@ -93,7 +93,9 @@ class SuiteValidator:
             yaml_files = [suite_root]
         else:
             found = set(suite_root.rglob("rf-contract.yaml")) | set(suite_root.rglob("*.yaml"))
-            yaml_files = sorted(p.resolve() for p in found)
+            yaml_files = sorted(
+                p.resolve() for p in found if not p.name.lower().startswith("link_budget")
+            )
 
         items: list[SuiteItemResult] = []
         for path in yaml_files:
