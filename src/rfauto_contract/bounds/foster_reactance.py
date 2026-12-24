@@ -74,7 +74,12 @@ class FosterReactanceRule:
                 message=f"Abstained: failed to load .s1p ({exc}).",
             )
 
-        if net.n_ports != 1 or net.n_freqs < 3 or not net.is_finite:
+        if (
+            net.n_ports != 1
+            or net.n_freqs < 3
+            or not net.is_finite
+            or not net.is_freq_strictly_ascending
+        ):
             return CheckResult(
                 rule_id=self.rule_id,
                 category="bound",
@@ -82,7 +87,7 @@ class FosterReactanceRule:
                 status=CheckStatus.OUT_OF_SCOPE,
                 assumptions_checked=assumptions,
                 provenance=self.provenance,
-                message="Abstained: requires finite 1-port .s1p with >= 3 points.",
+                message="Abstained: requires finite strictly ascending 1-port .s1p (>= 3 pts).",
             )
 
         freqs = net.freq_hz

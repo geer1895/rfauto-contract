@@ -65,9 +65,9 @@ def test_demo_rx_budget_matches_sympy_verified_formulas() -> None:
     assert nf_sum == pytest.approx(1.0, abs=1e-4)
     assert im3_sum == pytest.approx(1.0, abs=1e-4)
 
-    # Verify exact Friis cascade against manual tuples
+    # Verify exact Friis cascade against manual tuples (passive antenna directivity excluded).
     tuples = [
-        (r.nf_db, r.gain_db)
+        (r.nf_db, min(0.0, r.gain_db) if r.kind == "antenna" else r.gain_db)
         for r in res.stages
         if r.nf_db is not None and r.gain_db is not None
     ]
@@ -303,8 +303,20 @@ def test_margin_elasticity_matches_centered_finite_differences() -> None:
     assert all(g is not None for g in gains)
     assert all(n is not None for n in nfs)
 
+    base_noise_gains = [
+        (
+            -max(0.0, float(nf))
+            if (r.kind == "antenna" and float(g) > 0.0 and nf is not None)
+            else min(0.0, float(g))
+            if r.kind == "antenna"
+            else float(g)
+        )
+        for r, g, nf in zip(res.stages, gains, nfs, strict=True)
+        if g is not None
+    ]
+
     def _nf_fn(nf_list: list[float]) -> float:
-        return compute_friis_nf_db([(n, g) for n, g in zip(nf_list, gains, strict=True)])  # type: ignore[arg-type]
+        return compute_friis_nf_db(list(zip(nf_list, base_noise_gains, strict=True)))
 
     def _iip3_fn(g_list: list[float], ip_list: list[float | None]) -> float:
         nl_idx = [k for k, ip in enumerate(ip_list) if ip is not None]
@@ -333,7 +345,8 @@ def test_margin_elasticity_matches_centered_finite_differences() -> None:
         assert analytic is not None
         rel_err = abs(analytic - fd) / max(abs(fd), 1e-12)
         max_rel_err = max(max_rel_err, rel_err)
-        assert rel_err < 1e-7, f"Stage {row.name} dNF/dNF_k: analytic={analytic}, fd={fd}"
+        # StageBudgetRow.nf_db rounds to 4 decimals (unrounded f_k used internally).
+        assert rel_err < 1e-6, f"Stage {row.name} dNF/dNF_k: analytic={analytic}, fd={fd}"
 
     # 2. dIIP3_sys / dIIP3_k (sum == 1.0 identity)
     ip_sum = 0.0
@@ -370,7 +383,7 @@ def test_margin_elasticity_matches_centered_finite_differences() -> None:
             max_rel_err = max(max_rel_err, rel_err)
             assert rel_err < 1e-7, f"Stage {row.name} dIIP3/dG_k: analytic={analytic}, fd={fd}"
 
-    assert max_rel_err < 1e-7
+    assert max_rel_err < 1e-6
 
     # Check Markdown sensitivity table & zero-CDN Tornado SVG in HTML
     md = render_budget_markdown(res)

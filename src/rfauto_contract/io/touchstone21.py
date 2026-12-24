@@ -283,6 +283,29 @@ def parse_touchstone_v21_text(
         # Exact inverse unitary transform: S_se = M^H @ S_mm @ M
         m_h = m_mat.conj().T
         s_mat = np.asarray(m_h[None, :, :] @ s_mat @ m_mat[None, :, :], dtype=np.complex128)
+        # Convert mixed-mode reference impedances back to single-ended per-port z0.
+        z0_se = np.empty(n_ports, dtype=np.complex128)
+        z0_assigned = np.zeros(n_ports, dtype=bool)
+        for row_i, raw_tok in enumerate(mm_tokens):
+            mt = _MM_TOKEN_RE.match(raw_tok.strip())
+            if not mt:
+                continue
+            kind = mt.group(1).upper()
+            p1 = int(mt.group(2)) - 1
+            if kind == "S":
+                z0_se[p1] = z0[row_i]
+                z0_assigned[p1] = True
+            else:
+                p2 = int(mt.group(3)) - 1
+                z_pair = 0.5 * z0[row_i] if kind == "D" else 2.0 * z0[row_i]
+                if not z0_assigned[p1]:
+                    z0_se[p1] = z_pair
+                    z0_assigned[p1] = True
+                if not z0_assigned[p2]:
+                    z0_se[p2] = z_pair
+                    z0_assigned[p2] = True
+        if np.all(z0_assigned):
+            z0 = z0_se
 
     noise_data: NoiseData | None = None
     if noise_rows:
@@ -298,6 +321,7 @@ def parse_touchstone_v21_text(
             nfmin_db=nf_min,
             gamma_opt=np.asarray(g_opt, dtype=np.complex128),
             rn_ohm=rn_norm * float(np.real(z0[0])),
+            z0_ohm=float(np.real(z0[0])),
         )
 
     label = source_path.name if source_path is not None else "touchstone_v21"

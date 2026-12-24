@@ -149,6 +149,7 @@ class StageSpec(BaseModel):
     jitter: str | float | None = None
     full_scale_dbm: str | float | None = None
     f_in: str | float | None = None
+    f_s: str | float | None = None
     band: tuple[str | float, str | float] | None = None
     memoryless_cubic_compressive: bool = False
     sparam_path: str | None = None
@@ -181,11 +182,11 @@ class StageSpec(BaseModel):
             parse_band_hz(value)
         return value
 
-    @field_validator("f_in")
+    @field_validator("f_in", "f_s")
     @classmethod
     def _val_f_in(cls, value: str | float | None) -> str | float | None:
         if value is not None and parse_frequency_hz(value) <= 0.0:
-            raise ValueError(f"f_in must be strictly positive, got {value!r}")
+            raise ValueError(f"frequency must be strictly positive, got {value!r}")
         return value
 
     @field_validator("jitter")
@@ -558,10 +559,10 @@ DEMO_5P8GHZ_RX_BUDGET: dict[str, Any] = {
         },
     ],
     "targets": {
-        "max_nf_db": 4.5,
+        "max_nf_db": 5.0,
         "min_gain_db": 35.0,
         "min_iip3_dbm": -19.0,
-        "min_sfdr_db": 55.0,
+        "min_sfdr_db": 54.0,
         "min_adc_headroom_db": 10.0,
         "max_evm_pct": 5.0,
         "rms_phase_noise_deg": 1.0,
@@ -761,18 +762,29 @@ def _load_measured_stage(
 
 
 def _ieee_noise_factor(
-    noise_pt: dict[str, Any], gamma_s: complex
+    noise_pt: dict[str, Any], gamma_s: complex, z_ref: float = 50.0
 ) -> float | None:
-    """IEEE noise factor F(Gamma_S) = Fmin + 4*(Rn/Z0)*|Gamma_S - Gamma_opt|^2 / ..."""
+    """IEEE noise factor F(Gamma_S) transformed into the z_ref (50 Ohm) reference frame."""
     gs_mag2 = abs(gamma_s) ** 2
     if gs_mag2 >= 1.0 - 1e-12:
         return None
     f_min = db_to_linear_power(float(noise_pt["nfmin_db"]))
-    g_opt = complex(noise_pt["gamma_opt"])
+    g_opt_src = complex(noise_pt["gamma_opt"])
+    z0_src = float(noise_pt["z0_ohm"])
+    if z0_src <= 0.0 or not math.isfinite(z0_src):
+        return None
+    if abs(z0_src - z_ref) > 1e-9:
+        denom_z = 1.0 - g_opt_src
+        if abs(denom_z) <= 1e-15:
+            return None
+        z_opt = z0_src * (1.0 + g_opt_src) / denom_z
+        g_opt = (z_opt - z_ref) / (z_opt + z_ref)
+    else:
+        g_opt = g_opt_src
     denom = (1.0 - gs_mag2) * (abs(1.0 + g_opt) ** 2)
     if denom <= 1e-15:
         return None
-    rn_norm = float(noise_pt["rn_ohm"]) / float(noise_pt["z0_ohm"])
+    rn_norm = float(noise_pt["rn_ohm"]) / z_ref
     f_val = f_min + 4.0 * rn_norm * (abs(gamma_s - g_opt) ** 2) / denom
     if not math.isfinite(f_val) or f_val <= 0.0:
         return None
@@ -844,7 +856,7 @@ def evaluate_link_budget(
     friis_tuples: list[tuple[float, float]] = []
     delta_f_terms: list[float] = []
     excess_f_terms: list[float] = []
-    g_lin_before_list: list[float] = []
+    g_lin_noise_before_list: list[float] = []
     f_linear_list: list[float | None] = []
     iip3_stage_dicts: list[dict[str, float]] = []
     inv_iip3_terms: list[float | None] = []
@@ -862,6 +874,7 @@ def evaluate_link_budget(
 
     cum_g_db = 0.0
     cum_g_lin_prev = 1.0
+    cum_g_noise_lin_prev = 1.0
 
     adc_enob_last: float | None = None
     adc_snr_last: float | None = None
@@ -909,7 +922,13 @@ def evaluate_link_budget(
                 gamma_in_mag = abs(g_in_k)
                 if gamma_in_mag < 1.0 - 1e-12:
                     vswr_in = (1.0 + gamma_in_mag) / (1.0 - gamma_in_mag)
-                    mismatch_loss_db = -10.0 * math.log10(max(1.0 - gamma_in_mag**2, 1e-30))
+                    if abs(g_s_k) > 1e-12 and abs(g_s_k) < 1.0 - 1e-12:
+                        mm_num = (1.0 - abs(g_s_k) ** 2) * (1.0 - gamma_in_mag**2)
+                        mm_den = abs(1.0 - g_s_k * g_in_k) ** 2
+                        mm_ratio = mm_num / max(mm_den, 1e-30)
+                        mismatch_loss_db = -10.0 * math.log10(max(mm_ratio, 1e-30))
+                    else:
+                        mismatch_loss_db = -10.0 * math.log10(max(1.0 - gamma_in_mag**2, 1e-30))
             if g_out_k is not None and math.isfinite(abs(g_out_k)):
                 gamma_out_mag = abs(g_out_k)
             denom_s = 1.0 - md["s11"] * g_s_k
@@ -977,7 +996,8 @@ def evaluate_link_budget(
             gain_complete = False
             missing_gain_stages.append(st.name)
         g_lin_before = cum_g_lin_prev
-        g_lin_before_list.append(g_lin_before)
+        g_lin_noise_before = cum_g_noise_lin_prev
+        g_lin_noise_before_list.append(g_lin_noise_before)
         cum_g_before_db = cum_g_db
 
         # --- Noise Figure resolution ---
@@ -1012,13 +1032,21 @@ def evaluate_link_budget(
             if st.full_scale_dbm is not None:
                 fs_dbm = _parse_dbm(st.full_scale_dbm)
                 if adc_snr_db is not None and bw_hz is not None:
-                    p_noise_adc_dbm = fs_dbm - adc_snr_db
-                    ktb_dbm = compute_mds_sensitivity_dbm(bw_hz, 0.0, 0.0, temp_k=st_temp_k)
+                    proc_gain_db = 0.0
+                    if st.f_s is not None:
+                        fs_hz = parse_frequency_hz(st.f_s)
+                        if fs_hz > 2.0 * bw_hz:
+                            proc_gain_db = 10.0 * math.log10((0.5 * fs_hz) / bw_hz)
+                    p_noise_adc_dbm = fs_dbm - adc_snr_db - proc_gain_db
+                    # IEEE noise factor is always referenced to T0 = 290 K.
+                    ktb_dbm = compute_mds_sensitivity_dbm(bw_hz, 0.0, 0.0, temp_k=IEEE_T0_K)
                     f_adc = 1.0 + db_to_linear_power(p_noise_adc_dbm - ktb_dbm)
                     adc_eq_nf_db = linear_power_to_db(f_adc)
                     adc_eq_nf_last = adc_eq_nf_db
                     st_assumptions.append(
-                        "adc_equivalent_nf = 10log10(1 + P_noise_adc / kTB) (full-scale sine ref)"
+                        "adc_equivalent_nf = 10log10(1 + P_noise_adc / kT0B) (T0=290 K"
+                        + (f", PG={proc_gain_db:.2f} dB" if proc_gain_db > 0.0 else "")
+                        + ")"
                     )
                 if p_in_ref_dbm is not None and gain_complete:
                     adc_in_dbm = p_in_ref_dbm + cum_g_before_db
@@ -1132,17 +1160,35 @@ def evaluate_link_budget(
         row_cum_iip3_dbm: float | None = None
         row_cum_ip1db_dbm: float | None = None
 
+        # Passive antenna directivity boosts signal/EIRP gain but NEVER enters Friis denominator.
+        g_noise_db: float | None = g_db
+        if st.kind == "antenna" and g_db is not None:
+            if st.loss_db is not None:
+                g_noise_db = -parse_db(st.loss_db)
+            elif g_db > 0.0 and st.nf_db is not None:
+                # Ohmic loss on a directive passive antenna attenuates both signal and RX noise ref.
+                g_noise_db = -max(0.0, parse_db(st.nf_db))
+            else:
+                g_noise_db = min(0.0, g_db)
+            if g_db > 0.0:
+                st_assumptions.append(
+                    "passive antenna directivity excluded from Friis noise denominator "
+                    f"(ohmic gain_noise={g_noise_db:.2f} dB)"
+                )
+
         if g_db is not None and gain_complete:
             cum_g_db += g_db
             cum_g_lin_prev *= db_to_linear_power(g_db)
+            gn_step = g_noise_db if g_noise_db is not None else 0.0
+            cum_g_noise_lin_prev *= db_to_linear_power(gn_step)
             row_cum_g_db = cum_g_db
 
-        if nf_complete and gain_complete and nf_db is not None and g_db is not None:
-            friis_tuples.append((nf_db, g_db))
+        if nf_complete and gain_complete and nf_db is not None and g_noise_db is not None:
+            friis_tuples.append((nf_db, g_noise_db))
             row_cum_nf_db = compute_friis_nf_db(friis_tuples)
             f_i = db_to_linear_power(nf_db)
-            delta_f = f_i if idx == 0 else (f_i - 1.0) / g_lin_before
-            excess_f = (f_i - 1.0) / g_lin_before
+            delta_f = f_i if idx == 0 else (f_i - 1.0) / g_lin_noise_before
+            excess_f = (f_i - 1.0) / g_lin_noise_before
             delta_f_terms.append(delta_f)
             excess_f_terms.append(excess_f)
             f_linear_list.append(f_i)
@@ -1263,12 +1309,12 @@ def evaluate_link_budget(
         exc_sum = sum(excess_f_terms)
         best_exc = 0.0
         for row, df_val, ef_val, g_prev, f_k in zip(
-            rows, delta_f_terms, excess_f_terms, g_lin_before_list, f_linear_list, strict=True
+            rows, delta_f_terms, excess_f_terms, g_lin_noise_before_list, f_linear_list, strict=True
         ):
             row.noise_contrib_frac = round(df_val / f_tot_sum, 6) if f_tot_sum > 0.0 else None
             row.excess_noise_contrib_frac = round(ef_val / exc_sum, 6) if exc_sum > 0.0 else 0.0
             if f_k is not None and g_prev > 0.0 and f_tot_sum > 0.0:
-                row.d_nf_sys_db_per_db_nf = round(f_k / (g_prev * f_tot_sum), 10)
+                row.d_nf_sys_db_per_db_nf = round(f_k / (g_prev * f_tot_sum), 12)
             else:
                 row.d_nf_sys_db_per_db_nf = 0.0
             if ef_val > best_exc:

@@ -153,19 +153,28 @@ def evaluate_pdn_signoff(
             },
         )
 
-    z0_val = cfg.z0_ohm if cfg.z0_ohm is not None else float(np.real(net.z0[0]))
+    z0_src_raw = net.z0[0, 0] if net.z0.ndim == 2 else net.z0[0]
+    z0_src = float(np.real(z0_src_raw))
+    z0_val = cfg.z0_ohm if cfg.z0_ohm is not None else z0_src
     if not math.isfinite(z0_val) or z0_val <= 0.0:
         z0_val = 50.0
 
+    # Renormalize S-parameters when requested z0_ohm differs from network reference impedance.
+    s_eval = net.s
+    if cfg.z0_ohm is not None and not np.allclose(net.z0, z0_val, atol=1e-9, rtol=1e-9):
+        from rfauto_contract.core.renorm import renormalize_network
+
+        s_eval = renormalize_network(net, z_ref=z0_val).s
+
     use_shunt = cfg.mode == "shunt_thru_z21" or (cfg.mode == "auto" and net.n_ports >= 2)
     if use_shunt and net.n_ports >= 2:
-        s21 = net.s[:, 1, 0]
+        s21 = s_eval[:, 1, 0]
         den = 1.0 - s21
         safe_den = np.where(np.abs(den) > 1e-12, den, 1e-12 + 0j)
         z_complex = 0.5 * z0_val * (s21 / safe_den)
         mode_used = "shunt_thru_z21"
     else:
-        s11 = net.s[:, 0, 0]
+        s11 = s_eval[:, 0, 0]
         den = 1.0 - s11
         safe_den = np.where(np.abs(den) > 1e-12, den, 1e-12 + 0j)
         z_complex = z0_val * ((1.0 + s11) / safe_den)

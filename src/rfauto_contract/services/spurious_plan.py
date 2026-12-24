@@ -85,14 +85,29 @@ def _evaluate_side(
     f_if_lo, f_if_hi = spec.f_if_min_hz, spec.f_if_max_hz
     f_if_mid = 0.5 * (f_if_lo + f_if_hi)
     f_rf_mid = 0.5 * (f_rf_lo + f_rf_hi)
-    if spec.f_lo_min_hz is not None and spec.f_lo_max_hz is not None:
+    coupled_lo = spec.f_lo_min_hz is None or spec.f_lo_max_hz is None
+    if not coupled_lo:
+        assert spec.f_lo_min_hz is not None and spec.f_lo_max_hz is not None
         lo_min, lo_max = spec.f_lo_min_hz, spec.f_lo_max_hz
     elif side == "high_side":
         lo_min = f_rf_lo + f_if_mid
         lo_max = f_rf_hi + f_if_mid
     else:
-        lo_min = max(1.0, f_rf_lo - f_if_mid)
-        lo_max = max(lo_min, f_rf_hi - f_if_mid)
+        if f_rf_lo < f_if_mid:
+            return {
+                "injection": side,
+                "applicable": False,
+                "reason": "Low-side LO would be negative (f_rf_min < f_if_mid).",
+                "lo_range_hz": None,
+                "hit_count": 0,
+                "critical_hit_count": 0,
+                "hits": [],
+                "nearest_miss_hz": None,
+                "nearest_miss_dbc": None,
+                "score": 1e12,
+            }
+        lo_min = f_rf_lo - f_if_mid
+        lo_max = f_rf_hi - f_if_mid
 
     if_guard_lo = max(0.0, f_if_lo - spec.guard_band_hz)
     if_guard_hi = f_if_hi + spec.guard_band_hz
@@ -113,8 +128,16 @@ def _evaluate_side(
                     continue
                 if n == 0 and sign == -1:
                     continue
-                raw_lo = m * lo_min + sign * n * (f_rf_hi if sign < 0 else f_rf_lo)
-                raw_hi = m * lo_max + sign * n * (f_rf_lo if sign < 0 else f_rf_hi)
+                if coupled_lo:
+                    # Exact coupled LO = RF +/- f_if_mid monotone interval over RF band.
+                    offset = m * f_if_mid if side == "high_side" else -m * f_if_mid
+                    slope = m + sign * n
+                    v1 = slope * f_rf_lo + offset
+                    v2 = slope * f_rf_hi + offset
+                    raw_lo, raw_hi = (v1, v2) if v1 <= v2 else (v2, v1)
+                else:
+                    raw_lo = m * lo_min + sign * n * (f_rf_hi if sign < 0 else f_rf_lo)
+                    raw_hi = m * lo_max + sign * n * (f_rf_lo if sign < 0 else f_rf_hi)
                 s_lo, s_hi = _abs_interval(raw_lo, raw_hi)
                 ov_lo = max(s_lo, if_guard_lo)
                 ov_hi = min(s_hi, if_guard_hi)

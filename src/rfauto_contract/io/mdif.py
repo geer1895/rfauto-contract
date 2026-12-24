@@ -75,13 +75,34 @@ def _parse_block_data(
     if not rows:
         raise TouchstoneLoadError(f"Empty MDIF block {block_name!r}.")
 
-    # Determine S-matrix coordinates from % header columns if present.
-    coords: list[tuple[int, int]] = []
+    # Determine S-matrix coordinates and exact row column offsets (skipping non-S columns).
+    col_specs: list[tuple[int, int, int]] = []  # (r, c, col_offset)
     if header_cols:
-        for col in header_cols[1:]:
-            ms = _S_COL_RE.match(col)
+        cur_off = 1
+        col_i = 1
+        while col_i < len(header_cols):
+            raw_col = header_cols[col_i]
+            clean_col = re.sub(r"\([^)]*\)", "", raw_col)
+            ms = _S_COL_RE.match(clean_col)
             if ms:
-                coords.append((int(ms.group(1)) - 1, int(ms.group(2)) - 1))
+                col_specs.append((int(ms.group(1)) - 1, int(ms.group(2)) - 1, cur_off))
+                cur_off += 2
+                col_i += 1
+            elif (
+                "(real)" in raw_col.lower()
+                and col_i + 1 < len(header_cols)
+                and "(imag)" in header_cols[col_i + 1].lower()
+            ):
+                cur_off += 2
+                col_i += 2
+            elif "(complex)" in raw_col.lower():
+                cur_off += 2
+                col_i += 1
+            else:
+                cur_off += 1
+                col_i += 1
+        expected_len = cur_off
+    coords = [(r, c) for r, c, _ in col_specs]
     n_vals = len(rows[0]) - 1
     if not coords:
         # Infer standard Touchstone order when % header omits explicit S[i,j] names.
@@ -95,8 +116,9 @@ def _parse_block_data(
             coords = [(0, 0), (1, 0), (0, 1), (1, 1)]
         else:
             coords = [(r, c) for r in range(n_p) for c in range(n_p)]
+        col_specs = [(r, c, 1 + 2 * idx) for idx, (r, c) in enumerate(coords)]
+        expected_len = 1 + 2 * len(coords)
     n_ports = max(max(r, c) for r, c in coords) + 1
-    expected_len = 1 + 2 * len(coords)
 
     freqs = np.zeros(len(rows), dtype=np.float64)
     s_mat = np.zeros((len(rows), n_ports, n_ports), dtype=np.complex128)
@@ -106,8 +128,7 @@ def _parse_block_data(
                 f"MDIF block {block_name!r} row {k} has {len(row)} values, expected {expected_len}."
             )
         freqs[k] = row[0] * f_scale
-        for idx, (r, c) in enumerate(coords):
-            off = 1 + 2 * idx
+        for r, c, off in col_specs:
             s_mat[k, r, c] = _pair_to_complex(row[off], row[off + 1], fmt)
 
     return NetworkData(
@@ -186,9 +207,8 @@ def parse_mdif_text(
             continue
         if in_block:
             if line.startswith("%"):
-                # Header like: % freq S[1,1] S[2,1] ... or % freq(real) S[1,1](complex)
-                raw_cols = line[1:].split()
-                header_cols = [re.sub(r"\([^)]*\)", "", c) for c in raw_cols]
+                # Preserve (real)/(imag)/(complex) qualifiers for column-offset tracking.
+                header_cols = line[1:].split()
             else:
                 rows.append([float(x) for x in line.replace(",", " ").split()])
 

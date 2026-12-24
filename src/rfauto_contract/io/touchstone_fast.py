@@ -180,9 +180,9 @@ def _parse_ts1(lines: list[str], path: Path) -> NetworkData:
             and not in_noise
             and num_tokens
             and len(num_tokens) % record_len == 0
-            and (vals[0] <= prev_freq or (len(vals) == 5 and len(parts) < record_len))
+            and vals[0] <= prev_freq
         ):
-            # Noise block begins when frequency decreases or row has exactly 5 tokens.
+            # Noise block begins when frequency decreases (legal TS1.0 lines may wrap to 5 tokens).
             in_noise = True
         if in_noise:
             noise_tokens.extend(vals)

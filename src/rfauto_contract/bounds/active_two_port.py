@@ -43,13 +43,26 @@ def compute_two_port_invariants(
 
     # Edwards-Sinsky mu > 1 is the unique necessary & sufficient unconditional stability criterion.
     uncond_stable = np.isfinite(mu_factor) & (mu_factor > 1.0)
-    k_term = np.where(
-        uncond_stable & (k_factor >= 1.0),
-        k_factor - np.sqrt(np.maximum(k_factor**2 - 1.0, 0.0)),
-        np.nan,
-    )
-    mag_lin = np.where(uncond_stable, msg_lin * k_term, np.nan)
-    max_gain_no_neut_lin = np.where(uncond_stable, mag_lin, msg_lin)
+    # Cancellation-free K - sqrt(K^2 - 1) = 1 / (K + sqrt(K^2 - 1)), and exact unilateral MAG.
+    is_unilateral = np.abs(s12) == 0.0
+    with np.errstate(divide="ignore", invalid="ignore"):
+        k_inv = np.where(
+            uncond_stable & (k_factor >= 1.0),
+            1.0 / (k_factor + np.sqrt(np.maximum(k_factor**2 - 1.0, 0.0))),
+            np.nan,
+        )
+        unilat_mag_lin = np.where(
+            (np.abs(s11) < 1.0) & (np.abs(s22) < 1.0),
+            (np.abs(s21) ** 2)
+            / np.maximum((1.0 - np.abs(s11) ** 2) * (1.0 - np.abs(s22) ** 2), 1e-30),
+            np.nan,
+        )
+        mag_lin = np.where(
+            is_unilateral,
+            unilat_mag_lin,
+            np.where(uncond_stable, msg_lin * k_inv, np.nan),
+        )
+    max_gain_no_neut_lin = np.where(uncond_stable | is_unilateral, mag_lin, msg_lin)
 
     # Singularity-free exact Mason's unilateral gain (analytic at S12 == 0, no 0/0 NaN):
     #   U = |S21 - S12|^2 / ((1 - |S11|^2 - |S22|^2 + |Delta|^2) - 2 Re(S21 * conj(S12)))

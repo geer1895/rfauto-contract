@@ -174,7 +174,9 @@ def compute_tdr_profile(
         if int(np.sum(valid)) >= 3:
             d_w = 2.0 * np.pi * np.diff(freqs)
             d_phi = np.angle(s21[1:] * np.conj(s21[:-1]))
-            est_delay = float(max(0.0, -float(np.median(d_phi / np.where(d_w > 0, d_w, 1.0)))))
+            pair_valid = valid[1:] & valid[:-1] & (d_w > 0.0)
+            if np.any(pair_valid):
+                est_delay = float(max(0.0, -float(np.median(d_phi[pair_valid] / d_w[pair_valid]))))
 
     return TdrProfile(
         time_s=np.asarray(time_s, dtype=np.float64),

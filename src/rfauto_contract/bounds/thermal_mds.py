@@ -20,11 +20,15 @@ def compute_mds_sensitivity_dbm(
     *,
     temp_k: float = 290.0,
 ) -> float:
-    """Exact receiver thermal sensitivity floor P_sens = 10log10(kTB*1e3) + NF + SNR_min."""
+    """Exact IEEE receiver noise floor P_sens = 10log10(k*(T_s + (F-1)*290)*B*1e3) + SNR_min."""
     if bandwidth_hz <= 0.0 or temp_k <= 0.0:
         raise ValueError("bandwidth_hz and temp_k must be strictly positive.")
-    ktb_dbm = 10.0 * math.log10(_K_B * temp_k * bandwidth_hz * 1e3)
-    return float(ktb_dbm + nf_db + snr_min_db)
+    f_lin = 10.0 ** (nf_db / 10.0)
+    t_eff = temp_k + (f_lin - 1.0) * 290.0
+    if t_eff <= 0.0:
+        raise ValueError("Effective noise temperature must be strictly positive.")
+    noise_dbm = 10.0 * math.log10(_K_B * t_eff * bandwidth_hz * 1e3)
+    return float(noise_dbm + snr_min_db)
 
 
 class ThermalMdsSensitivityRule:

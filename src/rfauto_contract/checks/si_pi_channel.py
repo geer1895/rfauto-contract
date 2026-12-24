@@ -351,7 +351,7 @@ def _extract_channel_transfer(
         h_f = mm[:, 1, 0]  # SDD21
         s_refl = mm[:, 0, 0]  # SDD11
         rl_nyq = float(-20.0 * math.log10(max(abs(complex(s_refl[idx_nyq])), 1e-12)))
-        scd_nyq = float(20.0 * math.log10(max(abs(complex(mm[idx_nyq, 2, 0])), 1e-12)))
+        scd_nyq = float(20.0 * math.log10(max(abs(complex(mm[idx_nyq, 3, 0])), 1e-12)))
         return (
             np.asarray(h_f, dtype=np.complex128),
             np.asarray(s_refl, dtype=np.complex128),
@@ -529,7 +529,9 @@ def evaluate_multi_aggressor_crosstalk(
                 if rise_time_ps > 0.0
                 else np.ones_like(f_grid)
             )
-            s_tx = (sigma_x_sq / max(f_baud_hz, 1.0)) * g_tx_sq
+            # One-sided PSD with factor of 2 and sinc^2(f / f_baud) pulse-shaping envelope.
+            sinc_sq = np.sinc(f_grid / max(f_baud_hz, 1.0)) ** 2
+            s_tx = (2.0 * sigma_x_sq / max(f_baud_hz, 1.0)) * sinc_sq * g_tx_sq
             h_rx_sq = (
                 np.abs(
                     _apply_ctle(

@@ -277,10 +277,8 @@ def check_passivity(
 
     limit = 1.0 + eff_tol
     margin = limit - worst_sigma
-    if artifact_origin == "vna_measurement":
-        passed = (margin >= 0.0) and (pqmi >= 99.0)
-    else:
-        passed = margin >= 0.0
+    # Never emit FAIL with non-negative margin; report PQMi in details/message for VNA runs.
+    passed = margin >= 0.0
 
     return CheckResult(
         rule_id="checks.forensics.passivity",
@@ -407,10 +405,8 @@ def check_reciprocity(
     worst_freq = float(renorm.freq_hz[worst_idx])
     rqmi = compute_rqmi_percent(per_freq)
     margin = eff_tol - worst_err
-    if artifact_origin == "vna_measurement":
-        passed = (margin >= 0.0) and (rqmi >= 99.0)
-    else:
-        passed = margin >= 0.0
+    # Never emit FAIL with non-negative margin; report RQMi in details/message for VNA runs.
+    passed = margin >= 0.0
 
     assumptions = [
         "device.reciprocal == True",

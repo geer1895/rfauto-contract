@@ -56,7 +56,8 @@ def check_fixture_2x_thru(
     tdr1 = compute_tdr_profile(ren, port=1, z_ref=z_ref_ohm)
     tdr2 = compute_tdr_profile(ren, port=2, z_ref=z_ref_ohm)
 
-    half_t = 0.5 * max(tdr1.est_delay_s, tdr2.est_delay_s)
+    # Round-trip TDR midpoint for a symmetric 2x-Thru fixture equals one-way delay tau.
+    half_t = max(tdr1.est_delay_s, tdr2.est_delay_s)
     if half_t > 0.0:
         half_mask = (tdr1.time_s >= 0.0) & (tdr1.time_s <= half_t)
         half_tdr_diff = (

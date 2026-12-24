@@ -440,8 +440,8 @@ def check_causality(
             },
         )
 
-    # If causal VF fits cleanly (<= 0.01), FDR overshoot was quadrature error -> WARN only.
-    if vf_rmse <= max(0.01, 3.0 * noise_floor):
+    # If causal VF fits cleanly (<= vf_gate), FDR overshoot was quadrature error -> WARN only.
+    if vf_rmse <= vf_gate:
         return CheckResult(
             rule_id="checks.causality",
             category="forensics",
@@ -454,8 +454,8 @@ def check_causality(
             worst_freq_hz=worst_freq,
             message=(
                 f"Causality FDR flagged excess ({worst_excess:.4f}) at {worst_freq/1e9:.4g} GHz, "
-                f"but Stage 2 causal VF (order={order_used}) achieved RMSE={vf_rmse:.4f} <= 0.01 "
-                "(likely high-Q quadrature error; downgraded to WARN)."
+                f"but Stage 2 causal VF (order={order_used}) achieved RMSE={vf_rmse:.4f} "
+                f"<= {vf_gate:.4f} (likely high-Q quadrature error; downgraded to WARN)."
             ),
             details={
                 "method": "triverio_fdr_two_stage",

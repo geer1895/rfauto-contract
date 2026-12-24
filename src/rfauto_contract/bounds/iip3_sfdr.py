@@ -68,7 +68,9 @@ class Iip3SfdrCascadeRule:
             bw_hz = parse_frequency_hz(config.get("bandwidth", "1 MHz"))
             nf_db = float(config.get("rx_nf_db", 3.0))
             temp_k = float(config.get("temp_k", 290.0))
-            n_floor = 10.0 * math.log10(_K_BOLTZMANN * temp_k * bw_hz * 1e3) + nf_db
+            f_lin = 10.0 ** (nf_db / 10.0)
+            t_eff = temp_k + (f_lin - 1.0) * 290.0
+            n_floor = 10.0 * math.log10(_K_BOLTZMANN * t_eff * bw_hz * 1e3)
             sfdr = compute_sfdr_db(iip3_tot, n_floor)
             tgt = float(config["target_sfdr_db"])
             margin = sfdr - tgt
