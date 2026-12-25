@@ -119,8 +119,29 @@ def test_idea32_fault_injector_all_8_faults_and_manifest(
     by_id = {r.rule_id: r for r in rep.results}
     if fault_type == "non_passive":
         assert by_id["checks.forensics.passivity"].status == CheckStatus.FAIL
+        assert rep.metadata["detected_active"] is False
+        codes = [c["code"] for c in rep.metadata["root_causes"]]
+        assert "PASSIVITY_UNCONVERGED_MESH" in codes
+        assert "ACTIVE_DEVICE_GAIN_EXPECTED" not in codes
     elif fault_type == "reciprocity_break":
         assert by_id["checks.forensics.reciprocity"].status == CheckStatus.FAIL
+    elif fault_type == "mixed_mode_ref_mismatch":
+        assert rep.forensics_clean is False
+        assert by_id["checks.forensics.reference_consistency"].status == CheckStatus.FAIL
+        codes = [c["code"] for c in rep.metadata["root_causes"]]
+        assert "MIXED_MODE_REFERENCE_MISMATCH" in codes
+    elif fault_type == "fixture_deembed_error":
+        from rfauto_contract.checks.fixture_forensics import check_deembed_quality
+
+        fx_over = check_deembed_quality(loaded)
+        assert fx_over.details["classification"] == "FIXTURE_OVER_DEEMBED"
+        # Also verify mode="under" via exact Redheffer cascade stays passive & flags launch step.
+        under_net = inject_fault(
+            _make_clean_2p(), "fixture_deembed_error", params={"mode": "under", "delay_ps": 120.0}
+        ).network
+        assert check_passivity(under_net).status == CheckStatus.PASS
+        fx_under = check_deembed_quality(under_net)
+        assert fx_under.details["classification"] == "FIXTURE_UNDER_DEEMBED"
     elif fault_type == "active_device_disguise":
         assert rep.metadata["detected_active"] is True
         codes = [c["code"] for c in rep.metadata["root_causes"]]
@@ -134,6 +155,15 @@ def test_idea32_fault_injector_all_8_faults_and_manifest(
         assert by_id["checks.tdr"].status == CheckStatus.WARN or by_id[
             "checks.causality"
         ].status in (CheckStatus.WARN, CheckStatus.FAIL)
+
+
+def test_idea34_vna_ripple_distinct_from_active_and_mesh() -> None:
+    net = _make_clean_2p()
+    vna_net = inject_fault(net, "non_passive", params={"excess": 0.02}).network
+    rep_vna = diagnose_network(vna_net, origin="vna_measurement")
+    assert rep_vna.metadata["detected_active"] is False
+    codes = [c["code"] for c in rep_vna.metadata["root_causes"]]
+    assert "PASSIVITY_VNA_RIPPLE" in codes
 
 
 def test_idea32_fault_injector_refuses_overwrite_and_cli_mcp(tmp_path: Path) -> None:

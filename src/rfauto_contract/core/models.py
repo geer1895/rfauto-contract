@@ -98,6 +98,7 @@ class NetworkData:
     source_path: Path | None = None
     name: str = ""
     noise: NoiseData | None = None
+    reference_issues: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         freq_arr: npt.NDArray[np.float64] = np.array(self.freq_hz, dtype=np.float64, copy=True)

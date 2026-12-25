@@ -897,6 +897,16 @@ RCA_LABELS: dict[str, dict[str, Any]] = {
             "Do NOT silently enforce passivity to mask fixture errors.",
         ],
     },
+    "MIXED_MODE_REFERENCE_MISMATCH": {
+        "summary_zh": "混模端口参考阻抗违背 Z_D = 4*Z_C 或差分对不平衡",
+        "summary_en": "Mixed-mode [Reference] violates Z_D = 4*Z_C or pair balance.",
+        "actions_zh": [
+            "修正 Touchstone 2.1 [Reference] 使单端差分对阻抗一致且满足 Z_D = 4*Z_C。",
+        ],
+        "actions_en": [
+            "Correct Touchstone 2.1 [Reference] so pair impedances match and Z_D = 4*Z_C.",
+        ],
+    },
     "PASSIVITY_UNCONVERGED_MESH": {
         "summary_zh": "检测到能量大于 1，违背无源能量守恒",
         "summary_en": "Artificial power gain violates passive energy conservation.",

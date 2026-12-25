@@ -302,6 +302,38 @@ def _inject_non_causal(
     )
 
 
+def _redheffer_star_2x2(s_a: np.ndarray, s_b: np.ndarray) -> np.ndarray:
+    """Exact lossless-safe 2-port Redheffer star product S_a ★ S_b over shape (F, 2, 2)."""
+    a11, a12, a21, a22 = s_a[:, 0, 0], s_a[:, 0, 1], s_a[:, 1, 0], s_a[:, 1, 1]
+    b11, b12, b21, b22 = s_b[:, 0, 0], s_b[:, 0, 1], s_b[:, 1, 0], s_b[:, 1, 1]
+    denom = 1.0 - a22 * b11
+    denom = np.where(np.abs(denom) > 1e-15, denom, 1e-15 + 0j)
+    out = np.empty_like(s_a)
+    out[:, 0, 0] = a11 + a12 * b11 * a21 / denom
+    out[:, 0, 1] = a12 * b12 / denom
+    out[:, 1, 0] = b21 * a21 / denom
+    out[:, 1, 1] = b22 + b21 * a22 * b12 / denom
+    return out
+
+
+def _lossless_line_s(
+    freqs_hz: np.ndarray, z_line: float, z0: float, delay_s: float
+) -> np.ndarray:
+    """Exact unitary 2-port S-matrix for a uniform lossless transmission line."""
+    theta = 2.0 * math.pi * freqs_hz * delay_s
+    c_t = np.cos(theta)
+    s_t = np.sin(theta)
+    denom = 2.0 * z0 * z_line * c_t + 1j * (z_line * z_line + z0 * z0) * s_t
+    s11 = 1j * (z_line * z_line - z0 * z0) * s_t / denom
+    s21 = (2.0 * z0 * z_line) / denom
+    out = np.empty((freqs_hz.size, 2, 2), dtype=np.complex128)
+    out[:, 0, 0] = s11
+    out[:, 1, 1] = s11
+    out[:, 1, 0] = s21
+    out[:, 0, 1] = s21
+    return out
+
+
 def _inject_fixture_deembed_error(
     net: NetworkData, params: dict[str, Any], _rng: np.random.Generator
 ) -> FaultInjectionResult:
@@ -310,7 +342,11 @@ def _inject_fixture_deembed_error(
     mode = str(params.get("mode", "over")).strip().lower()
     if mode not in ("over", "under"):
         raise ValueError(f"mode must be 'over' or 'under', got {mode!r}")
-    delay_ps = float(params.get("delay_ps", 65.0))
+    if "delay_ps" in params:
+        delay_ps = float(params["delay_ps"])
+    else:
+        f_max = float(net.freq_hz[-1])
+        delay_ps = max(180.0, 2.0e12 / max(f_max, 1.0)) if mode == "over" else 120.0
     if not math.isfinite(delay_ps) or delay_ps <= 0.0:
         raise ValueError(f"delay_ps must be finite and > 0, got {delay_ps!r}")
     s_mod = net.s.copy()
@@ -325,18 +361,17 @@ def _inject_fixture_deembed_error(
         s_mod[:, 0, 1] *= rot
         flags = ["fixture_over_deembed", "tdr_precursor"]
     else:
-        # Under-de-embedding leaves an unmatched inductive/capacitive launch section.
+        # Exact passive lossless Redheffer cascade of unmatched launch sections (left & right).
         z_launch = float(params.get("launch_z_ohm", 82.0))
-        gamma_l = (z_launch - 50.0) / (z_launch + 50.0)
-        beta_l = 2.0 * math.pi * net.freq_hz * tau_s
-        # First-order cascaded launch mismatch reflection + delay.
-        rot = np.exp(-1j * beta_l)
-        raw_0 = gamma_l + (1.0 - gamma_l**2) * s_mod[:, 0, 0] * rot**2
-        raw_1 = gamma_l + (1.0 - gamma_l**2) * s_mod[:, 1, 1] * rot**2
-        s_mod[:, 0, 0] = np.clip(np.abs(raw_0), 0.0, 0.99) * np.exp(1j * np.angle(raw_0))
-        s_mod[:, 1, 1] = np.clip(np.abs(raw_1), 0.0, 0.99) * np.exp(1j * np.angle(raw_1))
-        s_mod[:, 1, 0] *= rot * math.sqrt(max(1.0 - gamma_l**2, 1e-6))
-        s_mod[:, 0, 1] *= rot * math.sqrt(max(1.0 - gamma_l**2, 1e-6))
+        z0_ref = float(np.real(net.z0_matrix()[0, 0]))
+        s_launch = _lossless_line_s(net.freq_hz, z_launch, z0_ref, tau_s)
+        if net.n_ports == 2:
+            s_mod = _redheffer_star_2x2(_redheffer_star_2x2(s_launch, s_mod), s_launch)
+        else:
+            s_pair = s_mod[:, :2, :2]
+            s_mod[:, :2, :2] = _redheffer_star_2x2(
+                _redheffer_star_2x2(s_launch, s_pair), s_launch
+            )
         flags = ["fixture_under_deembed", "launch_impedance_step"]
 
     eff_params: dict[str, Any] = {"mode": mode, "delay_ps": round(delay_ps, 4)}

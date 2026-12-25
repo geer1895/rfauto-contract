@@ -95,6 +95,21 @@ def summarize_root_causes(report: ContractReport) -> list[dict[str, Any]]:
             }
         )
 
+    r_ref = by_id.get("checks.forensics.reference_consistency")
+    if r_ref is not None and r_ref.status == CheckStatus.FAIL:
+        causes.append(
+            {
+                "code": "MIXED_MODE_REFERENCE_MISMATCH",
+                "severity": "high",
+                "summary": "Mixed-mode [Reference] violates Z_D = 4*Z_C or pair balance.",
+                "evidence": r_ref.message,
+                "next_actions": [
+                    "Ensure single-ended pair references match and Z_D = 4*Z_C.",
+                    "Re-export the Touchstone 2.1 file with consistent [Reference] entries.",
+                ],
+            }
+        )
+
     r_us = by_id.get("checks.undersampling")
     if r_us is not None and r_us.status in (CheckStatus.FAIL, CheckStatus.WARN):
         causes.append(

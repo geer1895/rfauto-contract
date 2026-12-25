@@ -305,6 +305,7 @@ def parse_touchstone_v21_text(
     else:
         z0 = np.full(n_ports, default_z0, dtype=np.complex128)
 
+    ref_issues: list[str] = []
     if mm_tokens and convert_mixed_mode_to_se:
         m_mat = build_mixed_mode_transform(mm_tokens, n_ports)
         # Exact inverse unitary transform: S_se = M^H @ S_mm @ M
@@ -316,7 +317,8 @@ def parse_touchstone_v21_text(
         # legacy layout is recognised only when every (D, C) pair is mode-consistent
         # (Z_D == 4 Z_C per row), in which case Z_se = Z_D / 2 = 2 Z_C. Otherwise the
         # spec-conforming per-port reading is used, and a pair whose single-ended
-        # references differ (ill-defined Z_D != 4 Z_C) raises a consistency warning.
+        # references differ or whose row-wise Z_D/Z_C violates Z_D == 4 Z_C records a
+        # consistency warning and populates NetworkData.reference_issues.
         z0_se = np.empty(n_ports, dtype=np.complex128)
         z0_assigned = np.zeros(n_ports, dtype=bool)
         pair_refs: dict[tuple[int, int], dict[str, complex]] = {}
@@ -354,18 +356,42 @@ def parse_touchstone_v21_text(
             if np.all(z0_assigned):
                 z0 = z0_se
         else:
+            d_vals = {r["D"] for r in pair_refs.values() if "D" in r}
+            c_vals = {r["C"] for r in pair_refs.values() if "C" in r}
+            # Detect uniform row-wise mixed-mode [Reference] violating Z_D == 4*Z_C
+            # (e.g. [Reference] 100 100 40 40 with D1,2 D3,4 C1,2 C3,4) while avoiding
+            # false positives on valid spec per-port SE files like ts_ex_16.ts.
+            row_wise_mm_mismatch = (
+                len(ref_values) == n_ports
+                and not row_single
+                and len(d_vals) == 1
+                and len(c_vals) == 1
+                and abs(next(iter(d_vals)) - next(iter(c_vals)))
+                > 1e-9 * max(abs(next(iter(d_vals))), 1.0)
+                and not all(_mode_consistent(r) for r in pair_refs.values())
+            )
             for pa, pb in sorted(pair_refs):
                 if abs(z0[pa] - z0[pb]) > 1e-9 * max(abs(z0[pa]), 1.0):
                     z_d = complex(z0[pa] + z0[pb])
                     z_c = complex(z0[pa] * z0[pb] / (z0[pa] + z0[pb]))
-                    warnings.warn(
+                    msg = (
                         f"[Reference] inconsistency for pair ({pa + 1},{pb + 1}): asymmetric "
                         f"single-ended references {z0[pa].real:g}/{z0[pb].real:g} Ohm give "
                         f"Z_D={z_d.real:g} Ohm != 4*Z_C={4.0 * z_c.real:g} Ohm; the uncoupled "
-                        "mixed-mode reference is ill-defined.",
-                        TouchstoneConsistencyWarning,
-                        stacklevel=2,
+                        "mixed-mode reference is ill-defined."
                     )
+                    ref_issues.append(msg)
+                    warnings.warn(msg, TouchstoneConsistencyWarning, stacklevel=2)
+                elif row_wise_mm_mismatch:
+                    refs = pair_refs[(pa, pb)]
+                    z_d, z_c = refs["D"], refs["C"]
+                    msg = (
+                        f"[Reference] mixed-mode mismatch for pair ({pa + 1},{pb + 1}): "
+                        f"Z_D={z_d.real:g} Ohm != 4*Z_C={4.0 * z_c.real:g} Ohm "
+                        f"(Z_C={z_c.real:g} Ohm)."
+                    )
+                    ref_issues.append(msg)
+                    warnings.warn(msg, TouchstoneConsistencyWarning, stacklevel=2)
 
     noise_data: NoiseData | None = None
     if noise_nums:
@@ -404,6 +430,7 @@ def parse_touchstone_v21_text(
         noise=noise_data,
         name=label,
         source_path=source_path,
+        reference_issues=tuple(ref_issues),
     )
 
 

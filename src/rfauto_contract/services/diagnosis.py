@@ -80,7 +80,18 @@ def diagnose_network(
     """
     r_int = check_integrity(net, measured_mask=measured_mask)
     r_pas = check_passivity(net, artifact_origin=origin, measured_mask=measured_mask)
-    is_active = r_pas.status == CheckStatus.FAIL and net.n_ports == 2
+    is_active = False
+    if r_pas.status == CheckStatus.FAIL and net.n_ports == 2 and net.is_finite:
+        s21_mag = np.abs(net.s[:, 1, 0])
+        s12_mag = np.abs(net.s[:, 0, 1])
+        max_s21 = float(np.max(s21_mag))
+        max_asym = float(np.max(np.abs(s21_mag - s12_mag)))
+        has_unilateral_gain = max_s21 > 1.02 and max_asym > 0.15
+        has_strong_gain = float(r_pas.measured or 0.0) > 1.25
+        has_valid_noise_gain = (
+            net.noise is not None and not net.noise.integrity_issues() and max_s21 > 1.02
+        )
+        is_active = has_unilateral_gain or has_strong_gain or has_valid_noise_gain
     if is_active:
         # Keep status=FAIL for strict read-only triage, but avoid mislabeling normal active devices.
         r_pas = r_pas.model_copy(
@@ -98,6 +109,27 @@ def diagnose_network(
             }
         )
     results = [r_int, r_pas]
+    if net.reference_issues:
+        results.append(
+            CheckResult(
+                rule_id="checks.forensics.reference_consistency",
+                category="forensics",
+                tier=VerdictTier.HARD_VIOLATION,
+                status=CheckStatus.FAIL,
+                message=(
+                    f"Mixed-mode reference inconsistency: {'; '.join(net.reference_issues)}"
+                ),
+                remediation_hint=(
+                    "Fix Touchstone [Reference] impedances so differential/common modes satisfy "
+                    "Z_D = 4*Z_C (single-ended pair Z_se1 = Z_se2) before trusting mode conversion."
+                ),
+                interpretation=(
+                    "Uncoupled mixed-mode transform is ill-defined when Z_D != 4*Z_C or pair "
+                    "references are asymmetric."
+                ),
+                details={"issues": list(net.reference_issues)},
+            )
+        )
     noise_issues: list[str] | None = None
     if net.noise is not None:
         noise_issues = net.noise.integrity_issues()
