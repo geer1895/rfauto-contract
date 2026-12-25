@@ -1,4 +1,4 @@
-/* rfauto · Contract v1.1.0 — Loop Bench Components
+/* rfauto · Contract v1.2.0 — Loop Bench Components
  * Crafted to match rfauto /next/ visual discipline:
  *   - Clean 1px bezels, calm monochrome surfaces, zero heavy shadows on cards
  *   - Copper vertical ticks on card headings & copper-underlined section tabs
@@ -815,7 +815,7 @@ select option {
 .nx-toast.is-err,
 .nx-toast.is-fail { border-color: var(--fail); color: var(--fail); }
 
-/* ── v1.1.0 Precision RF Studio Helpers ─────────────────────────────── */
+/* ── v1.2.0 Precision RF Studio Helpers ─────────────────────────────── */
 .nx-imp-strip {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

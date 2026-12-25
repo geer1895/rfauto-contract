@@ -2,6 +2,21 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [1.2.0] - 2026-12-25
+
+### Added (`C-120CT-RFEXAM`)
+- **RF Physics Fault Injector (`IDEA-32`)**: added `rfauto_contract.forensics.fault_injector`, CLI `rfauto-contract inject-fault`, and MCP tool `rf_inject_fault` supporting 8 deterministic fault modes (`non_passive`, `non_causal`, `fixture_deembed_error`, `reciprocity_break`, `mixed_mode_ref_mismatch`, `active_device_disguise`, `invalid_noise_data`, `undersampling_aliasing`) with ground-truth manifest JSON (`fault_type`, `params`, `seed`, `expected_flags`, `source_sha256`, `output_sha256`). Strictly read-only on source files.
+- **Full 2-Port & Multi-Port Stability Analysis (`IDEA-87`)**: added `compute_b1_factor` and `compute_stability_analysis` in `bounds/stability_circles.py` (`K`, `B1`, `mu1`/`mu2`, source/load stability circles, `MAG`/`MSG`, multi-port strict passivity sufficiency), metric `stability_b1` (`26 -> 27` metrics), CLI `stability` + `diagnose --stability`, and MCP tool `rf_analyze_stability`.
+- **TDR Millimeter-Precision Fault Localization (`IDEA-88`)**: added `localize_tdr_fault` in `checks/time_domain.py` outputting physical discontinuity distance in `mm` (given `--eps-eff`) and polarity (`open` / `short` / `inductive_peak` / `capacitive_dip` / `matched`), wired into `tdr` CLI, `diagnose --eps-eff`, and `fixture --eps-eff`.
+- **Minimal Unsatisfiable Core (`IDEA-89`)**: added `compute_minimal_relaxations` and `compute_report_muc_relaxations` in `services/feasibility.py`, attaching structured single/pair `minimal_relaxations` whenever coupled pre-flight bounds fail.
+- **Per-Port & Per-Mode Energy-Violation Blame Attribution (`IDEA-90`)**: added `compute_passivity_blame` and `compute_reciprocity_blame` in `checks/forensics.py`, reporting dominant port shares and `DD`/`CC`/`DC`/`CD` mixed-mode shares for 4/8/12P networks at `worst_freq_hz`.
+- **VNA GUM S-Parameter Uncertainty Propagation (`IDEA-35`)**: added `propagate_sparam_uncertainty_margin` in `checks/uncertainty.py` supporting `u_mag`, `u_phase_deg`, or 2×2 `cov_ri`, classifying margins cleanly into `PASS` / `UNCERTAIN` / `FAIL`, wired into `ContractRunner`.
+- **Stateless Low-Latency Batch Verifier (`IDEA-36`)**: added `rfauto_contract.services.batch_verify.verify_network_batch`, CLI `batch-verify`, and MCP tool `rf_verify_batch` for zero-cache, zero-mutation benchmark & RL evaluation (**16 MCP tools + 2 resources**).
+- **Band-Limited Causality Diagnostics (`IDEA-33`)**: enriched `checks/causality.py` `OUT_OF_SCOPE` verdicts with `coverage_ratio`, `dc_gap_ratio`, `decade_coverage`, `dominant_truncation_source`, and clear engineering explanation/remediation hints.
+
+### Fixed (`IDEA-34`)
+- `diagnose` on active 2-port devices (`detected_active=True`) now emits `ACTIVE_DEVICE_GAIN_EXPECTED` (`severity="info"`) instead of misleading `PASSIVITY_UNCONVERGED_MESH`, while passive contracts strictly preserve `PASSIVITY_UNCONVERGED_MESH` and **`exit_code == 2`**.
+
 ## [1.1.0] - 2026-12-24
 
 ### Added (`C-110CT-SYMPY40`)

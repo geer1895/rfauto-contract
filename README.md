@@ -78,7 +78,7 @@ cd rfauto-contract
 pip install -e ".[mcp]"   # or: pip install -e .  /  pip install -e ".[dev]"
 
 # Direct pinned install from GitHub tag (e.g. CI or family integration)
-pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.1.0"
+pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.2.0"
 ```
 
 When installed alongside `rfauto`, `rfauto-kb`, or `rfauto-helm`, zero cross-repo Python imports are required — packages interoperate via neutral `v1.0` files (`.rfpack.zip`, `contract_mask.json`, `corner_manifest.json`, `spec_targets.json`) and optional `entry_points`.
@@ -107,7 +107,7 @@ rfauto-contract web --host 127.0.0.1 --port 8765
 rfauto-contract inspect datasets/real_world/data_ring_slot.s2p --init -o rf_reports/ring_slot.yaml
 rfauto-contract check rf_reports/ring_slot.yaml --format cli,json,markdown --out-dir rf_reports/
 
-# 4. Pre-flight physics limit check & list all 40 rules / 26 metrics
+# 4. Pre-flight physics limit check & list all 40 rules / 27 metrics
 rfauto-contract bounds benchmarks/suite_v1/L1_01_rc_matching.yaml
 rfauto-contract rules
 
@@ -138,7 +138,7 @@ print(report.overall_status.value, report.exit_code)
 
 ---
 
-## Visual Web Workbench (`v1.1.0`, Offline & Bilingual)
+## Visual Web Workbench (`v1.2.0`, Offline & Bilingual)
 
 Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers) with two themes (**Bench Dark** / **Lab Paper**), instant `ZH` / `EN` switching, and a 6-step interactive guide.
 
@@ -167,14 +167,14 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 - **Drop-in `rfauto` plugin (zero coupling)**: When installed alongside `rfauto`, registers `rfauto.hooks`, `rfauto.exporters`, and `rfauto.candidate_gates` automatically — with zero `import rfauto` in `src/rfauto_contract/`.
 
 <details>
-<summary><b>Expand deep technical & math specifications (`v1.1.0`)</b></summary>
+<summary><b>Expand deep technical & math specifications (`v1.2.0`)</b></summary>
 
 - **Pure-NumPy fast Touchstone 1.0/2.0 loader** (`io/touchstone_fast.py`) + **unified `.cti` / `.mdf` / TS 2.1 dispatch** (`io/touchstone.py`).
-- **40 SymPy-verified `RF-Bounds` rules** (`30 core_rf` + `10 rf_system`; **6 `.sNp` data-driven + 34 analytical pre-flight**), **27 live Pareto curves**, and **26 declarative plugin metrics**.
+- **40 SymPy-verified `RF-Bounds` rules** (`30 core_rf` + `10 rf_system`; **6 `.sNp` data-driven + 34 analytical pre-flight**), **27 live Pareto curves**, and **27 declarative plugin metrics**.
 - **Two-stage causality, IEEE 370 fixture forensics & arbitration**: power-wave renormalized passivity/reciprocity, thread-safe `_VF_LOCK` **Triverio filtered dispersion (FDR) + causal VF residual** causality, delay-detrended **AAA inter-grid gap** undersampling, TDR, `fixture` (`2x-thru` / `1x-reflect` / `4n` / `deembed`), and `root_causes` synthesis.
 - **2,581-file tiered Touchstone corpus** (`datasets/`): **241** real open-source files (`scikit-rf`, `kit370`, `SQualCheck`; BSD-3-Clause / MIT; `241/241` parsed, **`0` causality false-positive `FAIL`s**) + **2,340** deterministic synthetic controls (`datasets/build_physics_corpus.py`, Apache-2.0). Full attribution in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
 - **Corner statistics**: PVT yield rate, exact one-sided **95% Clopper-Pearson lower confidence bound (`LCB95`)**, and `Cpk`.
-- **Optional MCP Server**: `pip install -e ".[mcp]"` (from a clone) exposes **13 read-only tools** (including `rf_audit_fixture`) + 2 catalog resources.
+- **Optional MCP Server**: `pip install -e ".[mcp]"` (from a clone) exposes **16 read-only tools** (including `rf_audit_fixture`, `rf_inject_fault`, `rf_analyze_stability`, `rf_verify_batch`) + 2 catalog resources.
 
 </details>
 
@@ -198,7 +198,7 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {1.1.0},
+  version = {1.2.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 
 ## Release Notes
 
-Release Notes: This `v1.1.0` release upgrades the SymPy audit to genuine 40/40 bidirectional live cross-checks (`symbolic_checked_count=40`, `live_impl_checked_count=40`) that call every production bound function or rule on synthetic Touchstone artifacts, calibrates exact constants (`10/ln10` Cohn loss, `20*pi/ln10` dielectric loss, exact Bessel TE11 root, exact Gaussian EVM, piecewise microstrip `eps_eff`, `|1+Gamma_opt|^2` noise factor), preserves `NoiseData` through power-wave renormalization with Mobius-correct non-50 Ohm `nf_50ohm_db`, adds read-only noise-block integrity forensics, hardens Touchstone 2.1 parsing (large headers, `[Begin Information]`, hyphenated mixed-mode tokens, multi-line `[Noise Data]`), generalizes mixed-mode metrics to 4/8/12 ports, and honors partial `measured_mask` before renormalization, while keeping 40 bounds, 26 metrics, 13 read-only MCP tools, zero CDN, and strictly zero PyPI distribution. Current version: `v1.1.0`.
+Release Notes: This `v1.2.0` release adds the deterministic 8-fault RF physics injector (`inject-fault` + ground-truth manifest), active-device diagnostic semantics (`ACTIVE_DEVICE_GAIN_EXPECTED` on `diagnose` while preserving `exit_code == 2` on passive contracts), full 2-port stability analysis (`K`, `B1`, `mu1`/`mu2`, stability circles, `MAG`/`MSG`, plus `stability_b1` metric and multi-port passivity sufficiency), TDR millimeter-precision discontinuity localization (`--eps-eff`), Minimal Unsatisfiable Core (`minimal_relaxations`) for coupled pre-flight bounds, per-port/per-mode violation blame attribution (`DD`/`CC`/`DC`/`CD`), VNA GUM S-parameter uncertainty margin classification (`PASS`/`UNCERTAIN`/`FAIL`), stateless low-latency `verify_network_batch` API, and enriched band-limited causality diagnostics, keeping 40/40 SymPy audits, 27 metrics, 16 read-only MCP tools, zero CDN, and zero PyPI distribution. Current version: `v1.2.0`.

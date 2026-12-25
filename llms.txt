@@ -16,7 +16,11 @@
 - [docs/GITHUB_ACTION.md](docs/GITHUB_ACTION.md): Root composite GitHub Action (`action.yml`) usage for CI gates (no PyPI).
 
 ## Key CLI Commands
-- `rfauto-contract diagnose <file> --origin vna_measurement --json`
+- `rfauto-contract diagnose <file> --origin vna_measurement --eps-eff 3.48 --stability --json`
+- `rfauto-contract inject-fault <in.sNp> --fault non_passive --out rf_reports/fault.s2p --manifest rf_reports/manifest.json --json`
+- `rfauto-contract stability <file.sNp> --json`
+- `rfauto-contract tdr <file.sNp> --eps-eff 3.48 --json`
+- `rfauto-contract batch-verify <files...> --eps-eff 3.48 --stability --json`
 - `rfauto-contract fixture <file> --mode 2x-thru --json`
 - `rfauto-contract batch-diagnose <dir> --workers 4 --out rf_reports/batch.json`
 - `rfauto-contract inspect <file.sNp> --init -o rf_reports/contract.yaml`
@@ -34,5 +38,5 @@
 - `rfauto-contract self-test`
 
 ## Installation (GitHub-Only, No PyPI)
-- Wheel/sdist: https://github.com/geer1895/rfauto-contract/releases/tag/v1.1.0
-- Source: `pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.1.0"`
+- Wheel/sdist: https://github.com/geer1895/rfauto-contract/releases/tag/v1.2.0
+- Source: `pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.2.0"`

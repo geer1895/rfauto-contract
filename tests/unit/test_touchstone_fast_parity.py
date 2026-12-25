@@ -116,14 +116,30 @@ def test_renorm_rejects_non_positive_real_z0() -> None:
 
 
 def test_root_cause_synthesis_and_corner_cpk_clopper_pearson() -> None:
-    # Active gain on passive check triggers root cause diagnosis
+    # Active 2-port gain on diagnose emits ACTIVE_DEVICE_GAIN_EXPECTED (not mesh defect)
     f = np.linspace(1e9, 3e9, 21)
     s_gain = np.zeros((21, 2, 2), dtype=np.complex128)
     s_gain[:, 1, 0] = 1.5
     net_gain = NetworkData(freq_hz=f, s=s_gain, z0=np.array([50.0, 50.0]))
     rep = diagnose_network(net_gain, origin="em_simulation")
     codes = [c["code"] for c in rep.metadata.get("root_causes", [])]
-    assert "PASSIVITY_UNCONVERGED_MESH" in codes
+    assert "ACTIVE_DEVICE_GAIN_EXPECTED" in codes
+    assert "PASSIVITY_UNCONVERGED_MESH" not in codes
+
+    # Passive contract on the same network MUST still emit PASSIVITY_UNCONVERGED_MESH & exit 2
+    from rfauto_contract.engine.runner import ContractRunner
+
+    pas_spec = ContractSpec.model_validate(
+        {
+            "schema_version": "0.1",
+            "name": "Passive Gain Block",
+            "device": {"passive": True, "reciprocal": True, "num_ports": 2},
+        }
+    )
+    pas_rep = ContractRunner().run_in_memory(pas_spec, nominal=net_gain)
+    assert pas_rep.exit_code == 2
+    pas_codes = [c["code"] for c in pas_rep.metadata.get("root_causes", [])]
+    assert "PASSIVITY_UNCONVERGED_MESH" in pas_codes
 
     # Clopper-Pearson exact edge checks
     assert clopper_pearson_lower_95(0, 10) == 0.0

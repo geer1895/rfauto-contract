@@ -78,7 +78,7 @@ cd rfauto-contract
 pip install -e ".[mcp]"   # 或：pip install -e .  /  pip install -e ".[dev]"
 
 # 从 GitHub Tag 固定版本直装（适合 CI 或家族环境联调）
-pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.1.0"
+pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.2.0"
 ```
 
 与 `rfauto`、`rfauto-kb`、`rfauto-helm` 共装时无需任何硬性跨仓导入，既支持中性 `v1.0` 便携文件（`.rfpack.zip`、`contract_mask.json`、`corner_manifest.json`、`spec_targets.json`），也自动注册 `entry_points`。
@@ -138,7 +138,7 @@ print(report.overall_status.value, report.exit_code)
 
 ---
 
-## 可视化 Web 工作台（`v1.1.0`，零外网、中英双语）
+## 可视化 Web 工作台（`v1.2.0`，零外网、中英双语）
 
 纯原生 HTML/CSS/Canvas JS 构建（零外部 CDN 请求、严格离线 CSP 头），提供**深色仪器台（Bench Dark）**与**浅色工程纸（Lab Paper）**双主题、`ZH` / `EN` 实时切换和 6 步交互式新手引导。
 
@@ -167,14 +167,14 @@ print(report.overall_status.value, report.exit_code)
 - **零耦合挂载 `rfauto`**：装在同一个 Python 环境即可自动注册 `rfauto.hooks`、`rfauto.exporters` 与 `rfauto.candidate_gates`；`src/rfauto_contract/` 内零行 `import rfauto`。
 
 <details>
-<summary><b>展开查看完整技术与数学规格（`v1.1.0`）</b></summary>
+<summary><b>展开查看完整技术与数学规格（`v1.2.0`）</b></summary>
 
 - **纯 NumPy 快速 Touchstone 1.0/2.0 加载器**（`io/touchstone_fast.py`）+ **统一 `.cti` / `.mdf` / TS 2.1 分发**（`io/touchstone.py`）。
-- **40 条经 SymPy 符号校验的 `RF-Bounds` 规则**（`30 core_rf` + `10 rf_system`；**6 条读取 `.sNp` 数据 + 34 条解析型事前估算**）、**27 条实时 Pareto 权衡曲线**与 **26 项声明式插件指标**。
+- **40 条经 SymPy 符号校验的 `RF-Bounds` 规则**（`30 core_rf` + `10 rf_system`；**6 条读取 `.sNp` 数据 + 34 条解析型事前估算**）、**27 条实时 Pareto 权衡曲线**与 **27 项声明式插件指标**。
 - **两级因果性、IEEE 370 夹具取证与仲裁**：功率波重归一化无源/互易检查、线程安全 `_VF_LOCK` 保护的 **Triverio 滤波色散（FDR）+ 因果有理拟合残差**因果检验、去时延 **AAA 网格间偏离度**欠采样检测、TDR、`fixture`（`2x-thru` / `1x-reflect` / `4n` / `deembed`）与根因诊断列表 `root_causes`。
 - **2,581 文件分级 Touchstone 语料库**（`datasets/`）：**241 个**真实开源文件（`scikit-rf`、`kit370`、`SQualCheck`，BSD-3-Clause / MIT；`241/241` 解析通过，**`0` 例因果性假阳性 `FAIL`**）+ **2,340 个**由 `datasets/build_physics_corpus.py` 确定性生成的合成对照文件（Apache-2.0）。完整署名见 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)。
 - **工艺角统计**：良率统计、精确单侧 **95% Clopper-Pearson 置信下界（`LCB95`）** 与 `Cpk`。
-- **可选只读 MCP Server**：源码目录执行 `pip install -e ".[mcp]"` 提供 **13 个只读工具**（含 `rf_audit_fixture`）与 2 个目录资源。
+- **可选只读 MCP Server**：源码目录执行 `pip install -e ".[mcp]"` 提供 **16 个只读工具**（含 `rf_audit_fixture`、`rf_inject_fault`、`rf_analyze_stability`、`rf_verify_batch`）与 2 个目录资源。
 
 </details>
 
@@ -198,7 +198,7 @@ print(report.overall_status.value, report.exit_code)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {1.1.0},
+  version = {1.2.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ print(report.overall_status.value, report.exit_code)
 
 ## 更新日志
 
-更新日志：本次更新了 SymPy 审计为真正的 40/40 双向实算互证（`symbolic_checked_count=40`、`live_impl_checked_count=40`，逐条调用生产边界函数或在合成 Touchstone 上运行生产规则），优化了精确常数校准（Cohn 损耗 `10/ln10`、介质损耗 `20*pi/ln10`、同轴 TE11 精确贝塞尔根、高斯相位噪声精确 EVM、微带 `eps_eff` 分段式、噪声因子 `|1+Gamma_opt|^2` 分母）、功率波重归一化保留 `NoiseData` 并对非 50 Ohm 噪声参数做 Mobius 变换后计算 `nf_50ohm_db`、只读噪声块完整性取证与 Touchstone 2.1 解析加固（大文件头、`[Begin Information]`、连字符混模记号、多行 `[Noise Data]`），以及对于 4/8/12 端口混合模式指标与部分 `measured_mask` 先于重归一化生效实现了更改（保持 40 条边界、26 项指标、13 个只读 MCP 工具、零 CDN 与永久零 PyPI 铁律）。目前版本 v1.1.0
+更新日志：本次更新了确定性 8 类射频物理故障注入器（`inject-fault` 及真值清单）、有源二端口诊断语义（`diagnose` 输出 `ACTIVE_DEVICE_GAIN_EXPECTED` 且无源契约严守 `exit_code == 2`）、完整二端口稳定性分析（`K`/`B1`/`mu1`/`mu2`/稳定圆/`MAG`/`MSG` 及多端口无源充分判据）、TDR 毫米级不连续定位（`--eps-eff`）、耦合预审边界最小不可满足核松弛建议（`minimal_relaxations`）、逐端口/混模违例归因（`DD`/`CC`/`DC`/`CD`）、VNA GUM S 参数不确定度裕度分类（`PASS`/`UNCERTAIN`/`FAIL`）、无状态低延迟 `verify_network_batch` API 及带限因果性截断份额诊断（保持 40/40 SymPy 审计、27 项指标、16 个只读 MCP 工具、零 CDN 与永久零 PyPI 铁律）。目前版本 v1.2.0

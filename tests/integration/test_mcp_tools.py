@@ -72,7 +72,7 @@ bounds:
     b_cat = json.loads(rf_resource_bounds_catalog())
     m_cat = json.loads(rf_resource_metrics_catalog())
     assert b_cat["bounds_count"] == 40 and b_cat["core_rf_count"] == 30
-    assert m_cat["metrics_count"] == 26
+    assert m_cat["metrics_count"] == 27
 
     diff_out = rf_diff_sparams(str(p1), str(p2))
     assert diff_out["overlap_max_mag_diff_db"] > 0.5

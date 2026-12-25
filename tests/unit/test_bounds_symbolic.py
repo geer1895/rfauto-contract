@@ -241,7 +241,7 @@ def test_all_40_rule_presets_and_27_pareto_curves() -> None:
     assert summary["bounds_count"] == 40
     assert summary["core_rf_count"] == 30
     assert summary["rf_system_count"] == 10
-    assert summary["metrics_count"] == 26
+    assert summary["metrics_count"] == 27
 
     runner = ContractRunner()
     pareto_checked = 0
