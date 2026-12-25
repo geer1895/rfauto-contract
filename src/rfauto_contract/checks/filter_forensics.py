@@ -1,0 +1,501 @@
+"""Read-only RF filter forensics: poles/zeros, unloaded Q_u, and Cameron N+2 synthesis.
+
+STRICT GRAVEYARD T-10 RULE:
+- Zero nonlinear Gauss-Newton / Levenberg-Marquardt detuned optimization.
+- Zero mutation or silent passivity enforcement of source Touchstone files.
+- If passband return loss < 8 dB, matrix conversion is ill-conditioned, or direct
+  analytic rational synthesis fails residual/conditioning gates, the Cameron N+2
+  coupling matrix extraction MUST abstain honestly with CheckStatus.OUT_OF_SCOPE.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+import numpy as np
+import numpy.typing as npt
+
+from rfauto_contract.checks.aaa import aaa_eval, aaa_fit, aaa_poles
+from rfauto_contract.core.enums import CheckStatus, VerdictTier
+from rfauto_contract.core.models import CheckResult, NetworkData
+from rfauto_contract.core.renorm import renormalize_network
+
+# Approximate sum(g_k) for Chebyshev 0.1 dB ripple lowpass prototype (Pozar Table 8.5 / Cohn 1959).
+_CHEBY_01DB_SUM_G: dict[int, float] = {
+    1: 0.3052,
+    2: 1.4487,
+    3: 3.2104,
+    4: 4.5396,
+    5: 6.1355,
+    6: 7.4981,
+    7: 9.0764,
+    8: 10.4530,
+    9: 12.0205,
+    10: 13.4059,
+    11: 14.9660,
+    12: 16.3570,
+}
+
+
+def _aaa_zeros(
+    zj: npt.NDArray[np.complex128],
+    fj: npt.NDArray[np.complex128],
+    wj: npt.NDArray[np.complex128],
+) -> npt.NDArray[np.complex128]:
+    """Compute finite zeros of an AAA barycentric rational function via arrowhead pencil."""
+    from scipy import linalg
+
+    m = zj.size
+    if m <= 1:
+        return np.array([], dtype=np.complex128)
+    wf = wj * fj
+    if float(np.max(np.abs(wf))) < 1e-15:
+        return np.array([], dtype=np.complex128)
+    b_mat = np.eye(m + 1, dtype=np.complex128)
+    b_mat[0, 0] = 0.0
+    e_mat = np.zeros((m + 1, m + 1), dtype=np.complex128)
+    e_mat[0, 1:] = wf
+    e_mat[1:, 0] = 1.0
+    e_mat[1:, 1:] = np.diag(zj)
+    eigvals = linalg.eigvals(e_mat, b_mat)
+    finite = np.isfinite(eigvals) & (np.abs(eigvals) < 1e12)
+    return np.asarray(eigvals[finite], dtype=np.complex128)
+
+
+def _detect_passband(
+    freqs: npt.NDArray[np.float64],
+    s21: npt.NDArray[np.complex128],
+    *,
+    f0_hz: float | None = None,
+    bw_hz: float | None = None,
+) -> tuple[float, float, float, float, npt.NDArray[np.bool_]]:
+    """Return (f0, bw, f_lo, f_hi, passband_mask) using explicit spec or -3 dB window."""
+    if f0_hz is not None and bw_hz is not None and bw_hz > 0.0:
+        f_lo = f0_hz - 0.5 * bw_hz
+        f_hi = f0_hz + 0.5 * bw_hz
+        mask = (freqs >= f_lo) & (freqs <= f_hi)
+        return float(f0_hz), float(bw_hz), float(f_lo), float(f_hi), mask
+
+    s21_db = 20.0 * np.log10(np.maximum(np.abs(s21), 1e-15))
+    peak_idx = int(np.argmax(s21_db))
+    peak_db = float(s21_db[peak_idx])
+    thresh = peak_db - 3.0
+    above = np.where(s21_db >= thresh)[0]
+    if above.size >= 2:
+        f_lo = float(freqs[above[0]])
+        f_hi = float(freqs[above[-1]])
+    else:
+        f_lo = float(freqs[0])
+        f_hi = float(freqs[-1])
+    bw_est = max(f_hi - f_lo, 1.0)
+    f0_est = math.sqrt(max(f_lo * f_hi, 1.0)) if f_lo > 0.0 else 0.5 * (f_lo + f_hi)
+    mask = (freqs >= f_lo) & (freqs <= f_hi)
+    return float(f0_est), float(bw_est), f_lo, f_hi, mask
+
+
+def _try_transversal_from_immittance(
+    omega: npt.NDArray[np.float64],
+    s_band: npt.NDArray[np.complex128],
+    *,
+    immittance_kind: str,
+    max_order: int,
+    fit_rmse_gate: float,
+    cond_gate: float,
+    explicit_order: int | None,
+) -> dict[str, Any]:
+    """Attempt direct analytic Cameron N+2 synthesis from Y or dual Z immittance."""
+    n_f = omega.size
+    eye2 = np.eye(2, dtype=np.complex128)
+    if immittance_kind == "Y":
+        denom_mat = eye2[None, :, :] + s_band
+        num_mat = eye2[None, :, :] - s_band
+    else:  # dual "Z"
+        denom_mat = eye2[None, :, :] - s_band
+        num_mat = eye2[None, :, :] + s_band
+
+    max_denom_cond = float(np.max(np.linalg.cond(denom_mat)))
+    if not math.isfinite(max_denom_cond) or max_denom_cond > cond_gate:
+        return {
+            "extracted": False,
+            "reason_code": "CAMERON_Y_CONVERSION_ILL_CONDITIONED",
+            "reason": (
+                f"cond(I {'+' if immittance_kind == 'Y' else '-'} S) = {max_denom_cond:.2e} "
+                f"exceeds gate {cond_gate:.1e}; refusing singular conversion."
+            ),
+        }
+
+    m_imm = np.linalg.solve(denom_mat, num_mat)
+    s_var = np.asarray(1j * omega, dtype=np.complex128)
+
+    try:
+        zj, fj, wj = aaa_fit(
+            s_var,
+            m_imm[:, 1, 0],
+            tol=1e-5,
+            max_order=min(max_order + 2, max(4, n_f // 3)),
+        )
+        raw_poles = aaa_poles(zj, wj)
+    except Exception as exc:
+        return {
+            "extracted": False,
+            "reason_code": "CAMERON_AAA_FAILED",
+            "reason": f"AAA pole discovery failed ({type(exc).__name__}: {exc}).",
+        }
+
+    cand_poles = [
+        complex(p)
+        for p in raw_poles
+        if math.isfinite(p.real) and math.isfinite(p.imag) and abs(p.imag) <= 4.0
+    ]
+    cand_poles.sort(key=lambda p: abs(p.real))
+    if explicit_order is not None:
+        if len(cand_poles) < explicit_order:
+            return {
+                "extracted": False,
+                "reason_code": "CAMERON_POLE_COUNT_MISMATCH",
+                "reason": (
+                    f"Requested order N={explicit_order}, but AAA resolved only "
+                    f"{len(cand_poles)} in-band poles in {immittance_kind}."
+                ),
+            }
+        poles = cand_poles[:explicit_order]
+    else:
+        poles = cand_poles[:max_order]
+
+    n_ord = len(poles)
+    if n_ord < 1:
+        return {
+            "extracted": False,
+            "reason_code": "CAMERON_NO_INBAND_POLES",
+            "reason": f"No in-band rational poles resolved from {immittance_kind}21(j*Omega).",
+        }
+
+    p_arr = np.asarray(poles, dtype=np.complex128)
+    cauchy = 1.0 / (s_var[:, None] - p_arr[None, :])
+    phi = np.hstack([cauchy, np.ones((n_f, 1), dtype=np.complex128)])
+    phi_cond = float(np.linalg.cond(phi))
+    if not math.isfinite(phi_cond) or phi_cond > cond_gate:
+        return {
+            "extracted": False,
+            "reason_code": "CAMERON_CONDITIONING_GATE_FAILED",
+            "reason": (
+                f"Cauchy residue matrix cond={phi_cond:.2e} exceeds gate {cond_gate:.1e}; "
+                "abstaining without detuned Gauss-Newton optimization."
+            ),
+            "cauchy_cond": phi_cond,
+        }
+
+    v_vec = np.column_stack([m_imm[:, 0, 0], m_imm[:, 1, 0], m_imm[:, 1, 1]])
+    coef, _, _, _ = np.linalg.lstsq(phi, v_vec, rcond=None)
+    res_11 = coef[:n_ord, 0]
+    res_21 = coef[:n_ord, 1]
+    res_22 = coef[:n_ord, 2]
+    d_11, d_21, d_22 = coef[n_ord, 0], coef[n_ord, 1], coef[n_ord, 2]
+
+    v_pred = phi @ coef
+    v_recon = np.empty_like(m_imm)
+    v_recon[:, 0, 0] = v_pred[:, 0]
+    v_recon[:, 1, 0] = v_pred[:, 1]
+    v_recon[:, 0, 1] = v_pred[:, 1]
+    v_recon[:, 1, 1] = v_pred[:, 2]
+    i_plus_v = eye2[None, :, :] + v_recon
+    if float(np.max(np.linalg.cond(i_plus_v))) > cond_gate:
+        return {
+            "extracted": False,
+            "reason_code": "CAMERON_RECON_SINGULAR",
+            "reason": f"Reconstructed (I + {immittance_kind}) is ill-conditioned; abstaining.",
+        }
+    if immittance_kind == "Y":
+        s_recon = np.linalg.solve(i_plus_v, eye2[None, :, :] - v_recon)
+    else:
+        s_recon = np.linalg.solve(i_plus_v, v_recon - eye2[None, :, :])
+    rel_rmse = float(
+        np.linalg.norm(s_recon - s_band) / max(np.linalg.norm(s_band), 1e-12)
+    )
+    if not math.isfinite(rel_rmse) or rel_rmse > fit_rmse_gate:
+        return {
+            "extracted": False,
+            "reason_code": "CAMERON_FIT_RESIDUAL_EXCEEDED",
+            "reason": (
+                f"Direct transversal {immittance_kind}-synthesis RMSE={rel_rmse:.4f} > gate "
+                f"{fit_rmse_gate:.4f}; abstaining without Gauss-Newton optimization."
+            ),
+            "fit_rel_rmse": round(rel_rmse, 6),
+            "cauchy_cond": round(phi_cond, 2),
+        }
+
+    m_mat = np.zeros((n_ord + 2, n_ord + 2), dtype=np.float64)
+    m_sl = float(d_21.imag)
+    m_mat[0, n_ord + 1] = m_sl
+    m_mat[n_ord + 1, 0] = m_sl
+    for k in range(n_ord):
+        m_mat[k + 1, k + 1] = -float(p_arr[k].imag)
+        r11_mag = max(0.0, float(res_11[k].real))
+        r22_mag = max(0.0, float(res_22[k].real))
+        m_sk = math.sqrt(r11_mag)
+        sign_l = 1.0 if float(res_21[k].real) >= 0.0 else -1.0
+        m_lk = sign_l * math.sqrt(r22_mag)
+        m_mat[0, k + 1] = m_sk
+        m_mat[k + 1, 0] = m_sk
+        m_mat[n_ord + 1, k + 1] = m_lk
+        m_mat[k + 1, n_ord + 1] = m_lk
+
+    return {
+        "extracted": True,
+        "topology": f"cameron_n_plus_2_transversal_{immittance_kind.lower()}",
+        "immittance": immittance_kind,
+        "order": n_ord,
+        "matrix_size": n_ord + 2,
+        "coupling_matrix": [[round(float(v), 6) for v in row] for row in m_mat],
+        "direct_y_imag": {
+            "y11_imag": round(float(d_11.imag), 6),
+            "y21_imag": round(float(d_21.imag), 6),
+            "y22_imag": round(float(d_22.imag), 6),
+        },
+        "poles_proto": [[round(float(p.real), 6), round(float(p.imag), 6)] for p in p_arr],
+        "fit_rel_rmse": round(rel_rmse, 6),
+        "cauchy_cond": round(phi_cond, 2),
+        "max_i_plus_s_cond": round(max_denom_cond, 2),
+    }
+
+
+def _extract_cameron_transversal(
+    omega: npt.NDArray[np.float64],
+    s_band: npt.NDArray[np.complex128],
+    *,
+    max_order: int = 8,
+    fit_rmse_gate: float = 0.05,
+    cond_gate: float = 1e8,
+    explicit_order: int | None = None,
+) -> dict[str, Any]:
+    """Read-only conditioning-gated Cameron (2003) transversal N+2 coupling matrix synthesis.
+
+    Evaluates short-circuit admittance Y = (I - S)(I + S)^{-1} and dual impedance
+    Z = (I + S)(I - S)^{-1} with ZERO nonlinear Gauss-Newton optimization. Abstains
+    cleanly on ill-conditioning or high reconstruction residual.
+    """
+    res_y = _try_transversal_from_immittance(
+        omega,
+        s_band,
+        immittance_kind="Y",
+        max_order=max_order,
+        fit_rmse_gate=fit_rmse_gate,
+        cond_gate=cond_gate,
+        explicit_order=explicit_order,
+    )
+    if res_y["extracted"]:
+        return res_y
+    res_z = _try_transversal_from_immittance(
+        omega,
+        s_band,
+        immittance_kind="Z",
+        max_order=max_order,
+        fit_rmse_gate=fit_rmse_gate,
+        cond_gate=cond_gate,
+        explicit_order=explicit_order,
+    )
+    if res_z["extracted"]:
+        return res_z
+    return res_y
+
+
+def audit_filter_network(
+    net: NetworkData,
+    *,
+    f0_hz: float | None = None,
+    bw_hz: float | None = None,
+    n_order: int | None = None,
+    passband_rl_gate_db: float = 8.0,
+    fit_rmse_gate: float = 0.05,
+    cond_gate: float = 1e8,
+    z_ref_ohm: float = 50.0,
+) -> CheckResult:
+    """Read-only filter forensics: poles/zeros, Q_u estimate, and gated Cameron N+2 matrix.
+
+    Enforces the strict graveyard T-10 rule: NO detuned Gauss-Newton optimization. Abstains
+    with CheckStatus.OUT_OF_SCOPE whenever passband return loss < passband_rl_gate_db (8 dB)
+    or algebraic synthesis conditioning/fit gates fail.
+    """
+    rule_id = "checks.filter_forensics"
+    if net.n_ports != 2:
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message=f"Abstained: filter forensics requires a 2-port network (got {net.n_ports}).",
+        )
+    if not net.is_finite or not net.is_freq_strictly_ascending or net.n_freqs < 11:
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message="Abstained: requires >= 11 finite strictly ascending frequency points.",
+        )
+
+    ren = renormalize_network(net, z_ref=z_ref_ohm)
+    freqs = ren.freq_hz
+    s21 = ren.s[:, 1, 0]
+    s11 = ren.s[:, 0, 0]
+    f0, bw, f_lo, f_hi, pb_mask = _detect_passband(freqs, s21, f0_hz=f0_hz, bw_hz=bw_hz)
+    if not bool(np.any(pb_mask)):
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message="Abstained: no frequency samples fall inside the specified passband.",
+        )
+
+    s11_pb_db = 20.0 * np.log10(np.maximum(np.abs(s11[pb_mask]), 1e-15))
+    min_rl_db = float(-np.max(s11_pb_db))
+    s21_pb_db = 20.0 * np.log10(np.maximum(np.abs(s21[pb_mask]), 1e-15))
+    midband_il_db = float(-np.max(s21_pb_db))
+    fbw = bw / max(f0, 1.0)
+
+    # STRICT GRAVEYARD T-10 GATE: abstain immediately when passband RL < 8 dB.
+    if min_rl_db < passband_rl_gate_db:
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.OUT_OF_SCOPE,
+            measured=round(min_rl_db, 4),
+            limit=passband_rl_gate_db,
+            margin=round(min_rl_db - passband_rl_gate_db, 4),
+            units="dB",
+            provenance="Cameron (2003) / T-10 conditioning-gated read-only filter forensics.",
+            message=(
+                f"Abstained (FILTER_MISMATCHED_RL_LT_8DB): passband min RL={min_rl_db:.2f} dB "
+                f"< gate {passband_rl_gate_db:.2f} dB. Refusing detuned Gauss-Newton coupling "
+                "matrix extraction (graveyard T-10 rule)."
+            ),
+            remediation_hint=(
+                "Tune/match the filter passband to RL >= 8 dB before attempting read-only "
+                "Cameron N+2 coupling matrix synthesis."
+            ),
+            details={
+                "reason_code": "FILTER_MISMATCHED_RL_LT_8DB",
+                "f0_hz": round(f0, 2),
+                "bw_hz": round(bw, 2),
+                "fbw": round(fbw, 6),
+                "min_passband_rl_db": round(min_rl_db, 4),
+                "midband_il_db": round(midband_il_db, 4),
+                "cameron_extracted": False,
+                "coupling_matrix": None,
+            },
+        )
+
+    # Lowpass prototype frequency transform Omega = (f0/BW) * (f/f0 - f0/f).
+    safe_f = np.maximum(freqs, 1.0)
+    omega = (f0 / max(bw, 1.0)) * (safe_f / max(f0, 1.0) - max(f0, 1.0) / safe_f)
+    # Focus on reasonable prototype window |Omega| <= 6 around the passband.
+    win_mask = np.abs(omega) <= 6.0
+    if int(np.sum(win_mask)) < 9:
+        win_mask = np.ones(freqs.size, dtype=bool)
+    om_w = omega[win_mask]
+    s_w = ren.s[win_mask]
+
+    # Pole/zero extraction on S21(j*Omega) via AAA barycentric approximation.
+    s_var = np.asarray(1j * om_w, dtype=np.complex128)
+    poles_out: list[list[float]] = []
+    zeros_out: list[list[float]] = []
+    s21_fit_rel: float | None = None
+    try:
+        zj, fj, wj = aaa_fit(s_var, s_w[:, 1, 0], tol=1e-3, max_order=min(16, om_w.size // 2))
+        if zj.size >= 2:
+            r_s21 = aaa_eval(s_var, zj, fj, wj)
+            s21_fit_rel = float(
+                np.linalg.norm(s_w[:, 1, 0] - r_s21) / max(np.linalg.norm(s_w[:, 1, 0]), 1e-12)
+            )
+            raw_p = aaa_poles(zj, wj)
+            raw_z = _aaa_zeros(zj, fj, wj)
+            poles_out = [
+                [round(float(p.real), 6), round(float(p.imag), 6)]
+                for p in sorted(raw_p, key=lambda c: c.imag)
+                if math.isfinite(p.real) and math.isfinite(p.imag) and abs(p.imag) <= 6.0
+            ]
+            zeros_out = [
+                [round(float(z.real), 6), round(float(z.imag), 6)]
+                for z in sorted(raw_z, key=lambda c: c.imag)
+                if math.isfinite(z.real) and math.isfinite(z.imag) and abs(z.imag) <= 10.0
+            ]
+    except Exception:
+        poles_out = []
+        zeros_out = []
+
+    est_order = n_order if n_order is not None else max(1, min(12, len(poles_out)))
+    # Unloaded Q_u estimate (Cohn 1959 dissipation loss formula).
+    qu_est: float | None = None
+    qu_note = "lossless_or_insufficient_loss"
+    if midband_il_db > 0.02 and fbw > 0.0:
+        sum_g = _CHEBY_01DB_SUM_G.get(max(1, min(12, est_order)), 1.45 * est_order)
+        qu_est = round(4.342944819 * sum_g / (fbw * midband_il_db), 2)
+        qu_note = "cohn_1959_cheby_0p1db_estimate"
+
+    cameron = _extract_cameron_transversal(
+        om_w,
+        s_w,
+        max_order=min(8, max(2, est_order)),
+        fit_rmse_gate=fit_rmse_gate,
+        cond_gate=cond_gate,
+        explicit_order=n_order,
+    )
+
+    details: dict[str, Any] = {
+        "f0_hz": round(f0, 2),
+        "bw_hz": round(bw, 2),
+        "f_low_hz": round(f_lo, 2),
+        "f_high_hz": round(f_hi, 2),
+        "fbw": round(fbw, 6),
+        "min_passband_rl_db": round(min_rl_db, 4),
+        "midband_il_db": round(midband_il_db, 4),
+        "estimated_order": est_order,
+        "qu_estimate": qu_est,
+        "qu_method": qu_note,
+        "s21_fit_rel_rmse": round(s21_fit_rel, 6) if s21_fit_rel is not None else None,
+        "poles_proto": poles_out,
+        "transmission_zeros_proto": zeros_out,
+        "cameron_extracted": bool(cameron["extracted"]),
+        "cameron": cameron,
+        "coupling_matrix": cameron.get("coupling_matrix"),
+    }
+
+    if not cameron["extracted"]:
+        details["reason_code"] = cameron.get("reason_code", "CAMERON_CONDITIONING_GATE_FAILED")
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.OUT_OF_SCOPE,
+            measured=round(min_rl_db, 4),
+            limit=passband_rl_gate_db,
+            margin=round(min_rl_db - passband_rl_gate_db, 4),
+            units="dB",
+            provenance="Cameron (2003) / Cohn (1959) read-only filter forensics (T-10 gated).",
+            message=(
+                f"Filter forensics partial (poles={len(poles_out)}, zeros={len(zeros_out)}, "
+                f"Q_u~{qu_est}); Cameron N+2 abstained ({cameron.get('reason')})."
+            ),
+            details=details,
+        )
+
+    return CheckResult(
+        rule_id=rule_id,
+        category="forensics",
+        tier=VerdictTier.CONDITIONAL_BOUND,
+        status=CheckStatus.PASS,
+        measured=round(min_rl_db, 4),
+        limit=passband_rl_gate_db,
+        margin=round(min_rl_db - passband_rl_gate_db, 4),
+        units="dB",
+        provenance="Cameron (2003) / Cohn (1959) read-only filter forensics (zero Gauss-Newton).",
+        message=(
+            f"Filter forensics PASS: f0={f0/1e9:.4g} GHz, BW={bw/1e6:.4g} MHz, "
+            f"min RL={min_rl_db:.2f} dB, IL={midband_il_db:.2f} dB, Q_u~{qu_est}, "
+            f"Cameron {cameron['order']}+2 matrix RMSE={cameron['fit_rel_rmse']:.4f}."
+        ),
+        details=details,
+    )

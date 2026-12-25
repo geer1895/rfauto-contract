@@ -140,8 +140,8 @@ def parse_touchstone_v21_text(
     option_seen = False
 
     section = ""
-    net_nums: list[float] = []
-    noise_nums: list[float] = []
+    net_chunks: list[str] = []
+    noise_chunks: list[str] = []
     in_info = False
 
     for raw_line in text.splitlines():
@@ -212,11 +212,11 @@ def parse_touchstone_v21_text(
             elif kw == "network data":
                 section = "network"
                 if rest:
-                    net_nums.extend(float(x) for x in rest.split())
+                    net_chunks.append(rest)
             elif kw == "noise data":
                 section = "noise"
                 if rest:
-                    noise_nums.extend(float(x) for x in rest.split())
+                    noise_chunks.append(rest)
             elif kw == "end":
                 break
             else:
@@ -228,70 +228,87 @@ def parse_touchstone_v21_text(
         elif section == "mixed_mode":
             mm_tokens.extend(line.split())
         elif section == "network":
-            net_nums.extend(float(x) for x in line.split())
+            net_chunks.append(line)
         elif section == "noise":
             # Wrapped rows are legal: accumulate a token stream, reshape to 5-tuples later.
-            noise_nums.extend(float(x) for x in line.split())
+            noise_chunks.append(line)
 
     if not version:
         raise TouchstoneLoadError("Missing required [Version] 2.0/2.1 header.")
     if n_ports is None:
         raise TouchstoneLoadError("Missing required [Number of Ports] header.")
-    if not net_nums:
+    if not net_chunks:
+        raise TouchstoneLoadError("Missing or empty [Network Data] section.")
+
+    net_arr = np.fromstring(" ".join(net_chunks), sep=" ", dtype=np.float64)
+    if net_arr.size == 0:
         raise TouchstoneLoadError("Missing or empty [Network Data] section.")
 
     n_entries = n_ports * n_ports if matrix_format == "FULL" else n_ports * (n_ports + 1) // 2
     vals_per_freq = 1 + 2 * n_entries
-    if len(net_nums) % vals_per_freq != 0:
+    if net_arr.size % vals_per_freq != 0:
         raise TouchstoneLoadError(
-            f"[Network Data] value count {len(net_nums)} is not divisible by "
+            f"[Network Data] value count {net_arr.size} is not divisible by "
             f"{vals_per_freq} for {n_ports}-port {matrix_format} matrix."
         )
-    n_freqs = len(net_nums) // vals_per_freq
+    n_freqs = net_arr.size // vals_per_freq
     if n_freqs_declared is not None and n_freqs != n_freqs_declared:
         raise TouchstoneLoadError(
             f"Declared [Number of Frequencies]={n_freqs_declared}, parsed {n_freqs}."
         )
 
-    freqs = np.zeros(n_freqs, dtype=np.float64)
-    s_mat = np.zeros((n_freqs, n_ports, n_ports), dtype=np.complex128)
-    for k in range(n_freqs):
-        base = k * vals_per_freq
-        f_val = net_nums[base] * f_scale
-        if not math.isfinite(f_val):
-            raise TouchstoneLoadError(f"Non-finite frequency at row {k}: {f_val!r}")
-        freqs[k] = f_val
-        off = base + 1
-        if matrix_format == "FULL":
-            coords: tuple[tuple[int, int], ...]
-            if n_ports == 2 and two_port_order == "12_21":
-                coords = ((0, 0), (0, 1), (1, 0), (1, 1))
-            elif n_ports == 2 and two_port_order == "21_12":
-                coords = ((0, 0), (1, 0), (0, 1), (1, 1))
-            else:
-                coords = tuple((r, c) for r in range(n_ports) for c in range(n_ports))
-            for r, c in coords:
-                val = _to_complex(net_nums[off], net_nums[off + 1], fmt)
-                if not (math.isfinite(val.real) and math.isfinite(val.imag)):
-                    raise TouchstoneLoadError(
-                        f"Non-finite S-parameter at row {k}, ({r + 1},{c + 1})."
-                    )
-                s_mat[k, r, c] = val
-                off += 2
-        elif matrix_format == "LOWER":
-            for r in range(n_ports):
-                for c in range(r + 1):
-                    val = _to_complex(net_nums[off], net_nums[off + 1], fmt)
-                    s_mat[k, r, c] = val
-                    s_mat[k, c, r] = val
-                    off += 2
-        else:  # UPPER
-            for r in range(n_ports):
-                for c in range(r, n_ports):
-                    val = _to_complex(net_nums[off], net_nums[off + 1], fmt)
-                    s_mat[k, r, c] = val
-                    s_mat[k, c, r] = val
-                    off += 2
+    arr2d = net_arr.reshape(n_freqs, vals_per_freq)
+    freqs = arr2d[:, 0] * f_scale
+    if not bool(np.all(np.isfinite(freqs))):
+        bad_row = int(np.argmax(~np.isfinite(freqs)))
+        raise TouchstoneLoadError(f"Non-finite frequency at row {bad_row}: {freqs[bad_row]!r}")
+
+    pairs = arr2d[:, 1:].reshape(n_freqs, n_entries, 2)
+    a_vals = pairs[..., 0]
+    b_vals = pairs[..., 1]
+    if fmt == "RI":
+        cplx = np.asarray(a_vals + 1j * b_vals, dtype=np.complex128)
+    elif fmt == "MA":
+        rad = np.deg2rad(b_vals)
+        cplx = np.asarray(a_vals * (np.cos(rad) + 1j * np.sin(rad)), dtype=np.complex128)
+    elif fmt == "DB":
+        mag = np.power(10.0, a_vals / 20.0)
+        rad = np.deg2rad(b_vals)
+        cplx = np.asarray(mag * (np.cos(rad) + 1j * np.sin(rad)), dtype=np.complex128)
+    else:
+        raise TouchstoneLoadError(f"Unsupported Touchstone data format: {fmt!r}")
+
+    if matrix_format == "FULL":
+        s_mat = cplx.reshape(n_freqs, n_ports, n_ports)
+        if not bool(np.all(np.isfinite(s_mat))):
+            bad_pos = np.argwhere(~np.isfinite(s_mat))[0]
+            raise TouchstoneLoadError(
+                f"Non-finite S-parameter at row {int(bad_pos[0])}, "
+                f"({int(bad_pos[1]) + 1},{int(bad_pos[2]) + 1})."
+            )
+        if n_ports == 2 and two_port_order == "21_12":
+            s_out = s_mat.copy()
+            s_out[:, 0, 1] = s_mat[:, 1, 0]
+            s_out[:, 1, 0] = s_mat[:, 0, 1]
+            s_mat = s_out
+    elif matrix_format == "LOWER":
+        s_mat = np.zeros((n_freqs, n_ports, n_ports), dtype=np.complex128)
+        idx_c = 0
+        for r in range(n_ports):
+            for c in range(r + 1):
+                s_mat[:, r, c] = cplx[:, idx_c]
+                if r != c:
+                    s_mat[:, c, r] = cplx[:, idx_c]
+                idx_c += 1
+    else:  # UPPER
+        s_mat = np.zeros((n_freqs, n_ports, n_ports), dtype=np.complex128)
+        idx_c = 0
+        for r in range(n_ports):
+            for c in range(r, n_ports):
+                s_mat[:, r, c] = cplx[:, idx_c]
+                if r != c:
+                    s_mat[:, c, r] = cplx[:, idx_c]
+                idx_c += 1
 
     if ref_values:
         if len(ref_values) == 1:
@@ -394,13 +411,14 @@ def parse_touchstone_v21_text(
                     warnings.warn(msg, TouchstoneConsistencyWarning, stacklevel=2)
 
     noise_data: NoiseData | None = None
-    if noise_nums:
-        if len(noise_nums) % 5 != 0:
+    if noise_chunks:
+        noise_arr = np.fromstring(" ".join(noise_chunks), sep=" ", dtype=np.float64)
+        if noise_arr.size % 5 != 0:
             raise TouchstoneLoadError(
-                f"[Noise Data] token count {len(noise_nums)} is not a multiple of 5 "
+                f"[Noise Data] token count {noise_arr.size} is not a multiple of 5 "
                 "(freq, NFmin, |Gamma_opt|, angle, Rn)."
             )
-        n_arr = np.asarray(noise_nums, dtype=np.float64).reshape(-1, 5)
+        n_arr = noise_arr.reshape(-1, 5)
         if n_noise_declared is not None and n_arr.shape[0] != n_noise_declared:
             raise TouchstoneLoadError(
                 f"Declared [Number of Noise Frequencies]={n_noise_declared}, "

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 import threading
-import warnings
 
 import numpy as np
 import numpy.typing as npt
@@ -48,6 +47,143 @@ def _eval_cheby1_min_phase(
     return np.asarray(num / den, dtype=np.complex128)
 
 
+def _compute_triverio_grid_data(
+    freqs_hz: npt.NDArray[np.float64],
+    *,
+    is_passive: bool,
+) -> dict[str, object]:
+    """Precompute frequency-grid quantities shared across all S_ij channels."""
+    if freqs_hz.size > 801:
+        sub = np.linspace(0, freqs_hz.size - 1, 601, dtype=int)
+        freqs_use = freqs_hz[sub]
+    else:
+        sub = None
+        freqs_use = freqs_hz
+
+    pos_mask: npt.NDArray[np.bool_] | None = freqs_use > 0.0
+    if pos_mask is not None and not np.all(pos_mask):
+        freqs_use = freqs_use[pos_mask]
+    else:
+        pos_mask = None
+
+    if freqs_use.size < 8:
+        return {"too_short": True, "freqs_use": freqs_use, "sub": sub, "pos_mask": pos_mask}
+
+    w_raw = 2.0 * np.pi * freqs_use
+    w_max = float(w_raw[-1])
+    w_pos = w_raw / w_max
+    w_min = float(w_pos[0])
+    w_cut = 0.9
+    b_filt, a_filt = signal.cheby1(5, 3.0, w_cut, btype="low", analog=True, output="ba")
+    s_pos = 1j * w_pos
+    f_pos = np.asarray(
+        np.polyval(b_filt, s_pos) / np.polyval(a_filt, s_pos), dtype=np.complex128
+    )
+    w_neg = -w_pos[::-1]
+
+    eval_lo = max(1.05 * w_min, 0.01)
+    eval_hi = 0.95
+    eval_idx = np.where((w_pos >= eval_lo) & (w_pos <= eval_hi))[0]
+    if eval_idx.size == 0:
+        eval_idx = np.arange(1, max(2, w_pos.size - 1))
+    if eval_idx.size > 25:
+        eval_idx = eval_idx[np.linspace(0, eval_idx.size - 1, 25, dtype=int)]
+
+    wk_arr = w_pos[eval_idx]
+    f_wk_arr = f_pos[eval_idx]
+    # Precompute 2D denominator matrices (E, F) for vectorized quadrature across all eval points.
+    diff_pos = wk_arr[:, None] - w_pos[None, :]
+    mask_diag = np.abs(diff_pos) <= 1e-12
+    inv_diff_pos = np.where(mask_diag, 0.0, 1.0 / np.where(mask_diag, 1.0, diff_pos))
+    diff_neg = wk_arr[:, None] - w_neg[None, :]
+    inv_diff_neg = 1.0 / np.where(np.abs(diff_neg) > 1e-12, diff_neg, 1e-12)
+
+    num_log = np.maximum(np.abs((wk_arr + 1.0) * (wk_arr - w_min)), 1e-15)
+    den_log = np.maximum(np.abs((wk_arr + w_min) * (1.0 - wk_arr)), 1e-15)
+    pv_log_arr = np.log(num_log / den_log)
+
+    # Precompute uniform trapezoidal quadrature weights along w_pos and w_neg.
+    dw_pos = np.diff(w_pos)
+    trap_w_pos = np.zeros_like(w_pos)
+    trap_w_pos[:-1] += 0.5 * dw_pos
+    trap_w_pos[1:] += 0.5 * dw_pos
+    dw_neg = np.diff(w_neg)
+    trap_w_neg = np.zeros_like(w_neg)
+    trap_w_neg[:-1] += 0.5 * dw_neg
+    trap_w_neg[1:] += 0.5 * dw_neg
+
+    # Precompute unit-bound (m_bound=1.0) truncation integrals once per sweep
+    # using inline scalar Horner evaluation (avoids 2000+ np.polyval dispatch overheads).
+    b_tuple = tuple(float(c) for c in b_filt)
+    a_tuple = tuple(float(c) for c in a_filt)
+
+    def _f_scalar_abs(alpha: float) -> float:
+        s = 1j * alpha
+        num = 0.0j
+        for c in b_tuple:
+            num = num * s + c
+        den = 0.0j
+        for c in a_tuple:
+            den = den * s + c
+        return float(abs(num / den))
+
+    trunc_unit = np.empty(wk_arr.size, dtype=np.float64)
+    for k_i, wk in enumerate(wk_arr):
+        f_wk_abs = float(abs(f_wk_arr[k_i]))
+        if f_wk_abs < 1e-12:
+            trunc_unit[k_i] = 1.0
+            continue
+        low_int = 0.0
+        if w_min > 1e-9:
+            low_val, _ = integrate.quad(
+                lambda a, wkv=float(wk): _f_scalar_abs(a) / max(abs(wkv - a), 1e-12),
+                -w_min,
+                w_min,
+                limit=60,
+            )
+            low_int = float(low_val)
+        hi_pos, _ = integrate.quad(
+            lambda b, wkv=float(wk): (
+                _f_scalar_abs(1.0 / b) / max(abs(wkv * b - 1.0) * abs(b), 1e-12)
+            ),
+            1e-6,
+            1.0,
+            limit=60,
+        )
+        hi_neg, _ = integrate.quad(
+            lambda b, wkv=float(wk): (
+                _f_scalar_abs(1.0 / b) / max(abs(wkv * b - 1.0) * abs(b), 1e-12)
+            ),
+            -1.0,
+            -1e-6,
+            limit=60,
+        )
+        trunc_unit[k_i] = 0.5 * (low_int + float(hi_pos) + float(hi_neg)) / (math.pi * f_wk_abs)
+
+    return {
+        "too_short": False,
+        "sub": sub,
+        "pos_mask": pos_mask,
+        "freqs_use": freqs_use,
+        "w_raw": w_raw,
+        "w_pos": w_pos,
+        "w_neg": w_neg,
+        "w_min": w_min,
+        "f_pos": f_pos,
+        "eval_idx": eval_idx,
+        "wk_arr": wk_arr,
+        "f_wk_arr": f_wk_arr,
+        "mask_diag": mask_diag,
+        "inv_diff_pos": inv_diff_pos,
+        "inv_diff_neg": inv_diff_neg,
+        "pv_log_arr": pv_log_arr,
+        "trap_w_pos": trap_w_pos,
+        "trap_w_neg": trap_w_neg,
+        "trunc_unit": trunc_unit,
+        "is_passive": is_passive,
+    }
+
+
 def _triverio_fdr_channel(
     freqs_hz: npt.NDArray[np.float64],
     h_raw: npt.NDArray[np.complex128],
@@ -55,160 +191,250 @@ def _triverio_fdr_channel(
     is_passive: bool,
     noise_floor: float,
     trunc_cache: dict[tuple[float, float], float] | None = None,
+    grid_data: dict[str, object] | None = None,
 ) -> dict[str, float]:
-    """Run Triverio (2013/2014) filtered dispersion relation on a single S_ij(f) channel."""
-    # Decimate extremely dense sweeps (> 801 pts) uniformly for fast O(K^2) quadrature.
-    if freqs_hz.size > 801:
-        sub = np.linspace(0, freqs_hz.size - 1, 601, dtype=int)
-        freqs_hz = freqs_hz[sub]
-        h_raw = h_raw[sub]
-
-    # Guard against DC (f == 0 Hz): skip exact zero from symmetric negative mirror.
-    pos_mask = freqs_hz > 0.0
-    if not np.all(pos_mask):
-        freqs_hz = freqs_hz[pos_mask]
-        h_raw = h_raw[pos_mask]
-    if freqs_hz.size < 8:
+    """Run vectorized Triverio (2013/2014) filtered dispersion relation on one S_ij(f)."""
+    _ = trunc_cache
+    gd = (
+        grid_data
+        if grid_data is not None
+        else _compute_triverio_grid_data(freqs_hz, is_passive=is_passive)
+    )
+    if gd["too_short"]:
+        freqs_use = gd["freqs_use"]
+        assert isinstance(freqs_use, np.ndarray)
         return {
             "tau0_s": 0.0,
             "max_recon_err": 0.0,
             "max_excess": -math.inf,
             "min_trunc_half": 1.0,
-            "worst_freq_hz": float(freqs_hz[0]) if freqs_hz.size else 0.0,
+            "worst_freq_hz": float(freqs_use[0]) if freqs_use.size else 0.0,
         }
 
-    tau0 = _estimate_conservative_delay(freqs_hz, h_raw)
-    w_raw = 2.0 * np.pi * freqs_hz
-    h_d = h_raw * np.exp(1j * w_raw * tau0) if tau0 > 0.0 else h_raw
+    sub = gd["sub"]
+    pos_mask = gd["pos_mask"]
+    h_use = h_raw[sub] if isinstance(sub, np.ndarray) else h_raw
+    if isinstance(pos_mask, np.ndarray):
+        h_use = h_use[pos_mask]
+    freqs_use = gd["freqs_use"]
+    w_raw = gd["w_raw"]
+    w_pos = gd["w_pos"]
+    w_neg = gd["w_neg"]
+    f_pos = gd["f_pos"]
+    eval_idx = gd["eval_idx"]
+    f_wk_arr = gd["f_wk_arr"]
+    mask_diag = gd["mask_diag"]
+    inv_diff_pos = gd["inv_diff_pos"]
+    inv_diff_neg = gd["inv_diff_neg"]
+    pv_log_arr = gd["pv_log_arr"]
+    trap_w_pos = gd["trap_w_pos"]
+    trap_w_neg = gd["trap_w_neg"]
+    trunc_unit = gd["trunc_unit"]
+    assert isinstance(freqs_use, np.ndarray)
+    assert isinstance(w_raw, np.ndarray)
+    assert isinstance(w_pos, np.ndarray)
+    assert isinstance(w_neg, np.ndarray)
+    assert isinstance(f_pos, np.ndarray)
+    assert isinstance(eval_idx, np.ndarray)
+    assert isinstance(f_wk_arr, np.ndarray)
+    assert isinstance(mask_diag, np.ndarray)
+    assert isinstance(inv_diff_pos, np.ndarray)
+    assert isinstance(inv_diff_neg, np.ndarray)
+    assert isinstance(pv_log_arr, np.ndarray)
+    assert isinstance(trap_w_pos, np.ndarray)
+    assert isinstance(trap_w_neg, np.ndarray)
+    assert isinstance(trunc_unit, np.ndarray)
 
-    # Normalize frequency so w_max == 1.0 for numerical conditioning.
-    w_max = float(w_raw[-1])
-    w_pos = w_raw / w_max
-    w_min = float(w_pos[0])
-    w_cut = 0.9
-
-    b_filt, a_filt = signal.cheby1(5, 3.0, w_cut, btype="low", analog=True, output="ba")
-
-    def _f_scalar(alpha: float) -> complex:
-        s = 1j * alpha
-        return complex(np.polyval(b_filt, s) / np.polyval(a_filt, s))
-
-    f_pos = _eval_cheby1_min_phase(w_pos, w_cut)
-    g_pos = f_pos * h_d
-    dg_pos = np.gradient(g_pos, w_pos)
-
-    # Symmetric measured band: [-w_max, -w_min] U [w_min, w_max] (strictly excludes 0).
-    w_neg = -w_pos[::-1]
-    g_neg = np.conj(g_pos[::-1])
-
-    # Evaluation band shrunk by 5% at edges to avoid boundary singularity artifacts.
-    eval_lo = max(1.05 * w_min, 0.01)
-    eval_hi = 0.95 * 1.0
-    eval_idx = np.where((w_pos >= eval_lo) & (w_pos <= eval_hi))[0]
-    if eval_idx.size == 0:
-        eval_idx = np.arange(1, max(2, w_pos.size - 1))
-
+    tau0 = _estimate_conservative_delay(freqs_use, h_use)
+    h_d = h_use * np.exp(1j * w_raw * tau0) if tau0 > 0.0 else h_use
     m_bound = 1.0 if is_passive else max(1.0, 1.2 * float(np.max(np.abs(h_d))))
 
-    # Pre-check truncation uncertainty with memoization keyed by (wk, m_bound).
-    def _trunc_bound(wk: float) -> float:
-        ckey = (round(wk, 8), round(m_bound, 4))
-        if trunc_cache is not None and ckey in trunc_cache:
-            return trunc_cache[ckey]
-        f_wk_abs = abs(_f_scalar(wk))
-        if f_wk_abs < 1e-12:
-            val = 1.0
-        else:
-            # Missing low-frequency band (-w_min, w_min)
-            low_int = 0.0
-            if w_min > 1e-9:
-                low_val, _ = integrate.quad(
-                    lambda a: abs(_f_scalar(a)) / max(abs(wk - a), 1e-12),
-                    -w_min,
-                    w_min,
-                    limit=60,
-                )
-                low_int = float(low_val)
-            # Missing high-frequency band |alpha| > 1 via substitution beta = 1 / alpha.
-            hi_pos, _ = integrate.quad(
-                lambda b: abs(_f_scalar(1.0 / b)) / max(abs(wk * b - 1.0) * abs(b), 1e-12),
-                1e-6,
-                1.0,
-                limit=60,
-            )
-            hi_neg, _ = integrate.quad(
-                lambda b: abs(_f_scalar(1.0 / b)) / max(abs(wk * b - 1.0) * abs(b), 1e-12),
-                -1.0,
-                -1e-6,
-                limit=60,
-            )
-            total = m_bound * (low_int + float(hi_pos) + float(hi_neg)) / (math.pi * f_wk_abs)
-            val = float(0.5 * total)
-        if trunc_cache is not None:
-            trunc_cache[ckey] = val
-        return val
+    g_pos = f_pos * h_d
+    dg_pos = np.gradient(g_pos, w_pos)
+    g_neg = np.conj(g_pos[::-1])
+    gk_arr = g_pos[eval_idx]
+    dgk_arr = dg_pos[eval_idx]
 
-    # Subsample up to 25 evaluation frequencies for fast deterministic quadrature.
-    if eval_idx.size > 25:
-        pick = np.linspace(0, eval_idx.size - 1, 25, dtype=int)
-        eval_idx = eval_idx[pick]
+    # Vectorized broadcasted Cauchy principal value integrands: shape (E, F).
+    q_pos = (g_pos[None, :] - gk_arr[:, None]) * inv_diff_pos
+    q_pos = np.where(mask_diag, -dgk_arr[:, None], q_pos)
+    q_neg = (g_neg[None, :] - gk_arr[:, None]) * inv_diff_neg
 
-    max_excess = -math.inf
-    max_recon_err = 0.0
-    worst_freq_hz = float(freqs_hz[eval_idx[0]])
-    min_trunc_half = math.inf
+    # Fast matrix-vector trapezoidal rule + Simpson cross-check.
+    pv_pos_trap = q_pos @ trap_w_pos
+    pv_neg_trap = q_neg @ trap_w_neg
+    pv_pos_simp = integrate.simpson(y=q_pos, x=w_pos, axis=1)
+    pv_neg_simp = integrate.simpson(y=q_neg, x=w_neg, axis=1)
 
-    for idx in eval_idx:
-        wk = float(w_pos[idx])
-        gk = complex(g_pos[idx])
-        dgk = complex(dg_pos[idx])
-        f_wk = complex(f_pos[idx])
-        if abs(f_wk) < 1e-12:
-            continue
+    g_hat_trap = (pv_pos_trap + pv_neg_trap + gk_arr * pv_log_arr) / (1j * math.pi)
+    g_hat_simp = (pv_pos_simp + pv_neg_simp + gk_arr * pv_log_arr) / (1j * math.pi)
 
-        # Positive-band integrand with singularity subtraction at w == wk.
-        q_pos = np.empty_like(g_pos)
-        mask_p = np.abs(w_pos - wk) > 1e-12
-        q_pos[mask_p] = (g_pos[mask_p] - gk) / (wk - w_pos[mask_p])
-        q_pos[~mask_p] = -dgk
+    f_valid = np.abs(f_wk_arr) >= 1e-12
+    f_safe = np.where(f_valid, f_wk_arr, 1.0 + 0j)
+    recon_trap = 0.5 * np.abs((g_hat_trap - gk_arr) / f_safe)
+    recon_simp = 0.5 * np.abs((g_hat_simp - gk_arr) / f_safe)
+    good = f_valid & np.isfinite(recon_trap) & np.isfinite(recon_simp)
+    if not bool(np.any(good)):
+        return {
+            "tau0_s": tau0,
+            "max_recon_err": 0.0,
+            "max_excess": -math.inf,
+            "min_trunc_half": float(np.min(trunc_unit * m_bound)) if trunc_unit.size else 1.0,
+            "worst_freq_hz": float(freqs_use[eval_idx[0]]),
+        }
 
-        # Negative-band integrand (no singularity since wk > 0 and w_neg < 0).
-        q_neg = (g_neg - gk) / np.where(np.abs(wk - w_neg) > 1e-12, wk - w_neg, 1e-12)
-
-        pv_pos_trap = complex(np.trapezoid(q_pos, w_pos))
-        pv_neg_trap = complex(np.trapezoid(q_neg, w_neg))
-        pv_pos_simp = complex(integrate.simpson(y=q_pos, x=w_pos))
-        pv_neg_simp = complex(integrate.simpson(y=q_neg, x=w_neg))
-
-        # Analytic principal value of 1 / (wk - alpha) over [-1, -w_min] U [w_min, 1].
-        num_log = max(abs((wk + 1.0) * (wk - w_min)), 1e-15)
-        den_log = max(abs((wk + w_min) * (1.0 - wk)), 1e-15)
-        pv_log = math.log(num_log / den_log)
-        g_hat_trap = (pv_pos_trap + pv_neg_trap + gk * pv_log) / (1j * math.pi)
-        g_hat_simp = (pv_pos_simp + pv_neg_simp + gk * pv_log) / (1j * math.pi)
-
-        recon_trap = 0.5 * abs((g_hat_trap - gk) / f_wk)
-        recon_simp = 0.5 * abs((g_hat_simp - gk) / f_wk)
-        if not (math.isfinite(recon_trap) and math.isfinite(recon_simp)):
-            continue
-        disc_err = 0.5 * abs(recon_simp - recon_trap)
-        trunc_half = _trunc_bound(wk)
-        min_trunc_half = min(min_trunc_half, trunc_half)
-
-        bound = trunc_half + disc_err + noise_floor
-        excess = recon_simp - bound
-        if recon_simp > max_recon_err:
-            max_recon_err = float(recon_simp)
-        if excess > max_excess:
-            max_excess = float(excess)
-            worst_freq_hz = float(freqs_hz[idx])
-
+    disc_err = 0.5 * np.abs(recon_simp - recon_trap)
+    trunc_half = trunc_unit * m_bound
+    bound = trunc_half + disc_err + noise_floor
+    excess = np.where(good, recon_simp - bound, -math.inf)
+    recon_masked = np.where(good, recon_simp, -1.0)
+    idx_ex = int(np.argmax(excess))
     return {
         "tau0_s": tau0,
-        "max_recon_err": max_recon_err,
-        "max_excess": max_excess,
-        "min_trunc_half": min_trunc_half,
-        "worst_freq_hz": worst_freq_hz,
+        "max_recon_err": float(np.max(recon_masked)),
+        "max_excess": float(excess[idx_ex]),
+        "min_trunc_half": float(np.min(trunc_half[good])),
+        "worst_freq_hz": float(freqs_use[eval_idx[idx_ex]]),
+    }
+
+
+def analyze_bode_blaschke_phase(
+    freqs_hz: npt.NDArray[np.float64],
+    h_raw: npt.NDArray[np.complex128],
+) -> dict[str, object]:
+    """Separate Bode log-magnitude minimum phase from RHP all-pass Blaschke excess phase.
+
+    Causal non-minimum-phase networks exhibit excess phase lagging relative to the Bode
+    Hilbert minimum-phase prediction due to either RHP zeros (Blaschke all-pass factor
+    (s - z0)/(s + z0*)) or positive transport delay exp(-j*w*tau). Genuinely non-causal
+    networks exhibit negative excess delay (phase advance) or RHP poles.
+    """
+    if freqs_hz.size < 16 or not bool(np.all(np.isfinite(h_raw))):
+        return {
+            "available": False,
+            "classification": "insufficient_samples",
+            "rhp_zeros_count": 0,
+            "rhp_poles_count": 0,
+            "linear_excess_delay_ps": None,
+            "max_excess_phase_deg": None,
+        }
+
+    f_min = float(freqs_hz[0])
+    f_max = float(freqs_hz[-1])
+    if f_min <= 0.0:
+        pos = freqs_hz > 0.0
+        f_use = freqs_hz[pos]
+        h_use = h_raw[pos]
+    else:
+        f_use = freqs_hz
+        h_use = h_raw
+    if f_use.size < 12:
+        return {
+            "available": False,
+            "classification": "insufficient_samples",
+            "rhp_zeros_count": 0,
+            "rhp_poles_count": 0,
+            "linear_excess_delay_ps": None,
+            "max_excess_phase_deg": None,
+        }
+
+    # Check bandwidth coverage for Bode log-magnitude Hilbert transform.
+    dc_gap = float(f_use[0]) / max(f_max, 1.0)
+    if dc_gap > 0.15:
+        return {
+            "available": False,
+            "classification": "insufficient_bandwidth",
+            "dc_gap_ratio": round(dc_gap, 4),
+            "rhp_zeros_count": 0,
+            "rhp_poles_count": 0,
+            "linear_excess_delay_ps": None,
+            "max_excess_phase_deg": None,
+        }
+
+    # Compute Bode minimum-phase phi_min(w) from ln|H(w)| via symmetric odd Hilbert integral
+    # (discrete trapezoidal Hilbert transform on uniform grid interpolated over [0, f_max]).
+    n_u = min(max(f_use.size, 64), 256)
+    f_u = np.linspace(0.0, f_max, n_u)
+    mag_u = np.interp(f_u, f_use, np.abs(h_use))
+    mag_u[0] = mag_u[1]
+    ln_mag = np.log(np.maximum(mag_u, 1e-12))
+    # Even-symmetric spectrum for FFT-based discrete Hilbert transform (minimum-phase cepstrum).
+    ln_sym = np.concatenate([ln_mag, ln_mag[-2:0:-1]])
+    cep = np.fft.ifft(ln_sym)
+    n_sym = ln_sym.size
+    win_mp = np.zeros(n_sym, dtype=np.float64)
+    win_mp[0] = 1.0
+    win_mp[1 : n_sym // 2] = 2.0
+    if n_sym % 2 == 0:
+        win_mp[n_sym // 2] = 1.0
+    phi_min_u = np.imag(np.fft.fft(cep * win_mp))[:n_u]
+    phi_min = np.interp(f_use, f_u, phi_min_u)
+
+    # Observed unwrapped phase minus Bode minimum phase gives excess phase (all-pass + delay).
+    phi_obs = np.unwrap(np.angle(h_use))
+    phi_exc = phi_obs - phi_min
+    # Estimate linear excess delay tau_exc from interior slope d(phi_exc)/dw.
+    i_lo = max(1, int(0.1 * f_use.size))
+    i_hi = min(f_use.size - 1, int(0.9 * f_use.size))
+    w_int = 2.0 * math.pi * f_use[i_lo:i_hi]
+    p_int = phi_exc[i_lo:i_hi]
+    if w_int.size >= 4:
+        slope, intercept = np.polyfit(w_int, p_int, deg=1)
+        tau_exc_s = -float(slope)
+        phi_blaschke = p_int - (slope * w_int + intercept)
+    else:
+        tau_exc_s = 0.0
+        phi_blaschke = np.zeros(1, dtype=np.float64)
+
+    # Check AAA poles and zeros in normalized Laplace plane s = j*(f - f0)/span.
+    rhp_zeros = 0
+    rhp_poles = 0
+    try:
+        from rfauto_contract.checks.aaa import aaa_fit, aaa_poles
+        from rfauto_contract.checks.filter_forensics import _aaa_zeros
+
+        f_sub = f_use[:: max(1, f_use.size // 101)]
+        h_sub = h_use[:: max(1, h_use.size // 101)]
+        h_env = h_sub * np.exp(1j * 2.0 * math.pi * f_sub * max(0.0, tau_exc_s))
+        x = (f_sub - float(f_sub[0])) / max(float(f_sub[-1] - f_sub[0]), 1.0)
+        z_x = np.asarray(1j * x, dtype=np.complex128)
+        zj, fj, wj = aaa_fit(z_x, h_env, tol=2e-3, max_order=min(14, f_sub.size // 3))
+        if zj.size >= 2:
+            poles = aaa_poles(zj, wj)
+            zeros = _aaa_zeros(zj, fj, wj)
+            rhp_poles = int(
+                np.sum(
+                    (poles.real > 0.05) & (poles.imag >= 0.0) & (poles.imag <= 1.0)
+                )
+            )
+            rhp_zeros = int(
+                np.sum(
+                    (zeros.real > 0.05) & (zeros.imag >= 0.0) & (zeros.imag <= 1.0)
+                )
+            )
+    except Exception:
+        pass
+
+    max_bl_deg = float(np.max(np.abs(np.degrees(phi_blaschke))))
+    max_exc_deg = float(np.max(np.abs(np.degrees(phi_exc - phi_exc[0]))))
+    if tau_exc_s < -5e-12 or rhp_poles > 0:
+        classification = "non_causal_phase_advance"
+    elif rhp_zeros > 0 and max_bl_deg > 10.0:
+        classification = "causal_allpass_non_minimum_phase"
+    elif tau_exc_s > 5e-12:
+        classification = "excess_transport_delay"
+    else:
+        classification = "minimum_phase"
+
+    return {
+        "available": True,
+        "classification": classification,
+        "linear_excess_delay_ps": round(tau_exc_s * 1e12, 3),
+        "max_excess_phase_deg": round(max_exc_deg, 3),
+        "max_blaschke_residual_deg": round(max_bl_deg, 3),
+        "rhp_zeros_count": rhp_zeros,
+        "rhp_poles_count": rhp_poles,
+        "dc_gap_ratio": round(dc_gap, 4),
     }
 
 
@@ -252,9 +478,9 @@ def _fit_causal_vf_residual(
         if order > max_safe:
             continue
         try:
-            with _VF_LOCK, warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                vf = VectorFitting(ntwk)
+            # Thread-local errstate replaces coarse global _VF_LOCK contention.
+            vf = VectorFitting(ntwk)
+            with np.errstate(all="ignore"):
                 vf.vector_fit(
                     n_poles_real=n_real,
                     n_poles_cmplx=n_cmplx,
@@ -344,14 +570,14 @@ def check_causality(
 
     pairs = select_dominant_pairs(net.s, max_pairs=max_pairs)
     worst_pair = pairs[0]
-    trunc_cache: dict[tuple[float, float], float] = {}
+    grid_data = _compute_triverio_grid_data(net.freq_hz, is_passive=is_passive)
     for i, j in pairs:
         ch = _triverio_fdr_channel(
             net.freq_hz,
             net.s[:, i, j],
             is_passive=is_passive,
             noise_floor=noise_floor,
-            trunc_cache=trunc_cache,
+            grid_data=grid_data,
         )
         max_tau0 = max(max_tau0, ch["tau0_s"])
         worst_min_trunc = min(worst_min_trunc, ch["min_trunc_half"])
@@ -414,6 +640,10 @@ def check_causality(
             },
         )
 
+    bode_blaschke = analyze_bode_blaschke_phase(
+        net.freq_hz, net.s[:, worst_pair[0], worst_pair[1]]
+    )
+
     if worst_excess <= 0.0:
         return CheckResult(
             rule_id="checks.causality",
@@ -439,6 +669,7 @@ def check_causality(
                 "peeled_delay_s": max_tau0,
                 "min_trunc_half": worst_min_trunc,
                 "noise_floor": noise_floor,
+                "bode_blaschke": bode_blaschke,
             },
         )
 
@@ -465,6 +696,7 @@ def check_causality(
                 "method": "triverio_fdr_two_stage",
                 "stage2_triggered": True,
                 "vf_converged": False,
+                "bode_blaschke": bode_blaschke,
             },
         )
 
@@ -491,6 +723,7 @@ def check_causality(
                 "vf_order": order_used,
                 "vf_rel_rmse": vf_rmse,
                 "fdr_excess": worst_excess,
+                "bode_blaschke": bode_blaschke,
             },
         )
 
@@ -523,6 +756,7 @@ def check_causality(
             "vf_order": order_used,
             "vf_rel_rmse": vf_rmse,
             "fdr_excess": worst_excess,
+            "bode_blaschke": bode_blaschke,
         },
     )
 

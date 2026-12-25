@@ -1,4 +1,4 @@
-"""Optional read-only MCP server exposing 16 atomic tools + 2 catalog resources.
+"""Optional read-only MCP server exposing 17 atomic tools + 2 catalog resources.
 
 The tool & resource functions require zero MCP SDK dependency and can be imported directly.
 Installing ``pip install -e ".[mcp]"`` enables ``create_mcp_server()`` and
@@ -433,7 +433,7 @@ def rf_resource_bounds_catalog() -> str:
 
 
 def rf_resource_metrics_catalog() -> str:
-    """Return JSON catalog of all 26 declarative metrics."""
+    """Return JSON catalog of all 29 declarative metrics."""
     summary = RuleCatalogService().summary()
     return json.dumps(
         {
@@ -538,8 +538,39 @@ def rf_verify_batch(
     return out
 
 
+def rf_audit_filter(
+    touchstone_path: str,
+    *,
+    f0_hz: float | None = None,
+    bw_hz: float | None = None,
+    order: int | None = None,
+    passband_rl_gate_db: float = 8.0,
+    z_ref_ohm: float = 50.0,
+) -> dict[str, Any]:
+    """Read-only filter forensics: poles/zeros, Q_u, and T-10 gated Cameron N+2 synthesis."""
+    from rfauto_contract.checks.filter_forensics import audit_filter_network
+
+    try:
+        net = load_touchstone(touchstone_path)
+        res = audit_filter_network(
+            net,
+            f0_hz=f0_hz,
+            bw_hz=bw_hz,
+            n_order=order,
+            passband_rl_gate_db=passband_rl_gate_db,
+            z_ref_ohm=z_ref_ohm,
+        )
+    except (TouchstoneLoadError, ValueError, FileNotFoundError) as exc:
+        return {"error": str(exc), "exit_code": 3, "is_error": True}
+    out = res.model_dump(mode="json")
+    out["exit_code"] = 1 if res.status == CheckStatus.FAIL else 0
+    out["is_error"] = res.status == CheckStatus.FAIL
+    json.dumps(out, allow_nan=False)
+    return out
+
+
 def create_mcp_server() -> Any:
-    """Instantiate a FastMCP server exposing 16 atomic tools + 2 read-only catalog resources."""
+    """Instantiate a FastMCP server exposing 17 atomic tools + 2 read-only catalog resources."""
     try:
         from mcp.server.fastmcp import FastMCP
     except ImportError as exc:
@@ -547,7 +578,7 @@ def create_mcp_server() -> Any:
             "Optional MCP dependency is not installed. "
             'Install it with: pip install -e ".[mcp]" '
             "(or from GitHub Release / "
-            "git+https://github.com/geer1895/rfauto-contract.git@v1.2.0#egg=rfauto-contract[mcp])"
+            "git+https://github.com/geer1895/rfauto-contract.git@v1.3.0#egg=rfauto-contract[mcp])"
         ) from exc
 
     server = FastMCP("rfauto-contract")
@@ -567,6 +598,7 @@ def create_mcp_server() -> Any:
     server.tool()(rf_inject_fault)
     server.tool()(rf_analyze_stability)
     server.tool()(rf_verify_batch)
+    server.tool()(rf_audit_filter)
     server.resource("rfauto-contract://catalog/bounds")(rf_resource_bounds_catalog)
     server.resource("rfauto-contract://catalog/metrics")(rf_resource_metrics_catalog)
     return server

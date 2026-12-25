@@ -595,21 +595,40 @@ class ContractRunner:
         ff = payloads.get("farfield")
         if isinstance(ff, dict):
             eta = ff.get("radiation_efficiency")
+            eta_tot = ff.get("total_efficiency")
             psr = ff.get("poynting_sphere_ratio")
+            ff_issues: list[str] = []
             if is_passive and eta is not None and float(eta) > 1.0 + 1e-3:
+                ff_issues.append(f"radiation_efficiency={float(eta):.4f} > 1.0")
+            if is_passive and eta_tot is not None and float(eta_tot) > 1.0 + 1e-3:
+                ff_issues.append(f"total_efficiency={float(eta_tot):.4f} > 1.0")
+            if (
+                eta is not None
+                and eta_tot is not None
+                and float(eta_tot) > float(eta) + 1e-3
+            ):
+                ff_issues.append(
+                    f"total_efficiency={float(eta_tot):.4f} > "
+                    f"radiation_efficiency={float(eta):.4f}"
+                )
+            for opt_k in ("front_to_back_db", "axial_ratio_db"):
+                if ff.get(opt_k) is not None and not math.isfinite(float(ff[opt_k])):
+                    ff_issues.append(f"non-finite {opt_k}")
+            if ff_issues:
                 payload_checks.append(
                     CheckResult(
                         rule_id="rfpack.farfield",
                         category="rfpack",
                         tier=VerdictTier.HARD_VIOLATION,
                         status=CheckStatus.FAIL,
-                        measured=float(eta),
+                        measured=float(eta) if eta is not None else None,
                         limit=1.0,
-                        margin=1.0 - float(eta),
+                        margin=(1.0 - float(eta)) if eta is not None else None,
                         units="ratio",
                         message=(
-                            f"HARD_VIOLATION: passive farfield radiation_efficiency="
-                            f"{float(eta):.4f} > 1.0."
+                            "HARD_VIOLATION: farfield physical inconsistency: "
+                            + "; ".join(ff_issues)
+                            + "."
                         ),
                         remediation_hint="Audit radiation boundary and power normalization.",
                         details=ff,
@@ -755,6 +774,281 @@ class ContractRunner:
                             "(no physical calibration parameters provided)."
                         ),
                         details=cp,
+                    )
+                )
+
+        # Extended .rfpack.zip thermodynamic, energy-balance, nonlinear & layout audits.
+        pa = payloads.get("poynting_audit")
+        if isinstance(pa, dict):
+            pa_passed = pa.get("passed")
+            pa_err = pa.get("max_rel_err", pa.get("max_abs_err", pa.get("balance_residual")))
+            pa_err_f = float(pa_err) if pa_err is not None else None
+            if pa_passed is False or (
+                pa_err_f is not None and (not math.isfinite(pa_err_f) or pa_err_f > 0.05)
+            ):
+                pa_margin = (
+                    (0.05 - pa_err_f)
+                    if (pa_err_f is not None and math.isfinite(pa_err_f))
+                    else None
+                )
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.poynting_audit",
+                        category="rfpack",
+                        tier=VerdictTier.HARD_VIOLATION,
+                        status=CheckStatus.FAIL,
+                        measured=pa_err_f,
+                        limit=0.05,
+                        margin=pa_margin,
+                        units="rel_err",
+                        message=(
+                            f"HARD_VIOLATION: poynting_audit failed energy balance "
+                            f"(passed={pa_passed}, err={pa_err_f})."
+                        ),
+                        remediation_hint=(
+                            "Inspect EM power normalization, PML reflections, "
+                            "and port orthogonality."
+                        ),
+                        details=pa,
+                    )
+                )
+            elif pa_err_f is not None and pa_err_f > 0.01:
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.poynting_audit",
+                        category="rfpack",
+                        tier=VerdictTier.MODEL_BENCHMARK,
+                        status=CheckStatus.WARN,
+                        measured=pa_err_f,
+                        limit=0.01,
+                        margin=0.01 - pa_err_f,
+                        units="rel_err",
+                        message=f"poynting_audit residual={pa_err_f:.4f} exceeds 0.01 warn gate.",
+                        details=pa,
+                    )
+                )
+            else:
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.poynting_audit",
+                        category="rfpack",
+                        tier=VerdictTier.SPEC_ASSERTION,
+                        status=CheckStatus.PASS,
+                        measured=pa_err_f,
+                        limit=0.05,
+                        message="poynting_audit passed complex Poynting power-balance check.",
+                        details=pa,
+                    )
+                )
+
+        hb = payloads.get("hb_receipt")
+        if isinstance(hb, dict):
+            hb_hard: list[str] = []
+            hb_warns: list[str] = []
+            pae_raw = hb.get("pae_pct")
+            pae_ratio = hb.get("pae")
+            if pae_raw is not None:
+                pv = float(pae_raw)
+                if not math.isfinite(pv) or pv > 100.5 or pv < -0.5:
+                    hb_hard.append(f"PAE={pv:.2f}% outside physical [0, 100]%")
+            elif pae_ratio is not None:
+                pv_r = float(pae_ratio)
+                # Accept ratio in [0, 1] or percentage if clearly > 1.5
+                if (
+                    not math.isfinite(pv_r)
+                    or pv_r < -0.005
+                    or (1.005 < pv_r <= 1.5)
+                    or pv_r > 100.5
+                ):
+                    hb_hard.append(f"PAE={pv_r:.4f} outside physical bounds")
+            eta_d = hb.get("drain_eff_pct", hb.get("drain_efficiency"))
+            if eta_d is not None:
+                ed = float(eta_d)
+                max_ed = 100.5 if "drain_eff_pct" in hb or ed > 1.5 else 1.005
+                if not math.isfinite(ed) or ed < -0.5 or ed > max_ed:
+                    hb_hard.append(f"drain_efficiency={ed:.4f} outside physical bounds")
+            p_dc = hb.get("p_dc_w")
+            p_in = hb.get("p_in_w")
+            p_out = hb.get("p_out_w")
+            p_diss = hb.get("p_diss_w")
+            if p_dc is not None and p_in is not None and p_out is not None:
+                supply = float(p_dc) + float(p_in)
+                if float(p_out) > supply + max(1e-3, 0.02 * abs(supply)):
+                    hb_hard.append(
+                        f"energy conservation violated: P_out={float(p_out):.4g} W > "
+                        f"P_dc+P_in={supply:.4g} W"
+                    )
+                if p_diss is not None and float(p_diss) < -1e-3:
+                    hb_hard.append(f"negative dissipated power P_diss={float(p_diss):.4g} W")
+            tj = hb.get("t_j_c", hb.get("t_max_c"))
+            tj_max = hb.get("t_j_max_c")
+            if tj is not None:
+                tj_f = float(tj)
+                if not math.isfinite(tj_f) or tj_f < -273.15:
+                    hb_hard.append(f"unphysical junction temperature T_j={tj_f} C")
+                elif tj_max is not None and tj_f > float(tj_max):
+                    hb_hard.append(
+                        f"thermal SOA exceeded: T_j={tj_f:.1f} C > {float(tj_max):.1f} C"
+                    )
+                elif tj_f > 200.0:
+                    hb_warns.append(f"elevated junction temperature T_j={tj_f:.1f} C (> 200 C)")
+            v_pk = hb.get("v_ds_peak_v")
+            v_bk = hb.get("v_bk_v")
+            if v_pk is not None and v_bk is not None and float(v_pk) > float(v_bk):
+                hb_warns.append(
+                    f"SOA voltage warning: V_ds_peak={float(v_pk):.2f} V > "
+                    f"V_bk={float(v_bk):.2f} V"
+                )
+            if hb_hard:
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.hb_receipt",
+                        category="rfpack",
+                        tier=VerdictTier.HARD_VIOLATION,
+                        status=CheckStatus.FAIL,
+                        message=(
+                            "HARD_VIOLATION: hb_receipt thermodynamic/conservation error: "
+                            + "; ".join(hb_hard)
+                            + "."
+                        ),
+                        remediation_hint=(
+                            "Audit DC bias power accounting, harmonic truncation, "
+                            "and thermal coupling."
+                        ),
+                        details=hb,
+                    )
+                )
+            elif hb_warns:
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.hb_receipt",
+                        category="rfpack",
+                        tier=VerdictTier.MODEL_BENCHMARK,
+                        status=CheckStatus.WARN,
+                        message="hb_receipt SOA/thermal warning: " + "; ".join(hb_warns) + ".",
+                        details=hb,
+                    )
+                )
+            else:
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.hb_receipt",
+                        category="rfpack",
+                        tier=VerdictTier.SPEC_ASSERTION,
+                        status=CheckStatus.PASS,
+                        message="hb_receipt passed PAE/energy-balance/thermal sanity checks.",
+                        details=hb,
+                    )
+                )
+
+        lp = payloads.get("load_pull_receipt")
+        if isinstance(lp, dict):
+            lp_hard: list[str] = []
+            lp_warns: list[str] = []
+            max_pae = lp.get("max_pae_pct", lp.get("peak_pae_pct"))
+            if max_pae is not None:
+                mp = float(max_pae)
+                if not math.isfinite(mp) or mp > 100.5 or mp < -0.5:
+                    lp_hard.append(f"max_pae_pct={mp:.2f}% outside [0, 100]%")
+            g_mag = lp.get("opt_gamma_mag", lp.get("max_gamma_mag"))
+            if g_mag is not None:
+                gm = float(g_mag)
+                if not math.isfinite(gm) or gm >= 1.0:
+                    lp_hard.append(f"|Gamma_L|={gm:.4f} >= 1.0 (outside passive Smith chart)")
+            p_out_dbm = lp.get("max_pout_dbm", lp.get("peak_pout_dbm"))
+            if p_out_dbm is not None and not math.isfinite(float(p_out_dbm)):
+                lp_hard.append("non-finite max_pout_dbm")
+            if lp.get("converged") is False:
+                lp_warns.append("load-pull sweep reported converged=False")
+            if lp_hard:
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.load_pull_receipt",
+                        category="rfpack",
+                        tier=VerdictTier.HARD_VIOLATION,
+                        status=CheckStatus.FAIL,
+                        message=(
+                            "HARD_VIOLATION: load_pull_receipt sanity error: "
+                            + "; ".join(lp_hard)
+                            + "."
+                        ),
+                        details=lp,
+                    )
+                )
+            elif lp_warns:
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.load_pull_receipt",
+                        category="rfpack",
+                        tier=VerdictTier.MODEL_BENCHMARK,
+                        status=CheckStatus.WARN,
+                        message="load_pull_receipt warning: " + "; ".join(lp_warns) + ".",
+                        details=lp,
+                    )
+                )
+            else:
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.load_pull_receipt",
+                        category="rfpack",
+                        tier=VerdictTier.SPEC_ASSERTION,
+                        status=CheckStatus.PASS,
+                        message="load_pull_receipt passed Smith/PAE/convergence checks.",
+                        details=lp,
+                    )
+                )
+
+        lports = payloads.get("layout_ports")
+        if isinstance(lports, dict):
+            raw_ports = lports.get("ports")
+            if isinstance(raw_ports, list):
+                lp_err: list[str] = []
+                seen_ids: set[str] = set()
+                for idx_p, ent in enumerate(raw_ports):
+                    if not isinstance(ent, dict):
+                        lp_err.append(f"port[{idx_p}] is not an object")
+                        continue
+                    pid = str(ent.get("id", ent.get("port_id", ent.get("index", idx_p + 1))))
+                    if pid in seen_ids:
+                        lp_err.append(f"duplicate port id {pid!r}")
+                    seen_ids.add(pid)
+                    z0_val = ent.get("z0_ohm", ent.get("z0"))
+                    if z0_val is not None:
+                        zf = float(z0_val)
+                        if not math.isfinite(zf) or zf <= 0.0:
+                            lp_err.append(f"invalid z0={zf!r} on port {pid!r}")
+                if lp_err:
+                    payload_checks.append(
+                        CheckResult(
+                            rule_id="rfpack.layout_ports",
+                            category="rfpack",
+                            tier=VerdictTier.HARD_VIOLATION,
+                            status=CheckStatus.FAIL,
+                            message="layout_ports validation failed: " + "; ".join(lp_err) + ".",
+                            details=lports,
+                        )
+                    )
+                else:
+                    payload_checks.append(
+                        CheckResult(
+                            rule_id="rfpack.layout_ports",
+                            category="rfpack",
+                            tier=VerdictTier.SPEC_ASSERTION,
+                            status=CheckStatus.PASS,
+                            measured=float(len(raw_ports)),
+                            message=f"layout_ports validated ({len(raw_ports)} unique port(s)).",
+                            details=lports,
+                        )
+                    )
+            else:
+                payload_checks.append(
+                    CheckResult(
+                        rule_id="rfpack.layout_ports",
+                        category="rfpack",
+                        tier=VerdictTier.SPEC_ASSERTION,
+                        status=CheckStatus.OUT_OF_SCOPE,
+                        message="layout_ports recorded metadata only (no 'ports' list).",
+                        details=lports,
                     )
                 )
 

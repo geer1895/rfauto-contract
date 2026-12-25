@@ -43,6 +43,11 @@ _OPTIONAL_FILE_KEYS: tuple[str, ...] = (
     "thermal_drift",
     "calibration_profile",
     "causal_receipt",
+    # .rfpack.zip v2.1+ extended solver/EM/nonlinear/layout payloads (schema_version="1.0")
+    "poynting_audit",
+    "hb_receipt",
+    "load_pull_receipt",
+    "layout_ports",
 )
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 _WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:")
@@ -108,6 +113,10 @@ def export_rfpack(
     thermal_drift: Mapping[str, Any] | str | Path | None = None,
     calibration_profile: Mapping[str, Any] | str | Path | None = None,
     causal_receipt: Mapping[str, Any] | str | Path | None = None,
+    poynting_audit: Mapping[str, Any] | str | Path | None = None,
+    hb_receipt: Mapping[str, Any] | str | Path | None = None,
+    load_pull_receipt: Mapping[str, Any] | str | Path | None = None,
+    layout_ports: Mapping[str, Any] | str | Path | None = None,
     created_by: str = "rfauto-contract",
 ) -> Path:
     """Create a neutral ``.rfpack.zip`` (schema 1.0) with Touchstone SHA-256 manifest."""
@@ -134,6 +143,10 @@ def export_rfpack(
         "thermal_drift": thermal_drift,
         "calibration_profile": calibration_profile,
         "causal_receipt": causal_receipt,
+        "poynting_audit": poynting_audit,
+        "hb_receipt": hb_receipt,
+        "load_pull_receipt": load_pull_receipt,
+        "layout_ports": layout_ports,
     }
     files_map: dict[str, str] = {}
     encoded_json: dict[str, str] = {}

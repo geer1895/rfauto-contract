@@ -1,4 +1,4 @@
-"""Plugin-based MetricRegistry for declarative RF frequency-band assertions (27 metrics)."""
+"""Plugin-based MetricRegistry for declarative RF frequency-band assertions (29 metrics)."""
 
 from __future__ import annotations
 
@@ -181,6 +181,139 @@ def _make_group_delay_fn(scale: float, units: str) -> MetricFn:
         )
 
     return _fn
+
+
+def _aaa_rational_group_delay_s(
+    freqs_hz: npt.NDArray[np.float64],
+    sij: npt.NDArray[np.complex128],
+) -> tuple[npt.NDArray[np.float64], str]:
+    """Compute wrapping-free group delay via analytic derivative of AAA barycentric rational fit.
+
+    Peels the gross linear phase delay using the wrapped conjugate product so 2*pi wraps
+    never corrupt the fit, differentiates R(x) = N(x)/D(x) analytically (using the exact
+    Schneider-Werner formula at support points), and gracefully falls back to unwrapped
+    np.gradient if the sweep is too short or the rational fit is ill-conditioned.
+    """
+    n = freqs_hz.size
+    if n < 7:
+        phase_rad = np.unwrap(np.angle(sij))
+        return (
+            np.asarray(-np.gradient(phase_rad, 2.0 * np.pi * freqs_hz), dtype=np.float64),
+            "gradient_fallback",
+        )
+
+    from rfauto_contract.checks.aaa import aaa_eval, aaa_fit
+
+    d_w = 2.0 * np.pi * np.diff(freqs_hz)
+    valid_d = (np.abs(sij[1:]) > 1e-9) & (np.abs(sij[:-1]) > 1e-9) & (d_w > 0.0)
+    if int(np.sum(valid_d)) < 3:
+        phase_rad = np.unwrap(np.angle(sij))
+        return (
+            np.asarray(-np.gradient(phase_rad, 2.0 * np.pi * freqs_hz), dtype=np.float64),
+            "gradient_fallback",
+        )
+
+    d_phi_wrap = np.angle(sij[1:] * np.conj(sij[:-1]))
+    tau_hat = -float(np.median(d_phi_wrap[valid_d] / d_w[valid_d]))
+    env = sij * np.exp(1j * 2.0 * np.pi * freqs_hz * tau_hat)
+
+    f_lo = float(freqs_hz[0])
+    f_span = max(float(freqs_hz[-1] - f_lo), 1.0)
+    x = (freqs_hz - f_lo) / f_span
+
+    # Constant envelope -> exact delay tau_hat with zero derivative!
+    env_mean = complex(np.mean(env))
+    scale_env = max(float(np.max(np.abs(env))), 1e-12)
+    if float(np.max(np.abs(env - env_mean))) <= 1e-4 * scale_env:
+        return np.full(n, tau_hat, dtype=np.float64), "aaa_rational"
+
+    try:
+        zj, fj, wj = aaa_fit(x, env, tol=1e-3, max_order=min(20, n // 2))
+        if zj.size < 2:
+            raise ValueError("AAA yielded < 2 support points")
+        r_vals = aaa_eval(x, zj, fj, wj)
+        rel_err = float(np.max(np.abs(env - r_vals))) / scale_env
+        if not math.isfinite(rel_err) or rel_err > 0.05:
+            raise ValueError(f"AAA fit residual {rel_err:.4f} too large")
+
+        # Analytic barycentric derivative R'(x) without finite differences or np.unwrap.
+        m_sup = zj.size
+        r_prime = np.empty(n, dtype=np.complex128)
+        diff = x[:, np.newaxis] - zj[np.newaxis, :]
+        exact_mask = np.abs(diff) < 1e-14
+        has_exact = np.any(exact_mask, axis=1)
+        non_exact = ~has_exact
+        if np.any(non_exact):
+            d_ne = diff[non_exact]
+            c1 = 1.0 / d_ne
+            c2 = -c1 * c1
+            num = c1 @ (wj * fj)
+            den = c1 @ wj
+            num_p = c2 @ (wj * fj)
+            den_p = c2 @ wj
+            den_safe = np.where(np.abs(den) > 1e-30, den, 1e-30)
+            r_prime[non_exact] = (num_p * den - num * den_p) / (den_safe * den_safe)
+        if np.any(has_exact):
+            for idx in np.where(has_exact)[0]:
+                k = int(np.argmax(exact_mask[idx]))
+                wk = wj[k]
+                if abs(wk) < 1e-30:
+                    raise ValueError("Degenerate barycentric weight at support point")
+                other = np.arange(m_sup) != k
+                r_prime[idx] = -np.sum(
+                    (wj[other] / wk) * (fj[k] - fj[other]) / (zj[k] - zj[other])
+                )
+
+        r_safe = np.where(np.abs(r_vals) > 1e-12, r_vals, np.nan)
+        tau_env = -np.imag(r_prime / r_safe) / (2.0 * math.pi * f_span)
+        tau_tot = tau_hat + tau_env
+        if not bool(np.all(np.isfinite(tau_tot))):
+            raise ValueError("Non-finite AAA group delay")
+        return np.asarray(tau_tot, dtype=np.float64), "aaa_rational"
+    except Exception:
+        phase_rad = np.unwrap(np.angle(sij))
+        return (
+            np.asarray(-np.gradient(phase_rad, 2.0 * np.pi * freqs_hz), dtype=np.float64),
+            "gradient_fallback",
+        )
+
+
+def _m_group_delay_aaa_ns(
+    net: NetworkData,
+    rule: SpecRuleConfig,
+    mask: npt.NDArray[np.bool_],
+    _pairs: list[tuple[int, int]] | None,
+) -> tuple[npt.NDArray[np.float64], float, str]:
+    i, j = _ij(net, rule, "group_delay_aaa_ns")
+    sub_f = net.freq_hz[mask]
+    if sub_f.size < 2:
+        raise ValueError("Metric 'group_delay_aaa_ns' requires >= 2 points in band.")
+    tau_s, _method = _aaa_rational_group_delay_s(sub_f, net.s[mask, i, j])
+    return np.asarray(tau_s * 1e9, dtype=np.float64), parse_time_s(rule.limit) * 1e9, "ns"
+
+
+def _m_phase_linearity_deg(
+    net: NetworkData,
+    rule: SpecRuleConfig,
+    mask: npt.NDArray[np.bool_],
+    _pairs: list[tuple[int, int]] | None,
+) -> tuple[npt.NDArray[np.float64], float, str]:
+    """Deviation from best-fit linear phase (degrees) using wrapping-free AAA delay."""
+    i, j = _ij(net, rule, "phase_linearity_deg")
+    sub_f = net.freq_hz[mask]
+    if sub_f.size < 3:
+        raise ValueError("Metric 'phase_linearity_deg' requires >= 3 points in band.")
+    sij = net.s[mask, i, j]
+    # Peel linear delay via AAA median/rational group delay before checking residual angle,
+    # avoiding 2*pi unwrapping jumps on noisy or wide-delay links.
+    tau_s, _method = _aaa_rational_group_delay_s(sub_f, sij)
+    tau_lin = float(np.median(tau_s)) if np.all(np.isfinite(tau_s)) else 0.0
+    env = sij * np.exp(1j * 2.0 * math.pi * sub_f * tau_lin)
+    ang_res = np.unwrap(np.angle(env))
+    # Remove constant phase offset and any tiny residual linear slope.
+    coeffs = np.polyfit(sub_f - float(sub_f[0]), ang_res, deg=1)
+    dev_deg = np.abs(np.degrees(ang_res - np.polyval(coeffs, sub_f - float(sub_f[0]))))
+    return np.asarray(dev_deg, dtype=np.float64), parse_angle_deg(rule.limit), "deg"
 
 
 def _m_group_delay_ripple_ps(
@@ -416,7 +549,7 @@ def _make_noise_fn(metric: str) -> MetricFn:
 
 
 def create_default_metric_registry() -> MetricRegistry:
-    """Create a MetricRegistry pre-populated with all 27 built-in RF/SI/noise metrics."""
+    """Create a MetricRegistry pre-populated with all 29 built-in RF/SI/noise metrics."""
     reg = MetricRegistry()
     reg.register("s_db", _m_s_db, category="scalar", units="dB", description="S_ij magnitude (dB)")
     reg.register(
@@ -451,6 +584,20 @@ def create_default_metric_registry() -> MetricRegistry:
         category="time",
         units="ns",
         description="Group delay (ns)",
+    )
+    reg.register(
+        "group_delay_aaa_ns",
+        _m_group_delay_aaa_ns,
+        category="time",
+        units="ns",
+        description="Wrapping-free AAA rational group delay (ns, gradient fallback)",
+    )
+    reg.register(
+        "phase_linearity_deg",
+        _m_phase_linearity_deg,
+        category="time",
+        units="deg",
+        description="Deviation from best-fit linear phase (deg, wrapping-free AAA peeled)",
     )
     reg.register(
         "group_delay_ripple_ps",

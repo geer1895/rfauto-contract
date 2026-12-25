@@ -10,11 +10,17 @@ import numpy as np
 from rfauto_contract.bounds.active_two_port import compute_two_port_invariants
 from rfauto_contract.checks.causality import check_causality
 from rfauto_contract.checks.forensics import (
+    check_bosma_noise_consistency,
     check_integrity,
+    check_intergrid_passivity,
     check_passivity,
     check_reciprocity,
 )
-from rfauto_contract.checks.time_domain import check_tdr_profile
+from rfauto_contract.checks.time_domain import (
+    check_tdr_profile,
+    compute_tdr_profiles_batch,
+    localize_tdr_fault,
+)
 from rfauto_contract.checks.undersampling import check_undersampling
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractReport, NetworkData
@@ -109,6 +115,16 @@ def diagnose_network(
             }
         )
     results = [r_int, r_pas]
+    if (
+        r_pas.status == CheckStatus.PASS
+        and measured_mask is None
+        and not is_active
+        and net.n_ports <= 6
+        and net.n_freqs >= 11
+    ):
+        r_ig = check_intergrid_passivity(net, artifact_origin=origin)
+        if r_ig.status != CheckStatus.OUT_OF_SCOPE:
+            results.append(r_ig)
     if net.reference_issues:
         results.append(
             CheckResult(
@@ -134,6 +150,10 @@ def diagnose_network(
     if net.noise is not None:
         noise_issues = net.noise.integrity_issues()
         results.append(_noise_integrity_result(net, noise_issues))
+        if not noise_issues and r_pas.status == CheckStatus.PASS and net.n_ports == 2:
+            r_bosma = check_bosma_noise_consistency(net, is_passive=True)
+            if r_bosma.status != CheckStatus.OUT_OF_SCOPE:
+                results.append(r_bosma)
     if net.n_ports >= 2:
         results.append(
             check_reciprocity(net, artifact_origin=origin, measured_mask=measured_mask)
@@ -144,24 +164,29 @@ def diagnose_network(
     results.append(check_undersampling(net))
     per_port_tdr: list[dict[str, Any]] = []
     worst_tdr = None
-    for p_idx in range(1, net.n_ports + 1):
-        r_p = check_tdr_profile(net, port=p_idx, eps_eff=eps_eff)
-        if r_p.status == CheckStatus.OUT_OF_SCOPE:
-            worst_tdr = r_p
-            break
-        per_port_tdr.append(
-            {
-                "port": p_idx,
-                "status": r_p.status.value,
-                "z_min_ohm": r_p.details.get("z_min_ohm"),
-                "z_max_ohm": r_p.details.get("z_max_ohm"),
-                "peak_discontinuity_ps": r_p.details.get("peak_discontinuity_ps"),
-                "precursor_energy_ratio": r_p.details.get("precursor_energy_ratio"),
-                "fault_localization": r_p.details.get("fault_localization"),
-            }
-        )
-        if worst_tdr is None or float(r_p.measured or 0.0) > float(worst_tdr.measured or 0.0):
-            worst_tdr = r_p
+    if net.is_finite and net.is_freq_strictly_ascending and net.n_freqs >= 8:
+        z_ref_nom = float(np.real(net.z0_matrix()[0, 0]))
+        if not np.isfinite(z_ref_nom) or z_ref_nom <= 0.0:
+            z_ref_nom = 50.0
+        profiles = compute_tdr_profiles_batch(net, z_ref=z_ref_nom)
+        for p_idx, prof in enumerate(profiles, start=1):
+            loc = localize_tdr_fault(prof, z_ref=z_ref_nom, eps_eff=eps_eff)
+            p_status = CheckStatus.WARN if prof.precursor_energy_ratio > 0.05 else CheckStatus.PASS
+            per_port_tdr.append(
+                {
+                    "port": p_idx,
+                    "status": p_status.value,
+                    "z_min_ohm": prof.z_min_ohm,
+                    "z_max_ohm": prof.z_max_ohm,
+                    "peak_discontinuity_ps": prof.peak_discontinuity_time_s * 1e12,
+                    "precursor_energy_ratio": prof.precursor_energy_ratio,
+                    "fault_localization": loc,
+                }
+            )
+            if worst_tdr is None or prof.precursor_energy_ratio > float(worst_tdr.measured or 0.0):
+                worst_tdr = check_tdr_profile(net, port=p_idx, z_ref=z_ref_nom, eps_eff=eps_eff)
+    else:
+        worst_tdr = check_tdr_profile(net, port=1, eps_eff=eps_eff)
     if worst_tdr is not None:
         if per_port_tdr:
             worst_tdr.details["per_port_tdr"] = per_port_tdr

@@ -1,4 +1,4 @@
-"""Comprehensive regression tests for rfauto-contract v1.2.0 (C-120CT-RFEXAM)."""
+"""Comprehensive regression tests for rfauto-contract v1.3.0 (C-120CT-RFEXAM)."""
 
 from __future__ import annotations
 
@@ -78,7 +78,7 @@ def _make_clean_4p(n_freqs: int = 41) -> NetworkData:
 
 
 def test_v120_version_and_skill_mirror() -> None:
-    assert __version__ == "1.2.0"
+    assert __version__ == "1.3.0"
     root = Path(__file__).resolve().parents[2]
     s1 = (root / "skills" / "rfauto-contract" / "SKILL.md").read_bytes()
     s2 = (root / ".agents" / "skills" / "rfauto-contract" / "SKILL.md").read_bytes()
@@ -218,7 +218,7 @@ def test_idea87_stability_analysis_cli_mcp_and_metric(tmp_path: Path) -> None:
     assert float(np.min(b1_vals)) > 0.0
     m_reg = create_default_metric_registry()
     assert m_reg.get("stability_b1") is not None
-    assert len(m_reg.list_metrics()) == 27
+    assert len(m_reg.list_metrics()) == 29
 
     # Multi-port passive sufficiency
     stab_4p = compute_stability_analysis(_make_clean_4p())

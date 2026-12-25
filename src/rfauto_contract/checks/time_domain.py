@@ -126,6 +126,154 @@ def _blackman_harris_half_window(n_u: int) -> npt.NDArray[np.float64]:
     return np.asarray(w_full[n_u - 1 :], dtype=np.float64)
 
 
+def compute_tdr_profiles_batch(
+    net: NetworkData,
+    *,
+    ports: list[int] | None = None,
+    z_ref: float = 50.0,
+    pad_factor: int = 8,
+    taper_frac: float = 0.0,
+    method: TdrMethod = "auto",
+) -> list[TdrProfile]:
+    """Compute TDR profiles for multiple ports using a single batched np.fft.irfft call."""
+    if net.n_freqs < 4:
+        raise ValueError("TDR requires at least 4 frequency samples.")
+    port_list = list(range(1, net.n_ports + 1)) if ports is None else list(ports)
+    for p in port_list:
+        if p < 1 or p > net.n_ports:
+            raise ValueError(f"port={p} out of range [1, {net.n_ports}]")
+    if not port_list:
+        return []
+
+    freqs = net.freq_hz
+    f_min = float(freqs[0])
+    f_max = float(freqs[-1])
+    if method == "auto":
+        eff_method = (
+            "causal_deconv_tdr"
+            if f_min > 0.0 and (f_min / max(f_max, 1.0)) > 0.02
+            else "hermitian_irfft"
+        )
+    else:
+        eff_method = method
+
+    n_u = min(max(net.n_freqs, 64), 1024)
+    f_u = np.linspace(0.0, f_max, n_u)
+    df = float(f_u[1] - f_u[0])
+    n_p = len(port_list)
+    s_u = np.empty((n_p, n_u), dtype=np.complex128)
+    lo_mask = f_u < f_min
+
+    for idx_k, port in enumerate(port_list):
+        s_pp = net.s[:, port - 1, port - 1]
+        s_re = np.interp(f_u, freqs, s_pp.real)
+        s_im = np.interp(f_u, freqs, s_pp.imag)
+        if f_min > 0.0 and float(np.abs(s_pp[0])) > 1e-9 and bool(np.any(lo_mask)):
+            mag_0 = float(np.abs(s_pp[0]))
+            if freqs.size >= 3 and float(np.abs(s_pp[1])) > 1e-9:
+                f_lo_seg = freqs[: min(6, freqs.size)]
+                ph_lo = np.unwrap(np.angle(s_pp[: f_lo_seg.size]))
+                slope = float(
+                    np.median(np.diff(ph_lo) / np.maximum(np.diff(f_lo_seg), 1.0))
+                )
+                if eff_method == "causal_deconv_tdr":
+                    mag_seg = np.abs(s_pp[: f_lo_seg.size])
+                    dmag_df = float(
+                        np.median(np.diff(mag_seg) / np.maximum(np.diff(f_lo_seg), 1.0))
+                    )
+                    u_lo = f_u[lo_mask] / max(f_min, 1.0)
+                    if slope > 1e-11:
+                        ph_ext = ph_lo[0] + slope * (f_u[lo_mask] - f_min)
+                        mag_ext = np.full_like(u_lo, mag_0)
+                    else:
+                        ph_dc_raw = float(ph_lo[0] - slope * f_min)
+                        ph_dc = round(ph_dc_raw / math.pi) * math.pi
+                        ph_ext = ph_dc + (ph_lo[0] - ph_dc) * u_lo
+                        mag_raw = mag_0 + dmag_df * (f_u[lo_mask] - f_min)
+                        mag_ext = np.clip(mag_raw, 0.0, max(mag_0 * 1.05, 1e-9))
+                else:
+                    ph_dc_raw = float(ph_lo[0] - slope * f_min)
+                    ph_dc = round(ph_dc_raw / math.pi) * math.pi
+                    ph_ext = ph_dc + (ph_lo[0] - ph_dc) * (f_u[lo_mask] / f_min)
+                    mag_ext = np.full_like(ph_ext, mag_0)
+            else:
+                ph_dc = 0.0 if s_pp[0].real >= 0.0 else math.pi
+                ph_ext = ph_dc + (np.angle(s_pp[0]) - ph_dc) * (f_u[lo_mask] / f_min)
+                mag_ext = np.full_like(ph_ext, mag_0)
+            s_lo = mag_ext * np.exp(1j * ph_ext)
+            s_re[lo_mask] = s_lo.real
+            s_im[lo_mask] = s_lo.imag
+        s_im[0] = 0.0
+        s_u[idx_k] = s_re + 1j * s_im
+
+    if eff_method == "causal_deconv_tdr":
+        win = _blackman_harris_half_window(n_u)
+    else:
+        win = np.kaiser(2 * n_u - 1, 6.0)[n_u - 1 :]
+    if taper_frac > 0.0:
+        n_tap = max(2, int(round(min(0.45, taper_frac) * n_u)))
+        win = win.copy()
+        win[-n_tap:] *= 0.5 * (1.0 + np.cos(np.linspace(0.0, math.pi, n_tap)))
+
+    n_fft = max(256, 2 * (n_u - 1) * max(1, pad_factor))
+    # Single batched IRFFT across all requested ports!
+    h_raw_batch = np.fft.irfft(s_u * win[None, :], n=n_fft, axis=1)
+    half = n_fft // 2
+    impulse_batch = np.roll(h_raw_batch, half, axis=1)
+    dc_scale = float(np.sum(np.fft.irfft(win, n=n_fft)))
+    if abs(dc_scale) > 1e-12:
+        impulse_batch = impulse_batch / dc_scale
+
+    dt = 1.0 / (n_fft * df)
+    time_s = (np.arange(n_fft, dtype=np.float64) - half) * dt
+    step_batch = np.cumsum(impulse_batch, axis=1)
+    rho_clipped = np.clip(step_batch, -0.98, 0.98)
+    z_batch = z_ref * (1.0 + rho_clipped) / (1.0 - rho_clipped)
+
+    causal_mask = time_s >= 0.0
+    precursor_mask = time_s < -2.0 * (1.0 / max(f_max, 1.0))
+    t_view_hi = 0.85 * float(time_s[-1])
+    view_mask = (time_s >= 0.0) & (time_s <= t_view_hi)
+    has_view = bool(np.any(view_mask))
+
+    est_delay = 0.0
+    if net.n_ports >= 2:
+        s21 = net.s[:, 1, 0]
+        valid = np.abs(s21) > 1e-5
+        if int(np.sum(valid)) >= 3:
+            d_w = 2.0 * np.pi * np.diff(freqs)
+            d_phi = np.angle(s21[1:] * np.conj(s21[:-1]))
+            pair_valid = valid[1:] & valid[:-1] & (d_w > 0.0)
+            if np.any(pair_valid):
+                est_delay = float(max(0.0, -float(np.median(d_phi[pair_valid] / d_w[pair_valid]))))
+
+    profiles: list[TdrProfile] = []
+    for idx_k in range(n_p):
+        imp = impulse_batch[idx_k]
+        step_rho = step_batch[idx_k]
+        z_ohm = z_batch[idx_k]
+        total_e = float(np.sum(imp * imp)) + 1e-30
+        prec_e = float(np.sum(imp[precursor_mask] ** 2))
+        causal_imp = np.abs(np.where(causal_mask, imp, 0.0))
+        peak_idx = int(np.argmax(causal_imp))
+        z_view = z_ohm[view_mask] if has_view else z_ohm[causal_mask]
+        profiles.append(
+            TdrProfile(
+                time_s=time_s,
+                impulse=np.asarray(imp, dtype=np.float64),
+                step_rho=np.asarray(step_rho, dtype=np.float64),
+                z_ohm=np.asarray(z_ohm, dtype=np.float64),
+                z_min_ohm=float(np.min(z_view)),
+                z_max_ohm=float(np.max(z_view)),
+                peak_discontinuity_time_s=float(time_s[peak_idx]),
+                precursor_energy_ratio=float(prec_e / total_e),
+                est_delay_s=est_delay,
+                method_used=eff_method,
+            )
+        )
+    return profiles
+
+
 def compute_tdr_profile(
     net: NetworkData,
     *,

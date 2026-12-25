@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
-import numpy as np
+import math
 
+import numpy as np
+from scipy import linalg as scipy_linalg
+
+from rfauto_contract.checks.aaa import aaa_fit, aaa_poles
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec, NetworkData
 from rfauto_contract.core.renorm import needs_renormalization, renormalize_network
@@ -814,6 +818,596 @@ def check_reciprocity(
     )
 
 
+def _hamiltonian_imag_freqs(
+    a_mat: np.ndarray,
+    b_mat: np.ndarray,
+    c_mat: np.ndarray,
+    d_mat: np.ndarray,
+    gamma: float,
+    *,
+    imag_tol: float = 1e-4,
+) -> list[float]:
+    """Return imaginary-axis eigenfrequencies w > 0 of the Boyd-Balakrishnan Hamiltonian matrix.
+
+    For a strictly stable continuous-time system (A, B, C, D) with sigma_max(D) < gamma,
+    sigma_max(G(jw)) crosses gamma if and only if jw is a purely imaginary eigenvalue of
+    H(gamma) (Boyd, Balakrishnan & Kabamba 1989; Grivet-Talocia & Gustavsen 2016).
+    """
+    n_out, n_in = d_mat.shape
+    eye_in = np.eye(n_in, dtype=np.complex128)
+    eye_out = np.eye(n_out, dtype=np.complex128)
+    r_mat = d_mat.conj().T @ d_mat - (gamma * gamma) * eye_in
+    q_mat = d_mat @ d_mat.conj().T - (gamma * gamma) * eye_out
+    if float(np.linalg.cond(r_mat)) > 1e10 or float(np.linalg.cond(q_mat)) > 1e10:
+        return []
+    r_inv_dh = np.linalg.solve(r_mat, d_mat.conj().T)
+    r_inv_bh = np.linalg.solve(r_mat, b_mat.conj().T)
+    q_inv_c = np.linalg.solve(q_mat, c_mat)
+
+    h11 = a_mat - b_mat @ r_inv_dh @ c_mat
+    h12 = -b_mat @ r_inv_bh
+    h21 = c_mat.conj().T @ q_inv_c
+    h22 = -h11.conj().T
+    h_mat = np.block([[h11, h12], [h21, h22]])
+    eigvals = scipy_linalg.eigvals(h_mat)
+    # Match purely imaginary eigenvalues (scaled by norm of eigenvalue to handle high w).
+    w_hits: list[float] = []
+    for ev in eigvals:
+        if not (math.isfinite(ev.real) and math.isfinite(ev.imag)):
+            continue
+        if ev.imag <= 0.0:
+            continue
+        scale = max(1.0, abs(ev.imag))
+        if abs(ev.real) <= imag_tol * scale:
+            w_hits.append(float(ev.imag))
+    w_hits.sort()
+    return w_hits
+
+
+def check_intergrid_passivity(
+    net: NetworkData,
+    *,
+    tol: float | None = None,
+    artifact_origin: str = "em_simulation",
+    z_ref_ohm: float = 50.0,
+    max_order: int = 18,
+    fit_rel_tol: float = 0.04,
+) -> CheckResult:
+    """Detect passivity violations strictly BETWEEN discrete frequency samples.
+
+    Fits a strictly stable rational state-space (A, B, C, D) model on normalized frequency
+    using AAA/Loewner poles (no silent passivity enforcement, no nonlinear optimization),
+    then checks imaginary-axis eigenvalues of the Boyd-Balakrishnan Hamiltonian matrix
+    H(gamma) with gamma = 1 + tol. Candidate violations are verified by evaluating the
+    fitted rational model at each eigenfrequency; poor fits abstain honestly (OUT_OF_SCOPE).
+    """
+    rule_id = "checks.forensics.intergrid_passivity"
+    if not net.is_finite or not net.is_freq_strictly_ascending or net.n_freqs < 11:
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message="Abstained: requires >= 11 finite strictly ascending frequency points.",
+        )
+    if net.n_ports > 6:
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message=(
+                f"Abstained: full-matrix Hamiltonian check supports N <= 6 ports "
+                f"(got {net.n_ports})."
+            ),
+        )
+
+    eff_tol = _DEFAULT_PASSIVITY_TOL.get(artifact_origin, 1e-3) if tol is None else tol
+    gamma = 1.0 + max(eff_tol, 1e-4)
+    try:
+        renorm = renormalize_network(net, z_ref=z_ref_ohm)
+    except (ValueError, np.linalg.LinAlgError) as exc:
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message=f"Abstained: power-wave renormalization failed ({exc}).",
+        )
+
+    freqs = renorm.freq_hz
+    f_lo = float(freqs[0])
+    f_hi = float(freqs[-1])
+    f_span = max(f_hi - f_lo, 1.0)
+    f_norm = (freqs - f_lo) / f_span
+    s_laplace = 1j * f_norm  # normalized s = j*w on w in [0, 1]
+
+    # Subsample very dense sweeps for fast deterministic AAA pole discovery.
+    if freqs.size > 201:
+        sub = np.linspace(0, freqs.size - 1, 201, dtype=int)
+        fn_fit = f_norm[sub]
+        s_fit = renorm.s[sub]
+    else:
+        fn_fit = f_norm
+        s_fit = renorm.s
+    sl_fit = 1j * fn_fit
+
+    # Collect strictly LHP poles from active channels via AAA barycentric fitting
+    # on delay-peeled envelopes (captures sharp inter-grid bumps via Lorentzian tails).
+    n_ports = renorm.n_ports
+    pole_candidates: list[complex] = []
+    flat_channels = 0
+    worst_grid_sigma = float(
+        np.max(np.linalg.svd(renorm.s, compute_uv=False))
+    )
+    pair_energies: list[tuple[float, int, int]] = []
+    for i in range(n_ports):
+        for j in range(n_ports):
+            e_ij = float(np.mean(np.abs(s_fit[:, i, j]) ** 2))
+            if e_ij > 1e-6:
+                pair_energies.append((e_ij, i, j))
+    pair_energies.sort(reverse=True)
+
+    # First check individual channels directly (exact scalar Hamiltonian / SISO peak)
+    # and harvest LHP poles for the coupled MIMO state-space Hamiltonian pencil.
+    siso_violations: list[dict[str, float | str]] = []
+    for _, i, j in pair_energies[:8]:
+        hij = s_fit[:, i, j]
+        # Peel linear delay so low-order AAA focuses poles on resonances/bumps.
+        d_w = 2.0 * math.pi * np.diff(freqs[sub] if freqs.size > 201 else freqs)
+        d_phi = np.angle(hij[1:] * np.conj(hij[:-1]))
+        valid_d = (np.abs(hij[1:]) > 1e-6) & (np.abs(hij[:-1]) > 1e-6) & (d_w > 0.0)
+        if int(np.sum(valid_d)) >= 3:
+            tau_hat = -float(np.median(d_phi[valid_d] / d_w[valid_d]))
+        else:
+            tau_hat = 0.0
+        f_used = freqs[sub] if freqs.size > 201 else freqs
+        env = hij * np.exp(1j * 2.0 * math.pi * f_used * tau_hat)
+        # Check if delay-peeled envelope is essentially constant (pure matched/delay line).
+        env_mean = complex(np.mean(env))
+        if float(np.max(np.abs(env - env_mean))) <= 1e-3 and abs(env_mean) < gamma:
+            flat_channels += 1
+            continue
+        z_fit = np.asarray(1j * fn_fit, dtype=np.complex128)
+        try:
+            zj, fj, wj = aaa_fit(
+                z_fit,
+                env,
+                tol=1e-4,
+                max_order=min(max_order, max(4, fn_fit.size // 3)),
+            )
+            poles = aaa_poles(zj, wj)
+        except Exception:
+            continue
+        # Keep finite poles near the normalized band; flip tiny numerical RHP artifacts?
+        # Never hide genuine RHP poles — only build stable Hamiltonian from LHP poles.
+        env_fit_vals = np.array([], dtype=np.complex128)
+        if zj.size >= 2:
+            from rfauto_contract.checks.aaa import aaa_eval
+
+            env_fit_vals = aaa_eval(z_fit, zj, fj, wj)
+            rel_err_ch = float(
+                np.linalg.norm(env - env_fit_vals) / max(np.linalg.norm(env), 1e-12)
+            )
+        else:
+            rel_err_ch = 1.0
+        lhp_ch = [
+            complex(p)
+            for p in poles
+            if math.isfinite(p.real)
+            and math.isfinite(p.imag)
+            and p.real < -1e-6
+            and -0.05 <= p.imag <= 1.05
+        ]
+        # Build SISO state-space Hamiltonian directly on delay-peeled unitary envelope
+        # (delay exp(-j w tau) is unitary so |S_ij| == |env| everywhere!).
+        if lhp_ch and rel_err_ch <= fit_rel_tol:
+            pole_candidates.extend(lhp_ch)
+            n_p = len(lhp_ch)
+            cauchy = 1.0 / (sl_fit[:, None] - np.asarray(lhp_ch, dtype=np.complex128)[None, :])
+            reg_mat = np.hstack([cauchy, np.ones((sl_fit.size, 1), dtype=np.complex128)])
+            coef, _, _, _ = np.linalg.lstsq(reg_mat, env, rcond=None)
+            res_ch = coef[:n_p]
+            d_ch = coef[n_p]
+            pred_ch = reg_mat @ coef
+            ls_rel = float(np.linalg.norm(env - pred_ch) / max(np.linalg.norm(env), 1e-12))
+            if ls_rel <= fit_rel_tol and abs(d_ch) < gamma - 1e-6:
+                a_siso = np.diag(np.asarray(lhp_ch, dtype=np.complex128))
+                b_siso = np.ones((n_p, 1), dtype=np.complex128)
+                c_siso = res_ch.reshape(1, n_p)
+                d_siso = np.array([[d_ch]], dtype=np.complex128)
+                w_hits = _hamiltonian_imag_freqs(a_siso, b_siso, c_siso, d_siso, gamma)
+                # Confirm actual peak strictly inside interior (0, 1).
+                peak_w = None
+                peak_mag = 0.0
+                for wh in w_hits:
+                    if 0.005 < wh < 0.995:
+                        val = d_ch + np.sum(res_ch / (1j * wh - np.asarray(lhp_ch)))
+                        mag = float(abs(val))
+                        if mag > peak_mag:
+                            peak_mag = mag
+                            peak_w = wh
+                # Also probe midpoints near sharp LHP poles in case eigenvalue sat just above tol.
+                for p in lhp_ch:
+                    if 0.005 < p.imag < 0.995:
+                        val = d_ch + np.sum(res_ch / (1j * p.imag - np.asarray(lhp_ch)))
+                        mag = float(abs(val))
+                        if mag > peak_mag:
+                            peak_mag = mag
+                            peak_w = float(p.imag)
+                if peak_w is not None and peak_mag > gamma + max(2e-3, 1.5 * ls_rel):
+                    f_viol = f_lo + peak_w * f_span
+                    # Reject false positives sitting on a grid point if discrete grid passed.
+                    nearest_dist = float(np.min(np.abs(freqs - f_viol)))
+                    df_med = float(np.median(np.diff(freqs)))
+                    if nearest_dist > 0.02 * df_med or peak_mag > max(
+                        gamma, worst_grid_sigma + 1e-3
+                    ):
+                        siso_violations.append(
+                            {
+                                "pair": f"S{i + 1}{j + 1}",
+                                "freq_hz": float(f_viol),
+                                "sigma_lower_bound": round(peak_mag, 6),
+                                "fit_rel_err": round(ls_rel, 6),
+                            }
+                        )
+
+    # Deduplicate shared poles (cluster within 1e-3) for coupled MIMO Hamiltonian pencil.
+    unique_poles: list[complex] = []
+    for p in sorted(pole_candidates, key=lambda c: (round(c.imag, 4), round(c.real, 4))):
+        if not any(abs(p - q) < 1e-3 for q in unique_poles):
+            unique_poles.append(p)
+    unique_poles = unique_poles[: min(len(unique_poles), max_order)]
+
+    mimo_peak_sigma = 0.0
+    mimo_peak_freq: float | None = None
+    mimo_fit_rel: float | None = None
+    mimo_w_hits: list[float] = []
+    if unique_poles:
+        p_arr = np.asarray(unique_poles, dtype=np.complex128)
+        n_m = p_arr.size
+        cauchy_m = 1.0 / (s_laplace[:, None] - p_arr[None, :])
+        phi = np.hstack([cauchy_m, np.ones((s_laplace.size, 1), dtype=np.complex128)])
+        # Check conditioning honestly before trusting the coupled fit.
+        if float(np.linalg.cond(phi)) < 1e9:
+            y_flat = renorm.s.reshape(s_laplace.size, n_ports * n_ports)
+            coef_m, _, _, _ = np.linalg.lstsq(phi, y_flat, rcond=None)
+            pred_m = phi @ coef_m
+            rel_m = float(
+                np.linalg.norm(y_flat - pred_m) / max(np.linalg.norm(y_flat), 1e-12)
+            )
+            mimo_fit_rel = rel_m
+            if rel_m <= min(fit_rel_tol, 0.015):
+                r_mats = coef_m[:n_m, :].reshape(n_m, n_ports, n_ports)
+                d_mat = coef_m[n_m, :].reshape(n_ports, n_ports)
+                d_sv = float(np.max(np.linalg.svd(d_mat, compute_uv=False)))
+                if d_sv < gamma - 1e-6:
+                    # Build complex state-space realization (A, B, C, D) of size n_m * n_ports.
+                    eye_p = np.eye(n_ports, dtype=np.complex128)
+                    a_m = np.kron(np.diag(p_arr), eye_p)
+                    b_m = np.vstack([eye_p for _ in range(n_m)])
+                    c_m = np.hstack([r_mats[k] for k in range(n_m)])
+                    mimo_w_hits = [
+                        w
+                        for w in _hamiltonian_imag_freqs(a_m, b_m, c_m, d_mat, gamma)
+                        if 0.005 < w < 0.995
+                    ]
+                    probe_ws = list(mimo_w_hits) + [
+                        float(p.imag) for p in unique_poles if 0.005 < p.imag < 0.995
+                    ]
+                    for w_cand in probe_ws:
+                        g_val = d_mat + np.sum(
+                            r_mats / (1j * w_cand - p_arr)[:, None, None], axis=0
+                        )
+                        sig = float(np.max(np.linalg.svd(g_val, compute_uv=False)))
+                        if sig > mimo_peak_sigma:
+                            mimo_peak_sigma = sig
+                            mimo_peak_freq = float(f_lo + w_cand * f_span)
+
+    if siso_violations:
+        siso_violations.sort(key=lambda d: float(d["sigma_lower_bound"]), reverse=True)
+        top = siso_violations[0]
+        peak_s = float(top["sigma_lower_bound"])
+        f_v = float(top["freq_hz"])
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.FAIL,
+            measured=peak_s,
+            limit=gamma,
+            margin=gamma - peak_s,
+            units="sigma_max",
+            worst_freq_hz=f_v,
+            assumptions_checked=[
+                "device.passive == True",
+                f"artifact_origin == {artifact_origin}",
+                "hamiltonian_imag_axis_pencil",
+            ],
+            provenance=(
+                "Boyd-Balakrishnan-Kabamba (1989) Hamiltonian pencil imaginary-axis test "
+                "on AAA/Loewner rational fit (read-only; no passivity enforcement)."
+            ),
+            message=(
+                f"Inter-grid passivity violation detected on {top['pair']} near "
+                f"{f_v/1e9:.4g} GHz: rational peak |{top['pair']}|={peak_s:.5f} > "
+                f"{gamma:.5f} (discrete grid max={worst_grid_sigma:.5f})."
+            ),
+            remediation_hint=(
+                "Refine the frequency sweep around the flagged inter-grid frequency. "
+                "Do NOT silently enforce passivity to mask uncaptured gain spikes."
+            ),
+            details={
+                "method": "hamiltonian_aaa_rational",
+                "grid_max_sigma": round(worst_grid_sigma, 6),
+                "siso_violations": siso_violations,
+                "mimo_fit_rel_err": round(mimo_fit_rel, 6) if mimo_fit_rel is not None else None,
+                "hamiltonian_hits_count": len(mimo_w_hits),
+                "poles_used": len(unique_poles),
+            },
+        )
+
+    mimo_margin_gate = gamma + max(2e-3, 1.5 * (mimo_fit_rel or 0.0))
+    if mimo_peak_freq is not None and mimo_peak_sigma > mimo_margin_gate:
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.FAIL,
+            measured=mimo_peak_sigma,
+            limit=gamma,
+            margin=gamma - mimo_peak_sigma,
+            units="sigma_max",
+            worst_freq_hz=mimo_peak_freq,
+            assumptions_checked=[
+                "device.passive == True",
+                f"artifact_origin == {artifact_origin}",
+                "mimo_hamiltonian_imag_axis_pencil",
+            ],
+            provenance=(
+                "Boyd-Balakrishnan-Kabamba (1989) coupled MIMO Hamiltonian pencil test "
+                "on shared-pole rational state-space (read-only)."
+            ),
+            message=(
+                f"Inter-grid coupled passivity violation detected near "
+                f"{mimo_peak_freq/1e9:.4g} GHz: sigma_max={mimo_peak_sigma:.5f} > "
+                f"{gamma:.5f} (discrete grid max={worst_grid_sigma:.5f})."
+            ),
+            remediation_hint=(
+                "Refine frequency samples around the flagged frequency and inspect port/mesh "
+                "convergence. Never apply silent passivity enforcement."
+            ),
+            details={
+                "method": "hamiltonian_mimo_shared_pole",
+                "grid_max_sigma": round(worst_grid_sigma, 6),
+                "mimo_fit_rel_err": round(mimo_fit_rel, 6) if mimo_fit_rel is not None else None,
+                "hamiltonian_hits_count": len(mimo_w_hits),
+                "poles_used": len(unique_poles),
+            },
+        )
+
+    if not pole_candidates:
+        if flat_channels > 0 and worst_grid_sigma < gamma:
+            return CheckResult(
+                rule_id=rule_id,
+                category="forensics",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.PASS,
+                measured=round(worst_grid_sigma, 6),
+                limit=gamma,
+                margin=round(gamma - worst_grid_sigma, 6),
+                units="sigma_max",
+                provenance=(
+                    "Boyd-Balakrishnan-Kabamba (1989) Hamiltonian pencil check "
+                    "(constant delay-peeled envelope; zero poles required)."
+                ),
+                message=(
+                    f"Inter-grid passivity PASS: constant delay-peeled envelope "
+                    f"({flat_channels} channel(s)), max sigma={worst_grid_sigma:.5f} < "
+                    f"{gamma:.5f}."
+                ),
+                details={
+                    "method": "hamiltonian_constant_envelope",
+                    "grid_max_sigma": round(worst_grid_sigma, 6),
+                    "flat_channels": flat_channels,
+                    "poles_used": 0,
+                },
+            )
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message=(
+                "Abstained: could not construct a well-conditioned strictly stable rational "
+                "model for inter-grid Hamiltonian passivity verification."
+            ),
+            details={
+                "method": "hamiltonian_aaa_rational",
+                "grid_max_sigma": round(worst_grid_sigma, 6),
+                "poles_used": 0,
+            },
+        )
+
+    eff_measured = max(worst_grid_sigma, mimo_peak_sigma)
+    return CheckResult(
+        rule_id=rule_id,
+        category="forensics",
+        tier=VerdictTier.CONDITIONAL_BOUND,
+        status=CheckStatus.PASS,
+        measured=round(eff_measured, 6),
+        limit=gamma,
+        margin=round(gamma - eff_measured, 6),
+        units="sigma_max",
+        provenance=(
+            "Boyd-Balakrishnan-Kabamba (1989) Hamiltonian pencil imaginary-axis test "
+            "on AAA/Loewner rational fit (read-only)."
+        ),
+        message=(
+            f"Inter-grid passivity PASS: no Hamiltonian imaginary-axis crossing above "
+            f"{gamma:.5f} (poles={len(unique_poles)}, max sigma={eff_measured:.5f})."
+        ),
+        details={
+            "method": "hamiltonian_aaa_rational",
+            "grid_max_sigma": round(worst_grid_sigma, 6),
+            "mimo_fit_rel_err": round(mimo_fit_rel, 6) if mimo_fit_rel is not None else None,
+            "hamiltonian_hits_count": len(mimo_w_hits),
+            "poles_used": len(unique_poles),
+        },
+    )
+
+
+def check_bosma_noise_consistency(
+    net: NetworkData,
+    *,
+    is_passive: bool = True,
+    tol_db: float = 0.5,
+) -> CheckResult:
+    """Verify Bosma passive-noise thermal-equilibrium consistency when NoiseData pairs with S.
+
+    For a passive 2-port in thermal equilibrium at T0, F(Gamma_s) = 1 / G_a(Gamma_s)
+    (Bosma 1967; Hillbrand & Russer 1976). Therefore, at every overlapping frequency,
+    Fmin_lin >= 1 / G_a_max (lower bound for any passive device at T >= T0), and for
+    equilibrium devices Fmin_lin ~ 1 / G_a_max.
+    """
+    rule_id = "checks.forensics.bosma_noise_consistency"
+    if net.noise is None:
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message="Abstained: network carries no NoiseData block.",
+        )
+    if net.n_ports != 2 or not net.is_finite:
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message="Abstained: Bosma consistency requires a finite 2-port network.",
+        )
+    nf = net.noise
+    nf_issues = nf.integrity_issues()
+    if nf_issues:
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.FAIL,
+            message=(
+                "Bosma check aborted: noise block fails PSD/integrity "
+                f"({'; '.join(nf_issues)})."
+            ),
+            details={"noise_integrity_issues": nf_issues},
+        )
+    if not is_passive:
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message="Abstained: Bosma equilibrium equality applies to passive 2-ports only.",
+        )
+
+    f_lo, f_hi = float(net.freq_hz[0]), float(net.freq_hz[-1])
+    overlap = (nf.freq_hz >= f_lo) & (nf.freq_hz <= f_hi)
+    if not bool(np.any(overlap)):
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message="Abstained: noise frequencies do not overlap S-parameter sweep.",
+        )
+
+    f_ov = nf.freq_hz[overlap]
+    nfmin_ov = nf.nfmin_db[overlap]
+    # Interpolate S-parameters at noise frequencies and compute maximum available power gain G_a.
+    s_ov = np.empty((f_ov.size, 2, 2), dtype=np.complex128)
+    for r in range(2):
+        for c in range(2):
+            s_ov[:, r, c] = np.interp(f_ov, net.freq_hz, net.s[:, r, c].real) + 1j * np.interp(
+                f_ov, net.freq_hz, net.s[:, r, c].imag
+            )
+    s11, s12, s21, s22 = s_ov[:, 0, 0], s_ov[:, 0, 1], s_ov[:, 1, 0], s_ov[:, 1, 1]
+    delta = s11 * s22 - s12 * s21
+    num_k = 1.0 - np.abs(s11) ** 2 - np.abs(s22) ** 2 + np.abs(delta) ** 2
+    den_k = 2.0 * np.maximum(np.abs(s12 * s21), 1e-15)
+    k_val = num_k / den_k
+    # For a passive 2-port with |S21| > 0, MAG = |S21/S12| * (K - sqrt(K^2 - 1)).
+    s21_mag = np.abs(s21)
+    s12_mag = np.abs(s12)
+    valid = (s21_mag > 1e-6) & (s12_mag > 1e-6) & (k_val >= 1.0 - 1e-9)
+    if not bool(np.any(valid)):
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message="Abstained: S-parameter points lack valid passive MAG for Bosma comparison.",
+        )
+
+    k_v = np.maximum(k_val[valid], 1.0)
+    mag_lin = (s21_mag[valid] / s12_mag[valid]) * (k_v - np.sqrt(np.maximum(k_v * k_v - 1.0, 0.0)))
+    mag_lin = np.clip(mag_lin, 1e-12, 1.0 + 1e-3)
+    bosma_fmin_db = -10.0 * np.log10(mag_lin)
+    meas_fmin_db = nfmin_ov[valid]
+    diff_db = meas_fmin_db - bosma_fmin_db
+    # Passive device at T >= T0 cannot have NFmin strictly below -10*log10(MAG) - tol_db.
+    min_diff = float(np.min(diff_db))
+    worst_abs_diff = float(np.max(np.abs(diff_db)))
+    idx_bad = int(np.argmin(diff_db))
+    worst_freq = float(f_ov[valid][idx_bad])
+
+    if min_diff < -tol_db:
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.FAIL,
+            measured=round(float(meas_fmin_db[idx_bad]), 4),
+            limit=round(float(bosma_fmin_db[idx_bad]), 4),
+            margin=round(min_diff, 4),
+            units="dB",
+            worst_freq_hz=worst_freq,
+            provenance="Bosma (1967) passive noise-wave theorem: NFmin >= -10*log10(MAG) at T0.",
+            message=(
+                f"Bosma passive-noise violation at {worst_freq/1e9:.4g} GHz: "
+                f"NFmin={float(meas_fmin_db[idx_bad]):.2f} dB < "
+                f"loss-implied floor {float(bosma_fmin_db[idx_bad]):.2f} dB."
+            ),
+            details={
+                "min_diff_db": round(min_diff, 4),
+                "max_abs_diff_db": round(worst_abs_diff, 4),
+                "tol_db": tol_db,
+            },
+        )
+
+    status = CheckStatus.PASS if worst_abs_diff <= tol_db else CheckStatus.WARN
+    return CheckResult(
+        rule_id=rule_id,
+        category="forensics",
+        tier=VerdictTier.CONDITIONAL_BOUND,
+        status=status,
+        measured=round(worst_abs_diff, 4),
+        limit=tol_db,
+        margin=round(tol_db - worst_abs_diff, 4),
+        units="dB",
+        worst_freq_hz=worst_freq,
+        provenance="Bosma (1967) passive noise-wave theorem: NFmin = -10*log10(MAG) at T0.",
+        message=(
+            f"Bosma passive-noise consistency {'PASS' if status == CheckStatus.PASS else 'WARN'}: "
+            f"max|NFmin - IL_avail|={worst_abs_diff:.3f} dB (tol={tol_db:.2f} dB)."
+        ),
+        details={
+            "min_diff_db": round(min_diff, 4),
+            "max_abs_diff_db": round(worst_abs_diff, 4),
+            "tol_db": tol_db,
+        },
+    )
+
+
 class ForensicsCheck:
     """Run integrity, sampling guard, passivity, and reciprocity honoring origin tolerances."""
 
@@ -850,14 +1444,21 @@ class ForensicsCheck:
 
         if spec.forensics.check_passivity:
             if spec.device.passive:
-                results.append(
-                    check_passivity(
-                        nominal,
-                        tol=spec.forensics.passivity_tol,
-                        artifact_origin=origin,
-                        measured_mask=measured_mask,
-                    )
+                r_pas = check_passivity(
+                    nominal,
+                    tol=spec.forensics.passivity_tol,
+                    artifact_origin=origin,
+                    measured_mask=measured_mask,
                 )
+                results.append(r_pas)
+                if r_pas.status == CheckStatus.PASS and measured_mask is None:
+                    results.append(
+                        check_intergrid_passivity(
+                            nominal,
+                            tol=spec.forensics.passivity_tol,
+                            artifact_origin=origin,
+                        )
+                    )
             else:
                 results.append(
                     CheckResult(

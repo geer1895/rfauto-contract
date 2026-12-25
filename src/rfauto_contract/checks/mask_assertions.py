@@ -7,6 +7,7 @@ import math
 import numpy as np
 import numpy.typing as npt
 
+from rfauto_contract.checks.metrics import MetricRegistry, create_default_metric_registry
 from rfauto_contract.core.enums import CheckStatus, ComparisonOp, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec, NetworkData, SpecRuleConfig
 from rfauto_contract.core.renorm import needs_renormalization, renormalize_network
@@ -65,6 +66,17 @@ def compute_mixed_mode_s(
     return np.asarray(m_mat @ s_ord @ m_mat.T, dtype=np.complex128)
 
 
+_DEFAULT_METRIC_REGISTRY: MetricRegistry | None = None
+
+
+def _get_default_metric_registry() -> MetricRegistry:
+    """Return process-wide cached default MetricRegistry (read-only built-ins)."""
+    global _DEFAULT_METRIC_REGISTRY
+    if _DEFAULT_METRIC_REGISTRY is None:
+        _DEFAULT_METRIC_REGISTRY = create_default_metric_registry()
+    return _DEFAULT_METRIC_REGISTRY
+
+
 def _evaluate_metric(
     net: NetworkData,
     rule: SpecRuleConfig,
@@ -72,10 +84,8 @@ def _evaluate_metric(
     *,
     differential_pairs: list[tuple[int, int]] | None = None,
 ) -> tuple[npt.NDArray[np.float64], float, str]:
-    """Delegate metric evaluation to the modular plugin-based MetricRegistry."""
-    from rfauto_contract.checks.metrics import create_default_metric_registry
-
-    return create_default_metric_registry().evaluate(
+    """Delegate metric evaluation to the cached plugin-based MetricRegistry."""
+    return _get_default_metric_registry().evaluate(
         net, rule, mask, differential_pairs=differential_pairs
     )
 
@@ -211,13 +221,51 @@ class MaskAssertionsCheck:
         *,
         secondary: NetworkData | None = None,
         corners: list[NetworkData] | None = None,
+        z_ref_ohm: float = 50.0,
     ) -> list[CheckResult]:
         _ = (secondary, corners)
         if nominal is None or not spec.specs:
             return []
-        return [
-            evaluate_spec_rule(
-                nominal, rule, differential_pairs=spec.device.differential_pairs
+        # Renormalize ONCE across the entire contract instead of once per spec rule.
+        eff_net = nominal
+        renorm_note: dict[str, object] = {
+            "renorm_applied": False,
+            "renorm_z_ref_ohm": float(z_ref_ohm),
+        }
+        if nominal.is_finite and needs_renormalization(nominal.z0_matrix(), z_ref_ohm):
+            try:
+                eff_net = renormalize_network(nominal, z_ref=z_ref_ohm)
+                renorm_note = {
+                    "renorm_applied": True,
+                    "renorm_z_ref_ohm": float(z_ref_ohm),
+                    "renorm_provenance": "kurokawa_frickey_1994_power_wave",
+                }
+            except (ValueError, np.linalg.LinAlgError) as exc:
+                return [
+                    CheckResult(
+                        rule_id=rule.id,
+                        category="spec",
+                        tier=VerdictTier.SPEC_ASSERTION,
+                        status=CheckStatus.OUT_OF_SCOPE,
+                        message=(
+                            f"Abstained: power-wave renormalization to {z_ref_ohm:g} Ohm "
+                            f"failed ({exc})."
+                        ),
+                        details=renorm_note,
+                    )
+                    for rule in spec.specs
+                ]
+        out: list[CheckResult] = []
+        for rule in spec.specs:
+            res = evaluate_spec_rule(
+                eff_net,
+                rule,
+                differential_pairs=spec.device.differential_pairs,
+                z_ref_ohm=z_ref_ohm,
             )
-            for rule in spec.specs
-        ]
+            if renorm_note["renorm_applied"] and not res.details.get("renorm_applied"):
+                merged = dict(res.details)
+                merged.update(renorm_note)
+                res = res.model_copy(update={"details": merged})
+            out.append(res)
+        return out

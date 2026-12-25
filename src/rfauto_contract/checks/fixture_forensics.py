@@ -27,8 +27,22 @@ def check_fixture_2x_thru(
     half_tdr_tol_ohm: float = 5.0,
     z_ref_ohm: float = 50.0,
     eps_eff: float | None = None,
+    differential_pairs: list[tuple[int, int]] | None = None,
+    scd21_limit_db: float = -25.0,
 ) -> CheckResult:
-    """Audit an IEEE Std 370 2x-Thru calibration fixture for quality and symmetry."""
+    """Audit an IEEE Std 370 2x-Thru fixture (2-port single-ended or 4-port differential)."""
+    if net.n_ports == 4:
+        return _check_fixture_2x_thru_diff_4p(
+            net,
+            passivity_tol=passivity_tol,
+            reciprocity_tol=reciprocity_tol,
+            symmetry_tol=symmetry_tol,
+            half_tdr_tol_ohm=half_tdr_tol_ohm,
+            z_ref_ohm=z_ref_ohm,
+            eps_eff=eps_eff,
+            differential_pairs=differential_pairs or [(1, 2), (3, 4)],
+            scd21_limit_db=scd21_limit_db,
+        )
     if net.n_ports != 2:
         return CheckResult(
             rule_id="checks.fixture.2x_thru",
@@ -36,7 +50,8 @@ def check_fixture_2x_thru(
             tier=VerdictTier.CONDITIONAL_BOUND,
             status=CheckStatus.OUT_OF_SCOPE,
             message=(
-                f"Abstained: IEEE Std 370 2x-Thru requires a 2-port network (got {net.n_ports})."
+                "Abstained: IEEE Std 370 2x-Thru requires a 2-port single-ended or "
+                f"4-port differential network (got {net.n_ports})."
             ),
         )
     if not net.is_finite or not net.is_freq_strictly_ascending or net.n_freqs < 8:
@@ -478,6 +493,230 @@ def check_fixture_4n(
             "intra_pair_skew_ps": round(skew_ps, 4),
             "passivity_status": r_pas.status.value,
             "reciprocity_status": r_rec.status.value,
+            "issues": issues,
+        },
+    )
+
+
+def _check_fixture_2x_thru_diff_4p(
+    net: NetworkData,
+    *,
+    passivity_tol: float,
+    reciprocity_tol: float,
+    symmetry_tol: float,
+    half_tdr_tol_ohm: float,
+    z_ref_ohm: float,
+    eps_eff: float | None,
+    differential_pairs: list[tuple[int, int]],
+    scd21_limit_db: float,
+) -> CheckResult:
+    """Audit a 4-port differential IEEE Std 370 2x-Thru fixture via DD/CC/CD blocks."""
+    from rfauto_contract.checks.mask_assertions import compute_mixed_mode_s
+
+    if not net.is_finite or not net.is_freq_strictly_ascending or net.n_freqs < 8:
+        return CheckResult(
+            rule_id="checks.fixture.2x_thru",
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message="Abstained: requires >= 8 finite strictly ascending frequency points.",
+        )
+    ren = renormalize_network(net, z_ref=z_ref_ohm)
+    s_mm = compute_mixed_mode_s(ren.s, differential_pairs)
+    z0_2p = np.full(2, complex(z_ref_ohm, 0.0), dtype=np.complex128)
+    dd_net = NetworkData(freq_hz=ren.freq_hz, s=s_mm[:, :2, :2], z0=z0_2p, name="dd_2x_thru")
+    cc_net = NetworkData(freq_hz=ren.freq_hz, s=s_mm[:, 2:, 2:], z0=z0_2p, name="cc_2x_thru")
+    r_dd = check_fixture_2x_thru(
+        dd_net,
+        passivity_tol=passivity_tol,
+        reciprocity_tol=reciprocity_tol,
+        symmetry_tol=symmetry_tol,
+        half_tdr_tol_ohm=half_tdr_tol_ohm,
+        z_ref_ohm=z_ref_ohm,
+        eps_eff=eps_eff,
+    )
+    r_cc = check_fixture_2x_thru(
+        cc_net,
+        passivity_tol=passivity_tol,
+        reciprocity_tol=reciprocity_tol,
+        symmetry_tol=symmetry_tol,
+        half_tdr_tol_ohm=half_tdr_tol_ohm,
+        z_ref_ohm=z_ref_ohm,
+        eps_eff=eps_eff,
+    )
+    scd21_db = 20.0 * np.log10(np.maximum(np.abs(s_mm[:, 3, 0]), 1e-15))
+    max_scd21_db = float(np.max(scd21_db))
+    issues: list[str] = []
+    if r_dd.status != CheckStatus.PASS:
+        issues.append(f"DD: {r_dd.details.get('classification', r_dd.status.value)}")
+    if r_cc.status != CheckStatus.PASS:
+        issues.append(f"CC: {r_cc.details.get('classification', r_cc.status.value)}")
+    if max_scd21_db > scd21_limit_db:
+        issues.append(f"mode conversion max|SCD21|={max_scd21_db:.2f} dB > {scd21_limit_db:.2f} dB")
+
+    has_hard = r_dd.tier == VerdictTier.HARD_VIOLATION and r_dd.status == CheckStatus.FAIL
+    has_hard = has_hard or (
+        r_cc.tier == VerdictTier.HARD_VIOLATION and r_cc.status == CheckStatus.FAIL
+    )
+    status = (
+        CheckStatus.PASS
+        if not issues
+        else (CheckStatus.FAIL if has_hard else CheckStatus.WARN)
+    )
+    classification = (
+        "CLEAN"
+        if not issues
+        else ("FIXTURE_HARD_VIOLATION" if has_hard else "FIXTURE_DIFF_DEGRADED")
+    )
+    worst_sym = max(float(r_dd.measured or 0.0), float(r_cc.measured or 0.0))
+    return CheckResult(
+        rule_id="checks.fixture.2x_thru",
+        category="forensics",
+        tier=VerdictTier.HARD_VIOLATION if has_hard else VerdictTier.CONDITIONAL_BOUND,
+        status=status,
+        measured=round(worst_sym, 6),
+        limit=symmetry_tol,
+        margin=round(symmetry_tol - worst_sym, 6),
+        units="|S11-S22|",
+        provenance="IEEE Std 370-2020 4-port differential 2x-Thru forensics (DD/CC/CD).",
+        message=(
+            f"IEEE 370 4P diff 2x-Thru [{classification}]: "
+            f"DD={r_dd.details.get('classification')}, CC={r_cc.details.get('classification')}, "
+            f"max|SCD21|={max_scd21_db:.2f} dB."
+            + (f" Issues: {'; '.join(issues)}." if issues else "")
+        ),
+        details={
+            "classification": classification,
+            "mode": "4p_differential",
+            "differential_pairs": [list(p) for p in differential_pairs],
+            "dd_result": r_dd.details,
+            "cc_result": r_cc.details,
+            "max_scd21_db": round(max_scd21_db, 4),
+            "scd21_limit_db": scd21_limit_db,
+            "issues": issues,
+        },
+    )
+
+
+def check_trl_kit(
+    thru_net: NetworkData,
+    reflect_net: NetworkData,
+    line_net: NetworkData,
+    *,
+    singularity_margin_deg: float = 20.0,
+    min_reflect_mag: float = 0.80,
+    max_thru_il_db: float = 3.0,
+    z_ref_ohm: float = 50.0,
+) -> CheckResult:
+    """Audit a 3-standard TRL calibration kit (Thru, Reflect, Line) read-only.
+
+    Checks passivity/reciprocity on all standards, Thru loss/match, Reflect magnitude,
+    and Line electrical-length phase singularity proximity to 0/180 deg (Engen & Hoer 1979).
+    """
+    rule_id = "checks.fixture.trl_kit"
+    for label, net in (("thru", thru_net), ("reflect", reflect_net), ("line", line_net)):
+        if not net.is_finite or not net.is_freq_strictly_ascending or net.n_freqs < 2:
+            return CheckResult(
+                rule_id=rule_id,
+                category="forensics",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.OUT_OF_SCOPE,
+                message=f"Abstained: TRL {label} standard lacks valid finite ascending sweep.",
+            )
+    if thru_net.n_ports != 2 or line_net.n_ports != 2:
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message="Abstained: TRL Thru and Line standards must be 2-port networks.",
+        )
+
+    ren_t = renormalize_network(thru_net, z_ref=z_ref_ohm)
+    ren_r = renormalize_network(reflect_net, z_ref=z_ref_ohm)
+    ren_l = renormalize_network(line_net, z_ref=z_ref_ohm)
+
+    issues: list[str] = []
+    has_hard = False
+    for label, net in (("thru", ren_t), ("reflect", ren_r), ("line", ren_l)):
+        rp = check_passivity(net, artifact_origin="vna_measurement", z_ref_ohm=z_ref_ohm)
+        if rp.status == CheckStatus.FAIL:
+            has_hard = True
+            issues.append(f"{label} passivity fail (sigma_max={rp.measured:.4f})")
+        if net.n_ports >= 2:
+            rr = check_reciprocity(net, artifact_origin="vna_measurement", z_ref_ohm=z_ref_ohm)
+            if rr.status == CheckStatus.FAIL:
+                issues.append(f"{label} reciprocity fail (max|S-S^T|={rr.measured:.4f})")
+
+    # Thru loss check
+    thru_il_db = float(-np.min(20.0 * np.log10(np.maximum(np.abs(ren_t.s[:, 1, 0]), 1e-15))))
+    if thru_il_db > max_thru_il_db:
+        issues.append(f"thru max IL={thru_il_db:.2f} dB > {max_thru_il_db:.2f} dB")
+
+    # Reflect strength check
+    refl_mag = np.abs(ren_r.s[:, 0, 0])
+    min_refl = float(np.min(refl_mag))
+    if min_refl < min_reflect_mag:
+        issues.append(f"reflect min|S11|={min_refl:.3f} < {min_reflect_mag:.2f}")
+
+    # Line electrical-length phase relative to Thru (modulo 180 deg)
+    # Match line phase onto Thru frequency grid if grids differ slightly.
+    l_s21 = ren_l.s[:, 1, 0]
+    t_s21_on_l = np.interp(ren_l.freq_hz, ren_t.freq_hz, ren_t.s[:, 1, 0].real) + 1j * np.interp(
+        ren_l.freq_hz, ren_t.freq_hz, ren_t.s[:, 1, 0].imag
+    )
+    rel_phase_rad = np.unwrap(np.angle(l_s21 * np.conj(t_s21_on_l)))
+    phase_mod_deg = np.abs(np.degrees(rel_phase_rad)) % 180.0
+    dist_sing_deg = np.minimum(phase_mod_deg, 180.0 - phase_mod_deg)
+    min_dist_idx = int(np.argmin(dist_sing_deg))
+    min_dist_deg = float(dist_sing_deg[min_dist_idx])
+    singular_pts = int(np.sum(dist_sing_deg < singularity_margin_deg))
+    if singular_pts > 0:
+        issues.append(
+            f"TRL line near 0/180 deg singularity at {singular_pts}/{ren_l.n_freqs} pt(s) "
+            f"(min margin={min_dist_deg:.1f} deg at {ren_l.freq_hz[min_dist_idx]/1e9:.4g} GHz)"
+        )
+
+    classification = (
+        "CLEAN"
+        if not issues
+        else (
+            "TRL_STANDARD_NON_PASSIVE"
+            if has_hard
+            else ("TRL_PHASE_SINGULARITY" if singular_pts > 0 else "TRL_KIT_DEGRADED")
+        )
+    )
+    status = (
+        CheckStatus.PASS
+        if not issues
+        else (CheckStatus.FAIL if has_hard else CheckStatus.WARN)
+    )
+    return CheckResult(
+        rule_id=rule_id,
+        category="forensics",
+        tier=VerdictTier.HARD_VIOLATION if has_hard else VerdictTier.CONDITIONAL_BOUND,
+        status=status,
+        measured=round(min_dist_deg, 3),
+        limit=singularity_margin_deg,
+        margin=round(min_dist_deg - singularity_margin_deg, 3),
+        units="deg",
+        worst_freq_hz=float(ren_l.freq_hz[min_dist_idx]),
+        provenance=(
+            "Engen & Hoer (1979) TRL calibration kit phase-singularity & standard forensics."
+        ),
+        message=(
+            f"TRL kit [{classification}]: min_phase_margin={min_dist_deg:.1f} deg, "
+            f"singular_pts={singular_pts}, thru_max_IL={thru_il_db:.2f} dB, "
+            f"reflect_min|S11|={min_refl:.3f}."
+            + (f" Issues: {'; '.join(issues)}." if issues else "")
+        ),
+        details={
+            "classification": classification,
+            "min_phase_margin_deg": round(min_dist_deg, 3),
+            "singular_points": singular_pts,
+            "singularity_margin_deg": singularity_margin_deg,
+            "thru_max_il_db": round(thru_il_db, 4),
+            "reflect_min_mag": round(min_refl, 4),
             "issues": issues,
         },
     )

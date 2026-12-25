@@ -59,7 +59,8 @@ def aaa_fit(
         denom = zr[:, np.newaxis] - zj[np.newaxis, :]
         denom = np.where(np.abs(denom) > 1e-30, denom, 1e-30)
         loewner = (fr[:, np.newaxis] - fj[np.newaxis, :]) / denom
-        _, _, vh = np.linalg.svd(loewner, full_matrices=True)
+        use_full = loewner.shape[0] < loewner.shape[1]
+        _, _, vh = np.linalg.svd(loewner, full_matrices=use_full)
         wj = vh[-1, :].conj()
 
         # Evaluate current rational model on remaining points.

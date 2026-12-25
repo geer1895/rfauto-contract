@@ -64,6 +64,21 @@ def summarize_root_causes(report: ContractReport) -> list[dict[str, Any]]:
                 }
             )
 
+    r_ig = by_id.get("checks.forensics.intergrid_passivity")
+    if r_ig is not None and r_ig.status == CheckStatus.FAIL:
+        causes.append(
+            {
+                "code": "HAMILTONIAN_INTERGRID_VIOLATION",
+                "severity": "high",
+                "summary": "Passivity violation detected strictly between frequency samples.",
+                "evidence": r_ig.message,
+                "next_actions": [
+                    "Refine the frequency sweep around the flagged inter-grid frequency.",
+                    "Do NOT silently apply passivity enforcement to hide resonant gain spikes.",
+                ],
+            }
+        )
+
     r_cau = by_id.get("checks.causality")
     r_tdr = by_id.get("checks.tdr")
     if r_cau is not None and r_cau.status == CheckStatus.OUT_OF_SCOPE:

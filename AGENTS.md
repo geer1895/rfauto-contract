@@ -1,13 +1,16 @@
 # `AGENTS.md` — Rapid-Start Handbook for AI Coding Agents
 
-Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` forensic judge (`rfauto-contract`, CLI alias `rf-contract`, `v1.2.0`). Part of the decoupled **RFAuto** ecosystem; 100% standalone.
+Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` forensic judge (`rfauto-contract`, CLI alias `rf-contract`, `v1.3.0`). Part of the decoupled **RFAuto** ecosystem; 100% standalone.
 
 ## Task → Command Decision Table
 
 | Task | Exact Command |
 | :--- | :--- |
 | Instant health check on any `.sNp` / `.ts` / `.cti` / `.mdf` file (no YAML needed) | `rfauto-contract diagnose <file> --origin vna_measurement --eps-eff 3.48 --stability --json` |
-| Deterministic 8-fault physics injector + ground-truth manifest | `rfauto-contract inject-fault <in.sNp> --fault non_passive --out rf_reports/fault.s2p --manifest rf_reports/manifest.json --json` |
+| Deterministic 9-fault physics injector + ground-truth manifest | `rfauto-contract inject-fault <in.sNp> --fault intergrid_non_passive --out rf_reports/fault.s2p --manifest rf_reports/manifest.json --json` |
+| Read-only filter forensics (poles/zeros, `Q_u`, T-10 gated Cameron `N+2`) | `rfauto-contract filter-audit <filter.s2p> --json` |
+| Audit 12-term VNA error box coefficients (JSON) | `rfauto-contract vna-12term <error_terms.json> --json` |
+| Audit 3-standard TRL calibration kit (Thru/Reflect/Line) | `rfauto-contract trl-kit <thru.s2p> <reflect.s1p> <line.s2p> --json` |
 | 2-port stability (`K`/`B1`/`mu1`/`mu2`/circles/`MAG`/`MSG`) & N-port passivity check | `rfauto-contract stability <file.sNp> --json` |
 | TDR impedance profile & mm-precision discontinuity localization | `rfauto-contract tdr <file.sNp> --eps-eff 3.48 --json` |
 | Stateless low-latency batch verifier (zero disk cache) | `rfauto-contract batch-verify <files...> --eps-eff 3.48 --stability --json` |
@@ -26,7 +29,7 @@ Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Tou
 | Mixer spurious planning (interval arithmetic) | `rfauto-contract spurious --f-rf-min-ghz 2.4 --f-rf-max-ghz 2.5 --f-if-min-ghz 0.4 --f-if-max-ghz 0.45 --json` |
 | Referee self-test (6 positive/negative physics controls) | `rfauto-contract self-test` |
 
-Other utilities: `rfauto-contract rules --json` (`40` bounds = `6` `.sNp` data-driven + `34` analytical pre-flight, `27` metrics), `rfauto-contract schema --kind contract|budget --out schema.json`, `rfauto-contract lock <file.yaml>`, `rfauto-contract validate-suite benchmarks/suite_v1 --strict`, `rfauto-contract version`.
+Other utilities: `rfauto-contract rules --json` (`40` bounds = `6` `.sNp` data-driven + `34` analytical pre-flight, `29` metrics), `rfauto-contract schema --kind contract|budget --out schema.json`, `rfauto-contract lock <file.yaml>`, `rfauto-contract validate-suite benchmarks/suite_v1 --strict`, `rfauto-contract version`.
 
 ## Exit Code Contract
 
@@ -55,15 +58,15 @@ from rfauto_contract.integrations.mcp_server import (
 )
 ```
 
-## Optional Read-Only MCP Server (16 Tools + 2 Resources)
+## Optional Read-Only MCP Server (17 Tools + 2 Resources)
 
-Install with `pip install -e ".[mcp]"` (GitHub-only, no PyPI; or `git+https://github.com/geer1895/rfauto-contract.git@v1.2.0`), then run via stdio:
+Install with `pip install -e ".[mcp]"` (GitHub-only, no PyPI; or `git+https://github.com/geer1895/rfauto-contract.git@v1.3.0`), then run via stdio:
 
 ```bash
 python -c "from rfauto_contract.integrations.mcp_server import run_stdio_server; run_stdio_server()"
 ```
 
-Tools: `rf_check_bounds`, `rf_check_contract`, `rf_audit_sparam`, `rf_diff_sparams`, `rf_calc_link_budget`, `rf_check_feasibility`, `rf_inspect_rfpack`, `rf_batch_diagnose`, `rf_check_corners`, `rf_synthesize_l_match`, `rf_audit_si_pi_channel`, `rf_audit_pdn_signoff`, `rf_audit_fixture`, `rf_inject_fault`, `rf_analyze_stability`, `rf_verify_batch`.
+Tools: `rf_check_bounds`, `rf_check_contract`, `rf_audit_sparam`, `rf_diff_sparams`, `rf_calc_link_budget`, `rf_check_feasibility`, `rf_inspect_rfpack`, `rf_batch_diagnose`, `rf_check_corners`, `rf_synthesize_l_match`, `rf_audit_si_pi_channel`, `rf_audit_pdn_signoff`, `rf_audit_fixture`, `rf_inject_fault`, `rf_analyze_stability`, `rf_verify_batch`, `rf_audit_filter`.
 Resources: `rfauto-contract://catalog/bounds`, `rfauto-contract://catalog/metrics`.
 
 ## 5 Non-Negotiable Rules

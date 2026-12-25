@@ -1039,7 +1039,7 @@ def budget(
 def rules(
     as_json: Annotated[bool, typer.Option("--json", help="Emit JSON catalog.")] = False,
 ) -> None:
-    """List all 40 RF-Bounds rules and 26 declarative metrics."""
+    """List all 40 RF-Bounds rules and 29 declarative metrics."""
     summary = RuleCatalogService().summary()
     if as_json:
         typer.echo(json.dumps(summary, indent=2))
@@ -1362,7 +1362,7 @@ def inject_fault_cmd(
             help=(
                 "Fault type: non_passive | non_causal | fixture_deembed_error | "
                 "reciprocity_break | mixed_mode_ref_mismatch | active_device_disguise | "
-                "invalid_noise_data | undersampling_aliasing."
+                "invalid_noise_data | undersampling_aliasing | intergrid_non_passive."
             ),
         ),
     ],
@@ -1570,6 +1570,145 @@ def batch_verify_cmd(
     worst_ec = max((int(v.get("exit_code", 0)) for v in verdicts), default=0)
     if worst_ec != 0:
         raise typer.Exit(code=worst_ec)
+
+
+@app.command("filter-audit")
+def filter_audit_cmd(
+    sparam: Annotated[Path, typer.Argument(help="2-port filter Touchstone (.s2p / .ts) file.")],
+    f0_ghz: Annotated[
+        float | None, typer.Option("--f0-ghz", help="Optional center frequency in GHz.")
+    ] = None,
+    bw_ghz: Annotated[
+        float | None, typer.Option("--bw-ghz", help="Optional passband width in GHz.")
+    ] = None,
+    order: Annotated[
+        int | None, typer.Option("--order", help="Optional expected resonator order N.")
+    ] = None,
+    rl_gate_db: Annotated[
+        float,
+        typer.Option("--rl-gate-db", help="Minimum passband RL gate (T-10 default: 8.0 dB)."),
+    ] = 8.0,
+    z_ref_ohm: Annotated[
+        float, typer.Option("--z-ref", help="Reference impedance in Ohm.")
+    ] = 50.0,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit structured JSON output.")] = False,
+) -> None:
+    """Read-only filter forensics: poles/zeros, Q_u, and T-10 gated Cameron N+2 matrix."""
+    from rfauto_contract.checks.filter_forensics import audit_filter_network
+    from rfauto_contract.core.enums import CheckStatus
+
+    try:
+        net = load_touchstone(sparam)
+        res = audit_filter_network(
+            net,
+            f0_hz=(f0_ghz * 1e9) if f0_ghz is not None else None,
+            bw_hz=(bw_ghz * 1e9) if bw_ghz is not None else None,
+            n_order=order,
+            passband_rl_gate_db=rl_gate_db,
+            z_ref_ohm=z_ref_ohm,
+        )
+    except (TouchstoneLoadError, ValueError, FileNotFoundError) as exc:
+        typer.echo(f"Filter audit error: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
+
+    if as_json:
+        typer.echo(json.dumps(res.model_dump(mode="json"), indent=2, allow_nan=False))
+    else:
+        typer.echo(f"{res.status.value}: {res.message}")
+    if res.status == CheckStatus.FAIL:
+        raise typer.Exit(code=1)
+
+
+@app.command("vna-12term")
+def vna_12term_cmd(
+    error_json: Annotated[
+        Path, typer.Argument(help="JSON file containing 12-term VNA error box coefficients.")
+    ],
+    max_directivity_db: Annotated[
+        float, typer.Option("--max-directivity-db", help="Directivity |e00| limit in dB.")
+    ] = -30.0,
+    max_isolation_db: Annotated[
+        float, typer.Option("--max-isolation-db", help="Isolation |e30| limit in dB.")
+    ] = -50.0,
+    max_tracking_ripple_db: Annotated[
+        float, typer.Option("--max-tracking-ripple-db", help="Tracking ripple limit in dB.")
+    ] = 1.5,
+    trl_margin_deg: Annotated[
+        float,
+        typer.Option("--trl-margin-deg", help="TRL phase singularity margin from 0/180 deg."),
+    ] = 20.0,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
+) -> None:
+    """Audit TRL / SOLT / ECal 12-term VNA error box coefficients (read-only)."""
+    from rfauto_contract.checks.fixture_forensics import check_vna_12term_error_box
+    from rfauto_contract.core.enums import CheckStatus, VerdictTier
+
+    doc = _load_json_dict(error_json, "VNA 12-term error box")
+    error_terms = doc.get("error_terms", doc)
+    if not isinstance(error_terms, dict):
+        typer.echo("VNA 12-term error box error: 'error_terms' must be a JSON object.", err=True)
+        raise typer.Exit(code=3)
+
+    freqs_raw = doc.get("freqs_hz")
+    freqs_arr = np.asarray(freqs_raw, dtype=np.float64) if freqs_raw is not None else None
+    trl_phase = doc.get("trl_line_phase_deg")
+
+    res = check_vna_12term_error_box(
+        error_terms,
+        freqs_hz=freqs_arr,
+        max_directivity_db=max_directivity_db,
+        max_isolation_db=max_isolation_db,
+        max_tracking_ripple_db=max_tracking_ripple_db,
+        trl_line_phase_deg=trl_phase,
+        trl_singularity_margin_deg=trl_margin_deg,
+    )
+    if as_json:
+        typer.echo(json.dumps(res.model_dump(mode="json"), indent=2, allow_nan=False))
+    else:
+        typer.echo(f"{res.status.value}: {res.message}")
+    if res.status == CheckStatus.FAIL:
+        raise typer.Exit(code=2 if res.tier == VerdictTier.HARD_VIOLATION else 1)
+
+
+@app.command("trl-kit")
+def trl_kit_cmd(
+    thru: Annotated[Path, typer.Argument(help="Thru standard 2-port Touchstone file.")],
+    reflect: Annotated[Path, typer.Argument(help="Reflect standard Touchstone file.")],
+    line: Annotated[Path, typer.Argument(help="Line standard 2-port Touchstone file.")],
+    singularity_margin_deg: Annotated[
+        float,
+        typer.Option("--singularity-margin-deg", help="Margin from 0/180 deg singularity."),
+    ] = 20.0,
+    z_ref_ohm: Annotated[
+        float, typer.Option("--z-ref", help="Reference impedance in Ohm.")
+    ] = 50.0,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
+) -> None:
+    """Audit a 3-standard TRL calibration kit (Thru / Reflect / Line) read-only."""
+    from rfauto_contract.checks.fixture_forensics import check_trl_kit
+    from rfauto_contract.core.enums import CheckStatus, VerdictTier
+
+    try:
+        net_t = load_touchstone(thru)
+        net_r = load_touchstone(reflect)
+        net_l = load_touchstone(line)
+        res = check_trl_kit(
+            net_t,
+            net_r,
+            net_l,
+            singularity_margin_deg=singularity_margin_deg,
+            z_ref_ohm=z_ref_ohm,
+        )
+    except (TouchstoneLoadError, ValueError, FileNotFoundError) as exc:
+        typer.echo(f"TRL kit error: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
+
+    if as_json:
+        typer.echo(json.dumps(res.model_dump(mode="json"), indent=2, allow_nan=False))
+    else:
+        typer.echo(f"{res.status.value}: {res.message}")
+    if res.status == CheckStatus.FAIL:
+        raise typer.Exit(code=2 if res.tier == VerdictTier.HARD_VIOLATION else 1)
 
 
 @app.command()

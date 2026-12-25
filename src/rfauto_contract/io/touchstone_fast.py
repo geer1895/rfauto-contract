@@ -151,10 +151,11 @@ def _parse_ts1(lines: list[str], path: Path) -> NetworkData:
     option_seen = False
 
     record_len = 1 + 2 * n_ports * n_ports
-    num_tokens: list[float] = []
-    noise_tokens: list[float] = []
+    data_chunks: list[str] = []
+    noise_chunks: list[str] = []
     in_noise = False
     prev_freq = -math.inf
+    tok_count = 0
 
     for raw_line in lines:
         clean = _strip_comment(raw_line).strip()
@@ -168,32 +169,36 @@ def _parse_ts1(lines: list[str], path: Path) -> NetworkData:
             freq_scale, _, fmt, z0_val = _parse_option_tokens(clean[1:].split())
             option_seen = True
             continue
-        parts = clean.split()
-        vals = [float(x) for x in parts]
-        if (
-            n_ports == 2
-            and not in_noise
-            and num_tokens
-            and len(num_tokens) % record_len == 0
-            and vals[0] <= prev_freq
-        ):
-            # Noise block begins when frequency decreases (legal TS1.0 lines may wrap to 5 tokens).
-            in_noise = True
-        if in_noise:
-            noise_tokens.extend(vals)
+        if n_ports == 2:
+            parts = clean.split()
+            if (
+                not in_noise
+                and tok_count > 0
+                and tok_count % record_len == 0
+                and float(parts[0]) <= prev_freq
+            ):
+                in_noise = True
+            if in_noise:
+                noise_chunks.append(clean)
+            else:
+                if tok_count % record_len == 0:
+                    prev_freq = float(parts[0])
+                tok_count += len(parts)
+                data_chunks.append(clean)
         else:
-            if len(num_tokens) % record_len == 0:
-                prev_freq = vals[0]
-            num_tokens.extend(vals)
+            data_chunks.append(clean)
 
-    if not num_tokens:
+    if not data_chunks:
         raise ValueError("Touchstone file contains zero frequency points.")
-    if len(num_tokens) % record_len != 0:
+    num_arr = np.fromstring(" ".join(data_chunks), sep=" ", dtype=np.float64)
+    if num_arr.size == 0:
+        raise ValueError("Touchstone file contains zero frequency points.")
+    if num_arr.size % record_len != 0:
         raise FallbackToSkrf(
-            f"Token count {len(num_tokens)} is not a multiple of record size {record_len}."
+            f"Token count {num_arr.size} is not a multiple of record size {record_len}."
         )
 
-    arr = np.asarray(num_tokens, dtype=np.float64).reshape(-1, record_len)
+    arr = num_arr.reshape(-1, record_len)
     freqs = arr[:, 0] * freq_scale
     raw_pairs = arr[:, 1:].reshape(arr.shape[0], n_ports * n_ports, 2)
     s_mat = _assemble_matrix(
@@ -205,7 +210,10 @@ def _parse_ts1(lines: list[str], path: Path) -> NetworkData:
         two_port_order="21_12",
     )
     z0_arr = np.full(n_ports, complex(z0_val, 0.0), dtype=np.complex128)
-    noise = _build_noise_data(noise_tokens, freq_scale, z0_val) if n_ports == 2 else None
+    noise: NoiseData | None = None
+    if n_ports == 2 and noise_chunks:
+        noise_arr = np.fromstring(" ".join(noise_chunks), sep=" ", dtype=np.float64)
+        noise = _build_noise_data(noise_arr.tolist(), freq_scale, z0_val)
     return NetworkData(
         freq_hz=freqs,
         s=s_mat,
@@ -232,8 +240,8 @@ def _parse_ts2(lines: list[str], path: Path) -> NetworkData:
     two_port_order = "21_12"
     matrix_format = "FULL"
     ref_vals: list[float] = []
-    net_tokens: list[float] = []
-    noise_tokens: list[float] = []
+    net_chunks: list[str] = []
+    noise_chunks: list[str] = []
     section = "HEADER"
 
     for raw_line in lines:
@@ -277,11 +285,11 @@ def _parse_ts2(lines: list[str], path: Path) -> NetworkData:
             elif kw == "NETWORK DATA":
                 section = "NETWORK"
                 if rest:
-                    net_tokens.extend(float(x) for x in rest.split())
+                    net_chunks.append(rest)
             elif kw == "NOISE DATA":
                 section = "NOISE"
                 if rest:
-                    noise_tokens.extend(float(x) for x in rest.split())
+                    noise_chunks.append(rest)
             elif kw == "END":
                 break
             elif kw in ("MIXED-MODE ORDER", "BEGIN INFORMATION", "DEFINE DATA"):
@@ -300,13 +308,13 @@ def _parse_ts2(lines: list[str], path: Path) -> NetworkData:
         if section == "REFERENCE":
             ref_vals.extend(float(x) for x in clean.split())
         elif section == "NETWORK":
-            net_tokens.extend(float(x) for x in clean.split())
+            net_chunks.append(clean)
         elif section == "NOISE":
-            noise_tokens.extend(float(x) for x in clean.split())
+            noise_chunks.append(clean)
 
     if n_ports is None or n_ports <= 0:
         raise ValueError("TS2 file missing valid [Number of Ports].")
-    if not net_tokens:
+    if not net_chunks:
         raise ValueError("Touchstone file contains zero frequency points.")
 
     if matrix_format == "FULL":
@@ -316,16 +324,19 @@ def _parse_ts2(lines: list[str], path: Path) -> NetworkData:
     else:
         raise FallbackToSkrf(f"Unsupported matrix format: {matrix_format!r}")
 
+    net_arr = np.fromstring(" ".join(net_chunks), sep=" ", dtype=np.float64)
     record_len = 1 + 2 * n_entries
-    if len(net_tokens) % record_len != 0:
+    if net_arr.size == 0:
+        raise ValueError("Touchstone file contains zero frequency points.")
+    if net_arr.size % record_len != 0:
         raise FallbackToSkrf(
-            f"TS2 token count {len(net_tokens)} is not a multiple of record size {record_len}."
+            f"TS2 token count {net_arr.size} is not a multiple of record size {record_len}."
         )
-    actual_freqs = len(net_tokens) // record_len
+    actual_freqs = net_arr.size // record_len
     if n_freqs is not None and actual_freqs != n_freqs:
         raise FallbackToSkrf(f"TS2 declared {n_freqs} freqs, found {actual_freqs}.")
 
-    arr = np.asarray(net_tokens, dtype=np.float64).reshape(actual_freqs, record_len)
+    arr = net_arr.reshape(actual_freqs, record_len)
     freqs = arr[:, 0] * freq_scale
     raw_pairs = arr[:, 1:].reshape(actual_freqs, n_entries, 2)
     s_mat = _assemble_matrix(
@@ -349,16 +360,25 @@ def _parse_ts2(lines: list[str], path: Path) -> NetworkData:
     else:
         raise FallbackToSkrf(f"Unexpected [Reference] length {len(ref_vals)} for {n_ports}P.")
 
+    noise_tokens_arr = (
+        np.fromstring(" ".join(noise_chunks), sep=" ", dtype=np.float64)
+        if noise_chunks
+        else np.array([], dtype=np.float64)
+    )
     if (
         n_noise_freqs is not None
-        and noise_tokens
-        and len(noise_tokens) % 5 == 0
-        and len(noise_tokens) // 5 != n_noise_freqs
+        and noise_tokens_arr.size > 0
+        and noise_tokens_arr.size % 5 == 0
+        and noise_tokens_arr.size // 5 != n_noise_freqs
     ):
         raise FallbackToSkrf(
-            f"TS2 declared {n_noise_freqs} noise freqs, found {len(noise_tokens) // 5}."
+            f"TS2 declared {n_noise_freqs} noise freqs, found {noise_tokens_arr.size // 5}."
         )
-    noise = _build_noise_data(noise_tokens, freq_scale, z0_noise) if n_ports == 2 else None
+    noise = (
+        _build_noise_data(noise_tokens_arr.tolist(), freq_scale, z0_noise)
+        if n_ports == 2 and noise_tokens_arr.size > 0
+        else None
+    )
     return NetworkData(
         freq_hz=freqs,
         s=s_mat,

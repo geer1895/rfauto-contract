@@ -2,6 +2,18 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [1.3.0] - 2026-12-25
+
+### Added (`C-130CT-12M`)
+- **Inter-Grid Hamiltonian Passivity Check (`checks/forensics.py`)**: added `check_intergrid_passivity` using Boyd-Balakrishnan-Kabamba (1989) Hamiltonian pencil imaginary-axis eigenvalues over AAA/Loewner strictly stable rational fits (constant delay-peeled envelope fast path; honest `OUT_OF_SCOPE` abstention if ill-conditioned) and added the 9th deterministic fault `"intergrid_non_passive"` to `forensics/fault_injector.py`. Removed silent `|r_fine| > 1.2` clipping in `checks/undersampling.py`.
+- **Noise Correlation & Bosma Passive-Noise Axioms (`core/models.py`, `checks/forensics.py`)**: enforced the Pospieszalski / Rothe-Dahlke PSD inequality `0 <= Fmin_lin - 1 <= 4 * N` (with `N = Rn * G_opt`, Z0-normalized) in `NoiseData.integrity_issues()` and added `check_bosma_noise_consistency` when `NoiseData` is paired with a passive 2-port S-matrix.
+- **2K-Port Mixed-Mode Active Stability & Generalized Nyquist Diagnostics (`bounds/stability_circles.py`)**: replaced the blanket `N != 2` passivity-only collapse with exact 2x2 `DD` / `CC` Edwards-Sinsky `mu1`/`mu2`, `K`, `B1`, `MAG`/`MSG`, cross-mode `DC`/`CD` coupling diagnostics, and multi-port corner Nyquist determinant checks (`open(+1)`, `short(-1)`, `ind(+j)`, `cap(-j)`).
+- **Wrapping-Free AAA Group Delay & Bode-Blaschke Excess-Phase Diagnostics (`checks/metrics.py`, `checks/causality.py`)**: added `group_delay_aaa_ns` and `phase_linearity_deg` (`27 -> 29` metrics) with analytic barycentric derivatives (Schneider-Werner at support points) and honest `gradient_fallback`, plus `analyze_bode_blaschke_phase` distinguishing minimum-phase, RHP all-pass Blaschke excess phase, transport delay, and non-causal phase advance.
+- **Read-Only Filter Forensics (`checks/filter_forensics.py`, CLI `filter-audit`, 17th MCP `rf_audit_filter`)**: pole/zero extraction via AAA arrowhead pencil, Cohn (1959) unloaded `Q_u` estimate, and conditioning-gated read-only Cameron (2003) `N+2` transversal coupling matrix synthesis. Strictly enforces graveyard T-10: zero detuned Gauss-Newton optimization, immediate `OUT_OF_SCOPE` abstention when passband `RL < 8 dB` or conditioning/fit gates fail.
+- **Fixture & Calibration CLI Expansion (`checks/fixture_forensics.py`, `integrations/cli.py`)**: exposed `vna-12term` (wrapping `check_vna_12term_error_box`), added 4-port differential `2x-thru` (`DD`/`CC`/`SCD21`), added `check_trl_kit` + `trl-kit` CLI for 3-standard TRL singularity auditing, and upgraded `diagnose_network` to batched all-port TDR (`compute_tdr_profiles_batch`).
+- **Full `.rfpack.zip` Thermodynamic & Energy-Balance Inspection (`io/rfpack.py`, `engine/runner.py`)**: kept `manifest.schema_version = "1.0"` and added `poynting_audit`, `hb_receipt`, `load_pull_receipt`, and `layout_ports` (`14 -> 18` optional keys, backward-compatible with 17-key ecosystem contract) with PAE, drain efficiency, energy conservation, thermal/SOA, Smith `|Gamma_L| < 1`, and enhanced `farfield` (`total_efficiency <= radiation_efficiency <= 1`) checks.
+- **`.s16p` Vectorization & Performance**: `np.fromstring` fast float parsing in `touchstone_fast.py` and `touchstone21.py`, batched `np.fft.irfft` TDR in `time_domain.py`, `full_matrices=False` SVD in `aaa.py`, vectorized broadcasted Triverio FDR with shared frequency-grid precomputation and inline Horner polynomial evaluation in `causality.py`, removed coarse global `_VF_LOCK` contention (thread-local `np.errstate`), and cached singleton `MetricRegistry` + single renormalization per `MaskAssertionsCheck.evaluate()`.
+
 ## [1.2.0] - 2026-12-25
 
 ### Added (`C-120CT-RFEXAM`)

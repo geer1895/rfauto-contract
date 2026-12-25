@@ -17,7 +17,10 @@
 
 ## Key CLI Commands
 - `rfauto-contract diagnose <file> --origin vna_measurement --eps-eff 3.48 --stability --json`
-- `rfauto-contract inject-fault <in.sNp> --fault non_passive --out rf_reports/fault.s2p --manifest rf_reports/manifest.json --json`
+- `rfauto-contract inject-fault <in.sNp> --fault intergrid_non_passive --out rf_reports/fault.s2p --manifest rf_reports/manifest.json --json`
+- `rfauto-contract filter-audit <filter.s2p> --json`
+- `rfauto-contract vna-12term <error_terms.json> --json`
+- `rfauto-contract trl-kit <thru.s2p> <reflect.s1p> <line.s2p> --json`
 - `rfauto-contract stability <file.sNp> --json`
 - `rfauto-contract tdr <file.sNp> --eps-eff 3.48 --json`
 - `rfauto-contract batch-verify <files...> --eps-eff 3.48 --stability --json`
@@ -38,5 +41,5 @@
 - `rfauto-contract self-test`
 
 ## Installation (GitHub-Only, No PyPI)
-- Wheel/sdist: https://github.com/geer1895/rfauto-contract/releases/tag/v1.2.0
-- Source: `pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.2.0"`
+- Wheel/sdist: https://github.com/geer1895/rfauto-contract/releases/tag/v1.3.0
+- Source: `pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.3.0"`

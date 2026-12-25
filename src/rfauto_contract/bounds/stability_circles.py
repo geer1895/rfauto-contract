@@ -73,13 +73,108 @@ def _complex_pair(val: complex) -> list[float] | None:
     return None
 
 
+def _two_port_stability_summary(
+    freqs: npt.NDArray[np.float64], s_mat: npt.NDArray[np.complex128]
+) -> dict[str, Any]:
+    """Compute compact 2-port Rollett/Edwards-Sinsky summary for a (F, 2, 2) block."""
+    from rfauto_contract.bounds.active_two_port import compute_two_port_invariants
+
+    inv = compute_two_port_invariants(s_mat)
+    stab = compute_stability_circles(s_mat)
+    k_arr = np.asarray(inv["k"], dtype=np.float64)
+    b1_arr = compute_b1_factor(s_mat)
+    mu1_arr = np.asarray(stab["mu"], dtype=np.float64)
+    mu2_arr = np.asarray(stab["mu_prime"], dtype=np.float64)
+    mag_arr = np.asarray(inv["mag_db"], dtype=np.float64)
+    msg_arr = np.asarray(inv["msg_db"], dtype=np.float64)
+    delta_mag = np.asarray(inv["delta_mag"], dtype=np.float64)
+    worst_idx = int(np.argmin(np.minimum(mu1_arr, mu2_arr)))
+    min_mu1 = float(np.nanmin(mu1_arr)) if np.any(np.isfinite(mu1_arr)) else float("nan")
+    min_mu2 = float(np.nanmin(mu2_arr)) if np.any(np.isfinite(mu2_arr)) else float("nan")
+    min_k = float(np.nanmin(k_arr)) if np.any(np.isfinite(k_arr)) else float("nan")
+    min_b1 = float(np.nanmin(b1_arr)) if np.any(np.isfinite(b1_arr)) else float("nan")
+    max_delta = float(np.nanmax(delta_mag))
+    n_unstable = int(np.sum((mu1_arr <= 1.0) | (mu2_arr <= 1.0)))
+    origin_unstable = bool(
+        np.any(np.abs(s_mat[:, 0, 0]) >= 1.0) or np.any(np.abs(s_mat[:, 1, 1]) >= 1.0)
+    )
+    uncond_stable = (n_unstable == 0) and not origin_unstable
+    rollett_uncond = bool(
+        np.all(np.isfinite(k_arr) & (k_arr > 1.0) & (b1_arr > 0.0) & (delta_mag < 1.0))
+    )
+    max_mag = float(np.nanmax(mag_arr)) if np.any(np.isfinite(mag_arr)) else float("nan")
+    max_msg = float(np.nanmax(msg_arr)) if np.any(np.isfinite(msg_arr)) else float("nan")
+    return {
+        "unconditionally_stable": bool(uncond_stable),
+        "rollett_unconditionally_stable": rollett_uncond,
+        "origin_50ohm_unstable": origin_unstable,
+        "unstable_points": n_unstable,
+        "worst_freq_hz": float(freqs[worst_idx]),
+        "min_k": _finite_float(min_k),
+        "min_b1": _finite_float(min_b1),
+        "min_mu1": _finite_float(min_mu1),
+        "min_mu2": _finite_float(min_mu2),
+        "max_delta_mag": _finite_float(max_delta),
+        "max_mag_db": _finite_float(max_mag),
+        "max_msg_db": _finite_float(max_msg),
+    }
+
+
+def _multiport_nyquist_check(
+    freqs: npt.NDArray[np.float64], s_mat: npt.NDArray[np.complex128]
+) -> dict[str, Any]:
+    """Read-only generalized Nyquist/determinant check for N-port networks.
+
+    Evaluates det(I - S(f) * Gamma) across canonical passive uniform terminations
+    Gamma = g * I (g in {1, -1, j, -j}) and checks spectral radius rho(S(f)) < 1.
+    Passing this discrete corner screen is necessary (NOT sufficient for arbitrary
+    passive loads); strict passivity sigma_max(S) < 1 remains the sufficient criterion.
+    """
+    n_ports = int(s_mat.shape[1])
+    eye_n = np.eye(n_ports, dtype=np.complex128)
+    eigvals = np.linalg.eigvals(s_mat)
+    rho = np.max(np.abs(eigvals), axis=1)
+    worst_rho_idx = int(np.argmax(rho))
+    max_rho = float(rho[worst_rho_idx])
+
+    corners = (1.0 + 0.0j, -1.0 + 0.0j, 1.0j, -1.0j)
+    min_det_dist = math.inf
+    worst_corner = "open"
+    worst_det_freq = float(freqs[0])
+    corner_names = ("open(+1)", "short(-1)", "ind(+j)", "cap(-j)")
+    for g, cname in zip(corners, corner_names, strict=True):
+        det_vals = np.linalg.det(eye_n[None, :, :] - g * s_mat)
+        dists = np.abs(det_vals)
+        idx = int(np.argmin(dists))
+        d_min = float(dists[idx])
+        if d_min < min_det_dist:
+            min_det_dist = d_min
+            worst_corner = cname
+            worst_det_freq = float(freqs[idx])
+
+    return {
+        "max_spectral_radius": _finite_float(max_rho),
+        "spectral_radius_lt_1": bool(max_rho < 1.0 - 1e-12),
+        "worst_rho_freq_hz": float(freqs[worst_rho_idx]),
+        "min_det_distance": _finite_float(min_det_dist),
+        "worst_corner_termination": worst_corner,
+        "worst_det_freq_hz": worst_det_freq,
+        "corners_tested": list(corner_names),
+        "note": (
+            "Uniform corner Nyquist screen is necessary-only; arbitrary non-uniform passive "
+            "terminations require sigma_max(S) < 1 (or exact structured singular value mu < 1)."
+        ),
+    }
+
+
 def compute_stability_analysis(
     net: NetworkData,
     *,
     band_hz: tuple[float, float] | None = None,
     require_unconditional: bool = False,
+    differential_pairs: list[tuple[int, int]] | None = None,
 ) -> dict[str, Any]:
-    """Compute 2-port stability (K, B1, mu1/mu2, circles, MAG/MSG) or N-port passivity check."""
+    """Compute 2P stability, 2K-port differential/mixed-mode stability, or N-port audit."""
     freqs = net.freq_hz
     s_mat = net.s
     if band_hz is not None:
@@ -102,7 +197,122 @@ def compute_stability_analysis(
     passive_sufficient = max_sigma < 1.0 - 1e-12
 
     if net.n_ports != 2:
-        # Multi-port sufficient unconditional stability criterion: strict passivity ||S||_2 < 1.
+        nyquist = _multiport_nyquist_check(freqs, s_mat)
+        # 2K-port differential/mixed-mode active stability (4P, 8P, 12P, ...).
+        if net.n_ports >= 4 and net.n_ports % 2 == 0:
+            from rfauto_contract.checks.mask_assertions import compute_mixed_mode_s
+
+            k_pairs = net.n_ports // 2
+            pairs = (
+                differential_pairs
+                if differential_pairs is not None
+                else [(2 * idx + 1, 2 * idx + 2) for idx in range(k_pairs)]
+            )
+            s_mm = compute_mixed_mode_s(s_mat, pairs)
+            kp = len(pairs)
+            s_dd = s_mm[:, :kp, :kp]
+            s_dc = s_mm[:, :kp, kp:]
+            s_cd = s_mm[:, kp:, :kp]
+            s_cc = s_mm[:, kp:, kp:]
+
+            sv_dc = np.linalg.svd(s_dc, compute_uv=False)
+            sv_cd = np.linalg.svd(s_cd, compute_uv=False)
+            max_sigma_dc = float(np.max(sv_dc))
+            max_sigma_cd = float(np.max(sv_cd))
+            max_cross = max(max_sigma_dc, max_sigma_cd)
+            cross_db = 20.0 * math.log10(max(max_cross, 1e-15))
+            decoupled_20db = max_cross < 0.1  # -20 dB cross-mode isolation
+
+            if kp == 2:
+                dd_summary = _two_port_stability_summary(freqs, s_dd)
+                cc_summary = _two_port_stability_summary(freqs, s_cc)
+                mu_dd_vals = [
+                    v
+                    for v in (dd_summary["min_mu1"], dd_summary["min_mu2"])
+                    if v is not None
+                ]
+                mu_dd_min = min(mu_dd_vals) if mu_dd_vals else None
+                mu_cc_vals = [
+                    v
+                    for v in (cc_summary["min_mu1"], cc_summary["min_mu2"])
+                    if v is not None
+                ]
+                mu_cc_min = min(mu_cc_vals) if mu_cc_vals else None
+                dd_stable = bool(dd_summary["unconditionally_stable"])
+                cc_stable = bool(cc_summary["unconditionally_stable"])
+                modal_stable = dd_stable and cc_stable and decoupled_20db
+                uncond_flag = bool(passive_sufficient)
+                if passive_sufficient:
+                    status = "PASS"
+                elif dd_stable and cc_stable and decoupled_20db:
+                    status = "PASS" if not require_unconditional else "WARN"
+                else:
+                    status = "FAIL" if require_unconditional else "WARN"
+                return {
+                    "n_ports": net.n_ports,
+                    "n_freqs": int(freqs.size),
+                    "method": "mixed_mode_2k_stability",
+                    "status": status,
+                    "unconditionally_stable": uncond_flag,
+                    "sufficient_passive_stable": bool(passive_sufficient),
+                    "modal_decoupled_stable": modal_stable,
+                    "max_sigma_max": round(max_sigma, 8),
+                    "worst_freq_hz": float(freqs[worst_sig_idx]),
+                    "differential_pairs": [list(p) for p in pairs],
+                    "mu_dd_min": _finite_float(mu_dd_min) if mu_dd_min is not None else None,
+                    "mu_cc_min": _finite_float(mu_cc_min) if mu_cc_min is not None else None,
+                    "differential_mode": dd_summary,
+                    "common_mode": cc_summary,
+                    "cross_mode": {
+                        "max_sigma_dc": round(max_sigma_dc, 8),
+                        "max_sigma_cd": round(max_sigma_cd, 8),
+                        "max_coupling_db": round(cross_db, 4),
+                        "decoupled_20db": bool(decoupled_20db),
+                    },
+                    "nyquist_check": nyquist,
+                    "note": (
+                        "4-port mixed-mode stability evaluates exact Edwards-Sinsky mu1/mu2 on "
+                        "2x2 DD and CC blocks plus cross-mode DC/CD coupling norms. "
+                        "mu_DD > 1 & mu_CC > 1 is exact only when S_DC = S_CD = 0; nonzero "
+                        "cross-mode coupling requires full 4-port mu/Nyquist verification."
+                    ),
+                }
+
+            # Even N = 2K >= 6: report per-pair DD/CC max singular values & cross-mode norms.
+            sv_dd = np.linalg.svd(s_dd, compute_uv=False)
+            sv_cc = np.linalg.svd(s_cc, compute_uv=False)
+            status = (
+                "PASS"
+                if passive_sufficient
+                else ("FAIL" if require_unconditional else "WARN")
+            )
+            return {
+                "n_ports": net.n_ports,
+                "n_freqs": int(freqs.size),
+                "method": "multiport_mixed_mode_and_passivity",
+                "status": status,
+                "unconditionally_stable": bool(passive_sufficient),
+                "sufficient_passive_stable": bool(passive_sufficient),
+                "max_sigma_max": round(max_sigma, 8),
+                "worst_freq_hz": float(freqs[worst_sig_idx]),
+                "differential_pairs": [list(p) for p in pairs],
+                "dd_max_sigma_max": round(float(np.max(sv_dd)), 8),
+                "cc_max_sigma_max": round(float(np.max(sv_cc)), 8),
+                "cross_mode": {
+                    "max_sigma_dc": round(max_sigma_dc, 8),
+                    "max_sigma_cd": round(max_sigma_cd, 8),
+                    "max_coupling_db": round(cross_db, 4),
+                    "decoupled_20db": bool(decoupled_20db),
+                },
+                "nyquist_check": nyquist,
+                "note": (
+                    f"For {net.n_ports}-port ({kp}-pair) networks, sigma_max(S) < 1 is "
+                    "sufficient for unconditional stability; mixed-mode DD/CC/DC/CD norms "
+                    "and corner Nyquist determinant margins are reported as diagnostics."
+                ),
+            }
+
+        # Odd N-port (e.g. 3-port, 5-port) or 1-port: strict passivity + Nyquist diagnostics.
         status = (
             "PASS"
             if passive_sufficient
@@ -111,15 +321,17 @@ def compute_stability_analysis(
         return {
             "n_ports": net.n_ports,
             "n_freqs": int(freqs.size),
-            "method": "multiport_strict_passivity_sufficient",
+            "method": "multiport_strict_passivity_and_nyquist",
             "status": status,
             "unconditionally_stable": bool(passive_sufficient),
             "sufficient_passive_stable": bool(passive_sufficient),
             "max_sigma_max": round(max_sigma, 8),
             "worst_freq_hz": float(freqs[worst_sig_idx]),
+            "nyquist_check": nyquist,
             "note": (
-                "For N != 2 ports, sigma_max(S) < 1 is a sufficient (not necessary) condition "
-                "for unconditional stability across all passive terminations."
+                "For N != 2 odd-port networks, sigma_max(S) < 1 is a sufficient (not necessary) "
+                "condition for unconditional stability across all passive terminations; "
+                "generalized corner Nyquist margins are reported as necessary diagnostics."
             ),
         }
 

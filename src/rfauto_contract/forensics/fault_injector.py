@@ -1,4 +1,4 @@
-"""Deterministic RF physics fault injector (8 controllable faults + ground-truth manifest).
+"""Deterministic RF physics fault injector (9 controllable faults + ground-truth manifest).
 
 Read-only with respect to source Touchstone files: never mutates or overwrites the input.
 Designed for self-calibration, adversarial regression testing, and dynamic benchmark generation.
@@ -27,6 +27,7 @@ SUPPORTED_FAULTS: tuple[str, ...] = (
     "active_device_disguise",
     "invalid_noise_data",
     "undersampling_aliasing",
+    "intergrid_non_passive",
 )
 
 _MM_DEFAULT_LABELS: dict[int, list[str]] = {
@@ -661,6 +662,83 @@ def _inject_undersampling_aliasing(
     )
 
 
+def _inject_intergrid_non_passive(
+    net: NetworkData, params: dict[str, Any], _rng: np.random.Generator
+) -> FaultInjectionResult:
+    """Inject a narrow resonant gain bump strictly BETWEEN two frequency grid points.
+
+    On every discrete sample f_k, sigma_max(S(f_k)) remains < 1.0 (passing discrete
+    grid passivity checks), while the continuous rational model exhibits sigma_max > 1
+    between samples and triggers the Hamiltonian pencil imaginary-axis check.
+    """
+    if net.n_freqs < 11:
+        raise ValueError("intergrid_non_passive requires at least 11 frequency points.")
+    freqs = net.freq_hz
+    s_mod = net.s.copy()
+    k_mid = int(params.get("freq_idx", net.n_freqs // 2))
+    k_mid = max(2, min(net.n_freqs - 3, k_mid))
+    df = float(freqs[k_mid + 1] - freqs[k_mid])
+    f_peak = 0.5 * (float(freqs[k_mid]) + float(freqs[k_mid + 1]))
+    # Narrow Lorentzian bump whose peak sits strictly at midpoint f_peak.
+    bw_hz = float(params.get("bw_hz", 0.30 * df))
+    amp = float(params.get("amp", 0.32))
+    # First gently attenuate base matrix if close to 1 so discrete grid stays < 1.0.
+    sv_base = np.max(np.linalg.svd(s_mod, compute_uv=False), axis=1)
+    if float(np.max(sv_base)) > 0.85:
+        s_mod = s_mod * (0.82 / float(np.max(sv_base)))
+
+    # Reciprocal Lorentzian bump in S21 & S12 (or S11 for 1-port).
+    if net.n_ports >= 2:
+        tau_est = 0.0
+        s21 = s_mod[:, 1, 0]
+        valid = np.abs(s21) > 1e-6
+        if int(np.sum(valid)) >= 3:
+            d_w = 2.0 * math.pi * np.diff(freqs)
+            d_phi = np.angle(s21[1:] * np.conj(s21[:-1]))
+            pv = valid[1:] & valid[:-1] & (d_w > 0.0)
+            if np.any(pv):
+                tau_est = max(0.0, -float(np.median(d_phi[pv] / d_w[pv])))
+        phase_carrier = np.exp(-1j * 2.0 * math.pi * freqs * tau_est)
+        bump = (amp / (1.0 + 1j * 2.0 * (freqs - f_peak) / bw_hz)) * phase_carrier
+        s_mod[:, 1, 0] = s_mod[:, 1, 0] + bump
+        s_mod[:, 0, 1] = s_mod[:, 0, 1] + bump
+    else:
+        bump = amp / (1.0 + 1j * 2.0 * (freqs - f_peak) / bw_hz)
+        s_mod[:, 0, 0] = s_mod[:, 0, 0] + bump
+
+    # Guarantee discrete grid stays strictly passive (< 0.995) by scaling only if needed.
+    max_grid_sv = float(np.max(np.linalg.svd(s_mod, compute_uv=False)))
+    if max_grid_sv >= 0.995:
+        scale_down = 0.97 / max_grid_sv
+        s_mod = s_mod * scale_down
+        amp = amp * scale_down
+        max_grid_sv = float(np.max(np.linalg.svd(s_mod, compute_uv=False)))
+
+    out_net = NetworkData(
+        freq_hz=freqs,
+        s=s_mod,
+        z0=net.z0,
+        name=f"{net.name}_intergrid_non_passive",
+        noise=net.noise,
+    )
+    # Report nominal analytic midpoint magnitude.
+    peak_est = 0.82 + amp if float(np.max(sv_base)) > 0.85 else float(sv_base[k_mid]) + amp
+    return FaultInjectionResult(
+        network=out_net,
+        fault_type="intergrid_non_passive",
+        params={
+            "peak_freq_hz": float(f_peak),
+            "bw_hz": round(bw_hz, 3),
+            "amp": round(amp, 6),
+            "max_grid_sigma": round(max_grid_sv, 6),
+            "est_intergrid_sigma": round(peak_est, 6),
+        },
+        seed=int(params["_seed"]),
+        expected_flags=["intergrid_passivity_fail", "HAMILTONIAN_INTERGRID_VIOLATION"],
+        notes="Passive on every discrete sample, non-passive strictly between samples.",
+    )
+
+
 def inject_fault(
     net: NetworkData,
     fault_type: str,
@@ -668,7 +746,7 @@ def inject_fault(
     seed: int = 42,
     params: dict[str, Any] | None = None,
 ) -> FaultInjectionResult:
-    """Deterministically inject one of 8 physical faults into an in-memory NetworkData."""
+    """Deterministically inject one of 9 physical faults into an in-memory NetworkData."""
     ft = fault_type.strip().lower()
     if ft not in SUPPORTED_FAULTS:
         raise ValueError(
@@ -687,6 +765,7 @@ def inject_fault(
         "active_device_disguise": _inject_active_device_disguise,
         "invalid_noise_data": _inject_invalid_noise_data,
         "undersampling_aliasing": _inject_undersampling_aliasing,
+        "intergrid_non_passive": _inject_intergrid_non_passive,
     }
     res = handlers[ft](net, merged_params, rng)
     clean_params = {k: v for k, v in res.params.items() if k != "_seed"}

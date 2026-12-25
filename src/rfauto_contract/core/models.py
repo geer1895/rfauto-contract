@@ -54,8 +54,10 @@ class NoiseData:
 
         Checks: non-finite entries, non-ascending or duplicate frequencies, Fmin < 0 dB
         (noise factor below unity), |Gamma_opt| >= 1 (optimum source outside the passive
-        Smith disc), and Rn <= 0. Construction never raises on these so forensics can
-        report them instead of crashing at I/O time.
+        Smith disc), Rn <= 0, and the Pospieszalski/Rothe-Dahlke PSD noise-correlation
+        axiom 0 <= Fmin_lin - 1 <= 4 * N (where N = Rn * G_opt, accounting for Z0
+        normalization). Construction never raises on these so forensics can report them
+        instead of crashing at I/O time.
         """
         issues: list[str] = []
         finite_f = np.isfinite(self.freq_hz)
@@ -73,13 +75,39 @@ class NoiseData:
                 issues.append("noise freq_hz contains duplicate frequencies")
             if bool(np.any(steps < 0.0)):
                 issues.append("noise freq_hz is not ascending")
-        with np.errstate(invalid="ignore"):
+        with np.errstate(invalid="ignore", over="ignore"):
             if bool(np.any(self.nfmin_db < 0.0)):
                 issues.append("nfmin_db < 0 dB (noise factor below unity)")
             if bool(np.any(np.abs(self.gamma_opt) >= 1.0)):
                 issues.append("|gamma_opt| >= 1 (outside passive Smith disc)")
             if bool(np.any(self.rn_ohm <= 0.0)):
                 issues.append("rn_ohm <= 0")
+            # Pospieszalski / Rothe-Dahlke / Lange PSD noise-correlation axiom:
+            # 0 <= Fmin_lin - 1 <= 4 * N, with N = Rn * G_opt = (Rn / Z0) * (1 - |G|^2) / |1 + G|^2.
+            valid_psd = (
+                np.isfinite(self.nfmin_db)
+                & np.isfinite(self.gamma_opt)
+                & np.isfinite(self.rn_ohm)
+                & (self.nfmin_db >= 0.0)
+                & (np.abs(self.gamma_opt) < 1.0)
+                & (self.rn_ohm > 0.0)
+            )
+            if bool(np.any(valid_psd)):
+                fmin_lin = np.power(10.0, self.nfmin_db[valid_psd] / 10.0)
+                g_sub = self.gamma_opt[valid_psd]
+                rn_sub = self.rn_ohm[valid_psd]
+                denom = np.maximum(np.abs(1.0 + g_sub) ** 2, 1e-15)
+                g_opt_s = (1.0 - np.abs(g_sub) ** 2) / (self.z0_ohm * denom)
+                n_lange = rn_sub * g_opt_s
+                excess = (fmin_lin - 1.0) - 4.0 * n_lange
+                if bool(np.any(excess > 1e-6)):
+                    idx_bad = int(np.argmax(excess))
+                    issues.append(
+                        "Pospieszalski/Rothe-Dahlke PSD violation: "
+                        f"Fmin_lin - 1 = {float(fmin_lin[idx_bad] - 1.0):.4f} > "
+                        f"4*N = {float(4.0 * n_lange[idx_bad]):.4f} "
+                        f"(N = {float(n_lange[idx_bad]):.4f})"
+                    )
         return issues
 
 

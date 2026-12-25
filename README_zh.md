@@ -46,7 +46,7 @@
 - 想管 **本地离线历史工程资产与设计先验** → 安装 `rfauto-kb`。
 - 想用 **开源高速频域电磁扫频引擎** → 安装 `rfauto-helm`。
 
-> 🤖 **用 AI Coding Agent 操作本仓库？** 下载后直接把仓库交给 Claude Code、Codex CLI、Cursor、Gemini CLI 或 Antigravity，让它先读 [`AGENTS.md`](AGENTS.md)（另附 [`llms.txt`](llms.txt)）—— 里面整理好了高频命令速查表、退出码含义、Python 调用模板和 5 条安全红线。更完整的技能说明见 [`skills/rfauto-contract/SKILL.md`](skills/rfauto-contract/SKILL.md)（另提供可选 **13 工具**只读 MCP Server）。
+> 🤖 **用 AI Coding Agent 操作本仓库？** 下载后直接把仓库交给 Claude Code、Codex CLI、Cursor、Gemini CLI 或 Antigravity，让它先读 [`AGENTS.md`](AGENTS.md)（另附 [`llms.txt`](llms.txt)）—— 里面整理好了高频命令速查表、退出码含义、Python 调用模板和 5 条安全红线。更完整的技能说明见 [`skills/rfauto-contract/SKILL.md`](skills/rfauto-contract/SKILL.md)（另提供可选 **17 工具**只读 MCP Server）。
 
 ---
 
@@ -78,7 +78,7 @@ cd rfauto-contract
 pip install -e ".[mcp]"   # 或：pip install -e .  /  pip install -e ".[dev]"
 
 # 从 GitHub Tag 固定版本直装（适合 CI 或家族环境联调）
-pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.2.0"
+pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.3.0"
 ```
 
 与 `rfauto`、`rfauto-kb`、`rfauto-helm` 共装时无需任何硬性跨仓导入，既支持中性 `v1.0` 便携文件（`.rfpack.zip`、`contract_mask.json`、`corner_manifest.json`、`spec_targets.json`），也自动注册 `entry_points`。
@@ -107,7 +107,7 @@ rfauto-contract web --host 127.0.0.1 --port 8765
 rfauto-contract inspect datasets/real_world/data_ring_slot.s2p --init -o rf_reports/ring_slot.yaml
 rfauto-contract check rf_reports/ring_slot.yaml --format cli,json,markdown --out-dir rf_reports/
 
-# 4. 仿真前物理极限预审，并查看全部 40 条规则与 26 项指标
+# 4. 仿真前物理极限预审，并查看全部 40 条规则与 29 项指标
 rfauto-contract bounds benchmarks/suite_v1/L1_01_rc_matching.yaml
 rfauto-contract rules
 
@@ -138,7 +138,7 @@ print(report.overall_status.value, report.exit_code)
 
 ---
 
-## 可视化 Web 工作台（`v1.2.0`，零外网、中英双语）
+## 可视化 Web 工作台（`v1.3.0`，零外网、中英双语）
 
 纯原生 HTML/CSS/Canvas JS 构建（零外部 CDN 请求、严格离线 CSP 头），提供**深色仪器台（Bench Dark）**与**浅色工程纸（Lab Paper）**双主题、`ZH` / `EN` 实时切换和 6 步交互式新手引导。
 
@@ -167,14 +167,14 @@ print(report.overall_status.value, report.exit_code)
 - **零耦合挂载 `rfauto`**：装在同一个 Python 环境即可自动注册 `rfauto.hooks`、`rfauto.exporters` 与 `rfauto.candidate_gates`；`src/rfauto_contract/` 内零行 `import rfauto`。
 
 <details>
-<summary><b>展开查看完整技术与数学规格（`v1.2.0`）</b></summary>
+<summary><b>展开查看完整技术与数学规格（`v1.3.0`）</b></summary>
 
 - **纯 NumPy 快速 Touchstone 1.0/2.0 加载器**（`io/touchstone_fast.py`）+ **统一 `.cti` / `.mdf` / TS 2.1 分发**（`io/touchstone.py`）。
-- **40 条经 SymPy 符号校验的 `RF-Bounds` 规则**（`30 core_rf` + `10 rf_system`；**6 条读取 `.sNp` 数据 + 34 条解析型事前估算**）、**27 条实时 Pareto 权衡曲线**与 **27 项声明式插件指标**。
-- **两级因果性、IEEE 370 夹具取证与仲裁**：功率波重归一化无源/互易检查、线程安全 `_VF_LOCK` 保护的 **Triverio 滤波色散（FDR）+ 因果有理拟合残差**因果检验、去时延 **AAA 网格间偏离度**欠采样检测、TDR、`fixture`（`2x-thru` / `1x-reflect` / `4n` / `deembed`）与根因诊断列表 `root_causes`。
+- **40 条经 SymPy 符号校验的 `RF-Bounds` 规则**（`30 core_rf` + `10 rf_system`；**6 条读取 `.sNp` 数据 + 34 条解析型事前估算**）、**27 条实时 Pareto 权衡曲线**与 **29 项声明式插件指标**（含免解卷绕 `group_delay_aaa_ns` 与 `phase_linearity_deg`）。
+- **网格间无源、噪声 PSD、滤波器 T-10 取证与向量化仲裁**：功率波无源/互易检查 + **哈密顿束虚轴特征值网格间检查**、**Pospieszalski/Rothe-Dahlke PSD 与 Bosma 被动噪声一致性**、向量化 **Triverio FDR + Bode-Blaschke 过剩相位**、去时延 **AAA** 欠采样检测（不静默截断）、批处理全端口 TDR、只读 **`filter-audit`**（T-10 门控 Cameron `N+2`）、**`fixture`**（2P/4P `2x-thru`、`1x-reflect`、`4n`、`deembed`）、**`vna-12term`** 与 **`trl-kit`**。
 - **2,581 文件分级 Touchstone 语料库**（`datasets/`）：**241 个**真实开源文件（`scikit-rf`、`kit370`、`SQualCheck`，BSD-3-Clause / MIT；`241/241` 解析通过，**`0` 例因果性假阳性 `FAIL`**）+ **2,340 个**由 `datasets/build_physics_corpus.py` 确定性生成的合成对照文件（Apache-2.0）。完整署名见 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)。
 - **工艺角统计**：良率统计、精确单侧 **95% Clopper-Pearson 置信下界（`LCB95`）** 与 `Cpk`。
-- **可选只读 MCP Server**：源码目录执行 `pip install -e ".[mcp]"` 提供 **16 个只读工具**（含 `rf_audit_fixture`、`rf_inject_fault`、`rf_analyze_stability`、`rf_verify_batch`）与 2 个目录资源。
+- **可选只读 MCP Server**：源码目录执行 `pip install -e ".[mcp]"` 提供 **17 个只读工具**（含 `rf_audit_fixture`、`rf_inject_fault`、`rf_analyze_stability`、`rf_verify_batch`、`rf_audit_filter`）与 2 个目录资源。
 
 </details>
 
@@ -198,7 +198,7 @@ print(report.overall_status.value, report.exit_code)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {1.2.0},
+  version = {1.3.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ print(report.overall_status.value, report.exit_code)
 
 ## 更新日志
 
-更新日志：本次更新了确定性 8 类射频物理故障注入器（`inject-fault` 及真值清单）、有源二端口诊断语义（`diagnose` 输出 `ACTIVE_DEVICE_GAIN_EXPECTED` 且无源契约严守 `exit_code == 2`）、完整二端口稳定性分析（`K`/`B1`/`mu1`/`mu2`/稳定圆/`MAG`/`MSG` 及多端口无源充分判据）、TDR 毫米级不连续定位（`--eps-eff`）、耦合预审边界最小不可满足核松弛建议（`minimal_relaxations`）、逐端口/混模违例归因（`DD`/`CC`/`DC`/`CD`）、VNA GUM S 参数不确定度裕度分类（`PASS`/`UNCERTAIN`/`FAIL`）、无状态低延迟 `verify_network_batch` API 及带限因果性截断份额诊断（保持 40/40 SymPy 审计、27 项指标、16 个只读 MCP 工具、零 CDN 与永久零 PyPI 铁律）。目前版本 v1.2.0
+更新日志：本次更新了哈密顿束网格间无源检验（新增第 9 类故障 `intergrid_non_passive` 并移除 `|r_fine| > 1.2` 静默截断）、Pospieszalski/Rothe-Dahlke 噪声 PSD 与 Bosma 被动噪声一致性公理、2K 端口差分/混模有源稳定性（`mu_DD`/`mu_CC`/跨模/Nyquist）、免解卷绕 AAA 群时延与相位线性度指标（`27 -> 29` 项）及 Bode-Blaschke 过剩相位因果诊断、遵循 T-10 墓地禁令的只读滤波器取证（`filter-audit` CLI 与第 17 个 MCP `rf_audit_filter`，零高斯-牛顿优化）、`vna-12term` / 4P 差分 `2x-thru` / `trl-kit` 命令、向后兼容 `.rfpack.zip` 热力学/SOA/能量守恒检查（`hb_receipt`/`load_pull_receipt`/`poynting_audit`/`layout_ports`/增强 `farfield`）以及 `.s16p` 向量化加速（向量化 Triverio FDR、批处理 `irfft` TDR、`np.fromstring`、缓存 `MetricRegistry` 与单次重归一化），保持 40/40 SymPy 审计、零 CDN 与永久零 PyPI 铁律。目前版本 v1.3.0

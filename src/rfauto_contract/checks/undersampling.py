@@ -77,6 +77,8 @@ def check_undersampling(
     worst_curv_z = 0.0
     worst_aaa_gap = 0.0
     worst_aaa_freq = f_lo
+    max_r_fine_mag = 0.0
+    intergrid_blowup_pairs: list[dict[str, float | str]] = []
     min_pole_fwhm_ratio = math.inf
     hidden_resonances: list[dict[str, float]] = []
     aaa_warnings: list[dict[str, str]] = []
@@ -123,17 +125,30 @@ def check_undersampling(
                 if zj.size >= 3:
                     r_fine = aaa_eval(fine_grid, zj, fj, wj)
                     r_mag = np.abs(r_fine)
-                    # Clip unphysical blow-up away from poles for bounded comparison.
-                    r_clipped = np.where(
-                        r_mag > 1.2, 1.2 * r_fine / np.maximum(r_mag, 1e-12), r_fine
-                    )
+                    finite_r = np.isfinite(r_mag)
+                    interior = (fine_grid >= 0.02) & (fine_grid <= 0.98)
+                    interior_finite = interior & finite_r
+                    if not bool(np.any(interior_finite)):
+                        continue
+                    peak_r_mag = float(np.max(r_mag[interior_finite]))
+                    max_r_fine_mag = max(max_r_fine_mag, peak_r_mag)
+                    if peak_r_mag > 1.2:
+                        blow_idx = int(
+                            np.argmax(np.where(interior_finite, r_mag, -1.0))
+                        )
+                        intergrid_blowup_pairs.append(
+                            {
+                                "pair": f"S{i + 1}{j + 1}",
+                                "freq_hz": float(f_lo + fine_grid[blow_idx] * f_span),
+                                "max_mag": round(peak_r_mag, 6),
+                            }
+                        )
+                    # Do NOT silently clip |r_fine| > 1.2 — preserve inter-grid spikes honestly.
                     lin_re = np.interp(fine_grid, f_norm, s_env.real)
                     lin_im = np.interp(fine_grid, f_norm, s_env.imag)
-                    gap_arr = np.abs(r_clipped - (lin_re + 1j * lin_im))
-                    # Evaluate strictly inside interior [0.02, 0.98] to skip edge roll.
-                    interior = (fine_grid >= 0.02) & (fine_grid <= 0.98)
-                    idx_g = int(np.argmax(np.where(interior, gap_arr, -1.0)))
-                    gap_val = float(gap_arr[idx_g])
+                    raw_gap_arr = np.abs(r_fine - (lin_re + 1j * lin_im))
+                    idx_g = int(np.argmax(np.where(interior_finite, raw_gap_arr, -1.0)))
+                    gap_val = float(raw_gap_arr[idx_g])
                     if gap_val > worst_aaa_gap:
                         worst_aaa_gap = gap_val
                         worst_aaa_freq = float(f_lo + fine_grid[idx_g] * f_span)
@@ -224,7 +239,8 @@ def check_undersampling(
 
     has_phase_warn = worst_phase_jump > max_phase_step_deg
     has_notch_warn = len(sparse_notches) > 0
-    has_aaa_res = len(hidden_resonances) > 0 or (worst_aaa_gap > 0.15)
+    has_blowup = len(intergrid_blowup_pairs) > 0
+    has_aaa_res = len(hidden_resonances) > 0 or (worst_aaa_gap > 0.15) or has_blowup
     margin_deg = max_phase_step_deg - worst_phase_jump
 
     if has_phase_warn or has_notch_warn or has_aaa_res:
@@ -237,6 +253,13 @@ def check_undersampling(
                 reasons.append(
                     f"UNDERSAMPLED_RESONANCE near {worst_freq/1e9:.4g} GHz "
                     f"(AAA gap={worst_aaa_gap:.3f}, FWHM ratio={res0['fwhm_ratio']:.2f})"
+                )
+            elif has_blowup:
+                b0 = intergrid_blowup_pairs[0]
+                worst_freq = float(b0["freq_hz"])
+                reasons.append(
+                    f"AAA intergrid magnitude spike |R|={float(b0['max_mag']):.3f} > 1.2 "
+                    f"on {b0['pair']} near {worst_freq/1e9:.4g} GHz"
                 )
             else:
                 worst_freq = worst_aaa_freq
@@ -272,6 +295,8 @@ def check_undersampling(
                 "reason_code": "UNDERSAMPLED_RESONANCE" if has_aaa_res else "SPARSE_SWEEP",
                 "sparse_notches": sparse_notches,
                 "hidden_resonances": hidden_resonances,
+                "intergrid_blowup_pairs": intergrid_blowup_pairs,
+                "max_r_fine_mag": round(max_r_fine_mag, 6),
                 "aaa_intergrid_gap": worst_aaa_gap,
                 "min_pole_fwhm_ratio": (
                     min_pole_fwhm_ratio if math.isfinite(min_pole_fwhm_ratio) else None
@@ -300,6 +325,8 @@ def check_undersampling(
         ),
         details={
             "aaa_intergrid_gap": worst_aaa_gap,
+            "max_r_fine_mag": round(max_r_fine_mag, 6),
+            "intergrid_blowup_pairs": [],
             "min_pole_fwhm_ratio": (
                 min_pole_fwhm_ratio if math.isfinite(min_pole_fwhm_ratio) else None
             ),
