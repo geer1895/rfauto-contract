@@ -180,21 +180,36 @@ def parse_ipc356_d356(text: str) -> list[Ipc356Record]:
                 raise ValueError(
                     f"IPC-D-356A line {lineno}: {rec_type} record missing net name."
                 )
-            if not refdes or not pin:
-                raise ValueError(
-                    f"IPC-D-356A line {lineno}: {rec_type} record missing refdes/pin "
-                    f"(refdes={refdes!r}, pin={pin!r})."
-                )
             tail = raw[31:]
+            x_coord = _parse_xy_token(tail, "X")
+            y_coord = _parse_xy_token(tail, "Y")
+            if not refdes:
+                raise ValueError(
+                    f"IPC-D-356A line {lineno}: {rec_type} record missing refdes."
+                )
+            if not pin:
+                if refdes.upper() == "VIA":
+                    endpoint_id = (
+                        f"VIA@{x_coord},{y_coord}"
+                        if (x_coord or y_coord)
+                        else f"VIA.{lineno}"
+                    )
+                else:
+                    raise ValueError(
+                        f"IPC-D-356A line {lineno}: {rec_type} record missing refdes/pin "
+                        f"(refdes={refdes!r}, pin={pin!r})."
+                    )
+            else:
+                endpoint_id = f"{refdes}.{pin}"
             records.append(
                 Ipc356Record(
                     record_type=rec_type,
                     net_name=net_name,
                     refdes=refdes,
                     pin=pin,
-                    endpoint_id=f"{refdes}.{pin}",
-                    x_coord=_parse_xy_token(tail, "X"),
-                    y_coord=_parse_xy_token(tail, "Y"),
+                    endpoint_id=endpoint_id,
+                    x_coord=x_coord,
+                    y_coord=y_coord,
                     raw_line=raw,
                 )
             )
@@ -315,15 +330,22 @@ def _check_ipc356_lvs(
     actual_net_to_pins: dict[str, set[str]] = {}
     actual_pin_to_net: dict[str, str] = {}
     conflicts: list[str] = []
+    nc_counter = 0
     for rec in records:
+        # IPC-D-356A "N/C" marks isolated/no-connect features, never a shared copper net.
+        is_nc = rec.net_name.strip().upper() == "N/C"
+        net_key = f"N/C#{nc_counter}" if is_nc else rec.net_name
+        if is_nc:
+            nc_counter += 1
         prev = actual_pin_to_net.get(rec.endpoint_id)
-        if prev is not None and prev != rec.net_name:
+        if prev is not None and prev != net_key and not (is_nc and prev.startswith("N/C#")):
             conflicts.append(
                 f"Endpoint {rec.endpoint_id} assigned to multiple IPC nets: "
                 f"{prev!r} vs {rec.net_name!r}."
             )
-        actual_pin_to_net[rec.endpoint_id] = rec.net_name
-        actual_net_to_pins.setdefault(rec.net_name, set()).add(rec.endpoint_id)
+        actual_pin_to_net[rec.endpoint_id] = net_key
+        actual_net_to_pins.setdefault(net_key, set()).add(rec.endpoint_id)
+    named_net_count = sum(1 for k in actual_net_to_pins if not k.startswith("N/C#"))
 
     if lvs is None or (not lvs.expected_nets and not lvs.rf_ports):
         return CheckResult(
@@ -333,13 +355,14 @@ def _check_ipc356_lvs(
             status=CheckStatus.OUT_OF_SCOPE if not conflicts else CheckStatus.FAIL,
             message=(
                 f"Parsed {len(records)} IPC-D-356A record(s) across "
-                f"{len(actual_net_to_pins)} net(s); no expected_nets supplied for LVS compare."
+                f"{named_net_count} net(s); no expected_nets supplied for LVS compare."
                 if not conflicts
                 else "IPC-D-356A internal short/conflict: " + "; ".join(conflicts)
             ),
             details={
                 "record_count": len(records),
-                "actual_net_count": len(actual_net_to_pins),
+                "actual_net_count": named_net_count,
+                "nc_feature_count": nc_counter,
                 "conflicts": conflicts,
             },
         )
@@ -442,7 +465,8 @@ def _check_ipc356_lvs(
     total_faults = len(shorts) + len(opens) + len(swapped_ports) + len(conflicts)
     details = {
         "record_count": len(records),
-        "actual_net_count": len(actual_net_to_pins),
+        "actual_net_count": named_net_count,
+        "nc_feature_count": nc_counter,
         "shorts": shorts,
         "opens": opens,
         "swapped_rf_ports": swapped_ports,
@@ -480,7 +504,7 @@ def _check_ipc356_lvs(
         units="count",
         message=(
             f"Bare-board IPC-D-356A LVS PASS "
-            f"({len(records)} records, {len(actual_net_to_pins)} nets, "
+            f"({len(records)} records, {named_net_count} nets, "
             f"0 shorts, 0 opens, 0 swapped RF ports)."
         ),
         details=details,

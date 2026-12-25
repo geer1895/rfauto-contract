@@ -420,3 +420,91 @@ def test_schema_cam_and_mcp_19_tools_and_version_sync() -> None:
     s1 = (REPO_ROOT / "skills/rfauto-contract/SKILL.md").read_bytes()
     s2 = (REPO_ROOT / ".agents/skills/rfauto-contract/SKILL.md").read_bytes()
     assert hashlib.sha256(s1).hexdigest() == hashlib.sha256(s2).hexdigest()
+
+
+def test_ipc356_via_blank_pin_and_nc_isolation_and_spice_continuation(tmp_path: Path) -> None:
+    """Regressions for #104: standard 80-col VIA blank pin, isolated N/C, and SPICE '+' lines."""
+    # 1. Standard 80-col IPC-D-356A VIA (cols 21-26='VIA   ', cols 28-31 blank) + dual N/C
+    via_line_1 = (
+        f"{'317':<3}{'GND':<14}{'':<3}{'VIA':<6} {'':<4}"
+        f"MD0300PA00X+010000Y+020000X0600Y0600R000 S3      "
+    )
+    via_line_2 = (
+        f"{'317':<3}{'GND':<14}{'':<3}{'VIA':<6} {'':<4}"
+        f"MD0300PA00X+030000Y+020000X0600Y0600R000 S3      "
+    )
+    d356_text = "\n".join(
+        [
+            "C  Standard 80-col VIA & isolated N/C test",
+            via_line_1,
+            via_line_2,
+            _format_ipc356_line("317", "N/C", "H1", "1", 5000, 5000),
+            _format_ipc356_line("317", "N/C", "H2", "1", 8000, 5000),
+            _format_ipc356_line("327", "RF_IN", "J1", "1", 1000, 1000),
+            _format_ipc356_line("327", "RF_IN", "U1", "1", 4000, 1000),
+            "999",
+        ]
+    )
+    recs = parse_ipc356_d356(d356_text)
+    assert len(recs) == 6
+    assert recs[0].endpoint_id == "VIA@X+010000,Y+020000"
+    assert recs[1].endpoint_id == "VIA@X+030000,Y+020000"
+
+    # Two isolated N/C mounting holes MUST NOT be falsely flagged as a shorted copper net.
+    ipc_path = tmp_path / "via_and_nc.d356"
+    ipc_path.write_text(d356_text + "\n", encoding="utf-8")
+    rep_ok = evaluate_cam_signoff(
+        CamSignoffManifest.model_validate(
+            {
+                "design_name": "via_nc_ok",
+                "lvs": {
+                    "expected_nets": {
+                        "RF_IN": ["J1.1", "U1.1"],
+                        "MH1": ["H1.1"],
+                        "MH2": ["H2.1"],
+                    }
+                },
+            }
+        ),
+        ipc356_path=ipc_path,
+    )
+    assert rep_ok["overall_status"] == "PASS", rep_ok
+    assert rep_ok["exit_code"] == 0
+    assert rep_ok["results"][0]["details"]["shorts"] == []
+    assert rep_ok["results"][0]["details"]["nc_feature_count"] == 2
+
+    # Non-VIA component pad with blank pin must STILL raise ValueError.
+    bad_comp = f"{'327':<3}{'RF_IN':<14}{'':<3}{'U1':<6} {'':<4}A01X+010000Y+020000"
+    with pytest.raises(ValueError, match="missing refdes/pin"):
+        parse_ipc356_d356(bad_comp)
+
+    # 2. If one expected connected net has both pins marked N/C, LVS MUST flag an open (exit 2).
+    rep_open = evaluate_cam_signoff(
+        CamSignoffManifest.model_validate(
+            {
+                "design_name": "nc_open",
+                "lvs": {"expected_nets": {"CONN_NET": ["H1.1", "H2.1"]}},
+            }
+        ),
+        ipc356_path=ipc_path,
+    )
+    assert rep_open["overall_status"] == "HARD_VIOLATION"
+    assert rep_open["exit_code"] == 2
+    assert len(rep_open["results"][0]["details"]["opens"]) == 1
+
+    # 3. SPICE '+' continuation lines join cleanly.
+    freqs = np.linspace(1.0e8, 1.0e9, 11)
+    cont_subckt = """
+* Multi-line continuation test
+.subckt cont_rc p1
++ p2 0
+R1 p1 n1
++ 25
+C1 n1 0
++ 1p
+R2 n1 p2 25
+.ends cont_rc
+"""
+    net_cont = parse_spice_subckt_to_network(cont_subckt, freq_hz=freqs, z0_ohm=50.0)
+    assert net_cont.n_ports == 2
+    assert net_cont.is_finite

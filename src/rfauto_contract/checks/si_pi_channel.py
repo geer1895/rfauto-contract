@@ -147,9 +147,19 @@ def parse_spice_subckt_to_network(
     vccs_entries: list[tuple[str, str, str, str, float]] = []
     vcvs_entries: list[tuple[str, str, str, str, float]] = []
 
+    # Pre-join SPICE continuation lines starting with '+' onto the previous logical line.
+    logical_lines: list[str] = []
     for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("*") or line.lower().startswith(".ends"):
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("*"):
+            continue
+        if stripped.startswith("+") and logical_lines:
+            logical_lines[-1] = logical_lines[-1] + " " + stripped[1:].strip()
+        else:
+            logical_lines.append(stripped)
+
+    for line in logical_lines:
+        if line.lower().startswith(".ends"):
             continue
         m_sub = _SUBCKT_RE.match(line)
         if m_sub:
