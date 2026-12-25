@@ -1,4 +1,4 @@
-"""Rule B14: 2-port stability circles (C_S, R_S, C_L, R_L), mu & mu' oscillation audit."""
+"""Rule B14: 2-port stability circles (C_S, R_S, C_L, R_L), K/B1/mu/mu', MAG/MSG & N-port audit."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import numpy as np
 import numpy.typing as npt
 
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
-from rfauto_contract.core.models import CheckResult, ContractSpec
+from rfauto_contract.core.models import CheckResult, ContractSpec, NetworkData
 from rfauto_contract.core.units import parse_frequency_hz
 from rfauto_contract.io.contract_loader import resolve_relative_path
 from rfauto_contract.io.touchstone import TouchstoneLoadError, load_touchstone
@@ -47,6 +47,167 @@ def compute_stability_circles(
         "r_l": np.asarray(r_l, dtype=np.float64),
         "mu": np.asarray(mu, dtype=np.float64),
         "mu_prime": np.asarray(mu_prime, dtype=np.float64),
+    }
+
+
+def compute_b1_factor(s: npt.NDArray[np.complex128]) -> npt.NDArray[np.float64]:
+    """Compute 2-port stability measure B1 = 1 + |S11|^2 - |S22|^2 - |Delta|^2."""
+    s11 = s[:, 0, 0]
+    s12 = s[:, 0, 1]
+    s21 = s[:, 1, 0]
+    s22 = s[:, 1, 1]
+    delta = s11 * s22 - s12 * s21
+    b1 = 1.0 + np.abs(s11) ** 2 - np.abs(s22) ** 2 - np.abs(delta) ** 2
+    return np.asarray(b1.real, dtype=np.float64)
+
+
+def _finite_float(val: float | complex) -> float | None:
+    fv = float(np.real(val))
+    return round(fv, 8) if math.isfinite(fv) else None
+
+
+def _complex_pair(val: complex) -> list[float] | None:
+    re, im = float(val.real), float(val.imag)
+    if math.isfinite(re) and math.isfinite(im):
+        return [round(re, 8), round(im, 8)]
+    return None
+
+
+def compute_stability_analysis(
+    net: NetworkData,
+    *,
+    band_hz: tuple[float, float] | None = None,
+    require_unconditional: bool = False,
+) -> dict[str, Any]:
+    """Compute 2-port stability (K, B1, mu1/mu2, circles, MAG/MSG) or N-port passivity check."""
+    freqs = net.freq_hz
+    s_mat = net.s
+    if band_hz is not None:
+        f_lo, f_hi = band_hz
+        mask = (freqs >= f_lo) & (freqs <= f_hi)
+        if not np.any(mask):
+            raise ValueError(
+                f"No frequency samples in requested band [{f_lo / 1e9:.4g}, {f_hi / 1e9:.4g}] GHz."
+            )
+        freqs = freqs[mask]
+        s_mat = s_mat[mask]
+
+    if not np.all(np.isfinite(s_mat)):
+        raise ValueError("Cannot compute stability analysis on non-finite S-parameters.")
+
+    sv = np.linalg.svd(s_mat, compute_uv=False)
+    sigma_max = np.max(sv, axis=1)
+    worst_sig_idx = int(np.argmax(sigma_max))
+    max_sigma = float(sigma_max[worst_sig_idx])
+    passive_sufficient = max_sigma < 1.0 - 1e-12
+
+    if net.n_ports != 2:
+        # Multi-port sufficient unconditional stability criterion: strict passivity ||S||_2 < 1.
+        status = (
+            "PASS"
+            if passive_sufficient
+            else ("FAIL" if require_unconditional else "WARN")
+        )
+        return {
+            "n_ports": net.n_ports,
+            "n_freqs": int(freqs.size),
+            "method": "multiport_strict_passivity_sufficient",
+            "status": status,
+            "unconditionally_stable": bool(passive_sufficient),
+            "sufficient_passive_stable": bool(passive_sufficient),
+            "max_sigma_max": round(max_sigma, 8),
+            "worst_freq_hz": float(freqs[worst_sig_idx]),
+            "note": (
+                "For N != 2 ports, sigma_max(S) < 1 is a sufficient (not necessary) condition "
+                "for unconditional stability across all passive terminations."
+            ),
+        }
+
+    from rfauto_contract.bounds.active_two_port import compute_two_port_invariants
+
+    inv = compute_two_port_invariants(s_mat)
+    stab = compute_stability_circles(s_mat)
+    k_arr = np.asarray(inv["k"], dtype=np.float64)
+    b1_arr = compute_b1_factor(s_mat)
+    mu1_arr = np.asarray(stab["mu"], dtype=np.float64)
+    mu2_arr = np.asarray(stab["mu_prime"], dtype=np.float64)
+    mag_arr = np.asarray(inv["mag_db"], dtype=np.float64)
+    msg_arr = np.asarray(inv["msg_db"], dtype=np.float64)
+    delta_mag = np.asarray(inv["delta_mag"], dtype=np.float64)
+    c_s_arr = np.asarray(stab["c_s"], dtype=np.complex128)
+    r_s_arr = np.asarray(stab["r_s"], dtype=np.float64)
+    c_l_arr = np.asarray(stab["c_l"], dtype=np.complex128)
+    r_l_arr = np.asarray(stab["r_l"], dtype=np.float64)
+
+    worst_idx = int(np.argmin(np.minimum(mu1_arr, mu2_arr)))
+    min_mu1 = float(np.nanmin(mu1_arr)) if np.any(np.isfinite(mu1_arr)) else float("nan")
+    min_mu2 = float(np.nanmin(mu2_arr)) if np.any(np.isfinite(mu2_arr)) else float("nan")
+    min_k = float(np.nanmin(k_arr)) if np.any(np.isfinite(k_arr)) else float("nan")
+    min_b1 = float(np.nanmin(b1_arr)) if np.any(np.isfinite(b1_arr)) else float("nan")
+    max_delta = float(np.nanmax(delta_mag))
+    n_unstable = int(np.sum((mu1_arr <= 1.0) | (mu2_arr <= 1.0)))
+    origin_unstable = bool(
+        np.any(np.abs(s_mat[:, 0, 0]) >= 1.0) or np.any(np.abs(s_mat[:, 1, 1]) >= 1.0)
+    )
+    uncond_stable = (n_unstable == 0) and not origin_unstable
+    rollett_uncond = bool(
+        np.all(np.isfinite(k_arr) & (k_arr > 1.0) & (b1_arr > 0.0) & (delta_mag < 1.0))
+    )
+
+    max_mag = float(np.nanmax(mag_arr)) if np.any(np.isfinite(mag_arr)) else float("nan")
+    max_msg = float(np.nanmax(msg_arr)) if np.any(np.isfinite(msg_arr)) else float("nan")
+
+    # Compact worst-frequency circles + full arrays for programmatic callers.
+    worst_circles = {
+        "freq_hz": float(freqs[worst_idx]),
+        "source": {
+            "center": _complex_pair(complex(c_s_arr[worst_idx])),
+            "radius": _finite_float(float(r_s_arr[worst_idx])),
+            "origin_stable": bool(abs(s_mat[worst_idx, 1, 1]) < 1.0),
+        },
+        "load": {
+            "center": _complex_pair(complex(c_l_arr[worst_idx])),
+            "radius": _finite_float(float(r_l_arr[worst_idx])),
+            "origin_stable": bool(abs(s_mat[worst_idx, 0, 0]) < 1.0),
+        },
+    }
+
+    status = "PASS" if uncond_stable else ("FAIL" if require_unconditional else "WARN")
+    return {
+        "n_ports": 2,
+        "n_freqs": int(freqs.size),
+        "method": "two_port_rollett_edwards_sinsky",
+        "status": status,
+        "unconditionally_stable": bool(uncond_stable),
+        "rollett_unconditionally_stable": rollett_uncond,
+        "sufficient_passive_stable": bool(passive_sufficient),
+        "origin_50ohm_unstable": origin_unstable,
+        "unstable_points": n_unstable,
+        "worst_freq_hz": float(freqs[worst_idx]),
+        "summary": {
+            "min_k": _finite_float(min_k),
+            "min_b1": _finite_float(min_b1),
+            "min_mu1": _finite_float(min_mu1),
+            "min_mu2": _finite_float(min_mu2),
+            "max_delta_mag": _finite_float(max_delta),
+            "max_sigma_max": _finite_float(max_sigma),
+            "max_mag_db": _finite_float(max_mag),
+            "max_msg_db": _finite_float(max_msg),
+        },
+        "worst_stability_circles": worst_circles,
+        "series": {
+            "freq_hz": [float(f) for f in freqs],
+            "k": [_finite_float(v) for v in k_arr],
+            "b1": [_finite_float(v) for v in b1_arr],
+            "mu1": [_finite_float(v) for v in mu1_arr],
+            "mu2": [_finite_float(v) for v in mu2_arr],
+            "mag_db": [_finite_float(v) for v in mag_arr],
+            "msg_db": [_finite_float(v) for v in msg_arr],
+            "c_s": [_complex_pair(complex(v)) for v in c_s_arr],
+            "r_s": [_finite_float(v) for v in r_s_arr],
+            "c_l": [_complex_pair(complex(v)) for v in c_l_arr],
+            "r_l": [_finite_float(v) for v in r_l_arr],
+        },
     }
 
 

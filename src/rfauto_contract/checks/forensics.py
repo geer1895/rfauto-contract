@@ -137,6 +137,131 @@ def compute_2x2_sigma_max(s: np.ndarray) -> np.ndarray:
     return out
 
 
+def _compute_mixed_mode_blocks(s_mat: np.ndarray, n_ports: int) -> dict[str, np.ndarray] | None:
+    """Split an even-port (4/8/12P...) matrix into DD/DC/CD/CC mixed-mode blocks."""
+    if n_ports < 4 or n_ports % 2 != 0:
+        return None
+    from rfauto_contract.io.touchstone21 import build_mixed_mode_transform
+
+    k = n_ports // 2
+    tokens = [f"D{2 * i + 1},{2 * i + 2}" for i in range(k)] + [
+        f"C{2 * i + 1},{2 * i + 2}" for i in range(k)
+    ]
+    m_mat = build_mixed_mode_transform(tokens, n_ports)
+    s_mm = m_mat @ s_mat @ m_mat.conj().T
+    return {
+        "DD": s_mm[:k, :k],
+        "DC": s_mm[:k, k:],
+        "CD": s_mm[k:, :k],
+        "CC": s_mm[k:, k:],
+    }
+
+
+def compute_passivity_blame(s_worst: np.ndarray, worst_freq_hz: float) -> dict[str, object]:
+    """Attribute passivity violation energy to specific ports and (4/8/12P) mixed modes."""
+    n_ports = int(s_worst.shape[0])
+    u_mat, sv, vh = np.linalg.svd(s_worst)
+    sigma_max = float(sv[0])
+    out_weights = np.abs(u_mat[:, 0]) ** 2
+    in_weights = np.abs(vh[0, :]) ** 2
+    col_pow_excess = np.sum(np.abs(s_worst) ** 2, axis=0) - 1.0
+    row_pow_excess = np.sum(np.abs(s_worst) ** 2, axis=1) - 1.0
+
+    per_port: list[dict[str, object]] = []
+    for p in range(n_ports):
+        per_port.append(
+            {
+                "port": p + 1,
+                "input_weight": round(float(in_weights[p]), 6),
+                "output_weight": round(float(out_weights[p]), 6),
+                "column_power_excess": round(float(col_pow_excess[p]), 6),
+                "row_power_excess": round(float(row_pow_excess[p]), 6),
+                "combined_share": round(float(0.5 * (in_weights[p] + out_weights[p])), 6),
+            }
+        )
+    per_port.sort(key=lambda item: float(item["combined_share"]), reverse=True)  # type: ignore[arg-type]
+
+    blame: dict[str, object] = {
+        "worst_freq_hz": float(worst_freq_hz),
+        "sigma_max": round(sigma_max, 6),
+        "dominant_input_port": int(np.argmax(in_weights)) + 1,
+        "dominant_output_port": int(np.argmax(out_weights)) + 1,
+        "per_port": per_port,
+    }
+    blocks = _compute_mixed_mode_blocks(s_worst, n_ports)
+    if blocks is not None:
+        per_mode: dict[str, dict[str, float]] = {}
+        mode_energies = {name: float(np.sum(np.abs(blk) ** 2)) for name, blk in blocks.items()}
+        tot_e = max(sum(mode_energies.values()), 1e-30)
+        for name, blk in blocks.items():
+            blk_sv = np.linalg.svd(blk, compute_uv=False)
+            per_mode[name] = {
+                "sigma_max": round(float(blk_sv[0]), 6),
+                "energy_share": round(mode_energies[name] / tot_e, 6),
+                "excess_sigma": round(max(0.0, float(blk_sv[0]) - 1.0), 6),
+            }
+        blame["per_mode"] = per_mode
+        blame["dominant_mode"] = max(per_mode.items(), key=lambda kv: kv[1]["sigma_max"])[0]
+    return blame
+
+
+def compute_reciprocity_blame(s_worst: np.ndarray, worst_freq_hz: float) -> dict[str, object]:
+    """Attribute reciprocity violation energy |S - S^T| to port pairs, ports, and modes."""
+    n_ports = int(s_worst.shape[0])
+    asym = s_worst - s_worst.T
+    abs_asym = np.abs(asym)
+    sq_asym = abs_asym**2
+    tot_sq = float(np.sum(sq_asym))
+    denom = max(tot_sq, 1e-30)
+
+    pairs: list[dict[str, object]] = []
+    for i in range(n_ports):
+        for j in range(i + 1, n_ports):
+            err = float(abs_asym[i, j])
+            share = float((2.0 * sq_asym[i, j]) / denom)
+            pairs.append(
+                {
+                    "ports": [i + 1, j + 1],
+                    "abs_diff": round(err, 6),
+                    "energy_share": round(share, 6),
+                }
+            )
+    pairs.sort(key=lambda item: float(item["abs_diff"]), reverse=True)  # type: ignore[arg-type]
+
+    per_port: list[dict[str, object]] = []
+    for p in range(n_ports):
+        p_e = float(np.sum(sq_asym[p, :]))
+        per_port.append(
+            {
+                "port": p + 1,
+                "energy_share": round(p_e / denom, 6),
+                "max_abs_diff": round(float(np.max(abs_asym[p, :])), 6),
+            }
+        )
+    per_port.sort(key=lambda item: float(item["energy_share"]), reverse=True)  # type: ignore[arg-type]
+
+    blame: dict[str, object] = {
+        "worst_freq_hz": float(worst_freq_hz),
+        "max_abs_diff": round(float(np.max(abs_asym)), 6),
+        "dominant_pair": pairs[0]["ports"] if pairs else [],
+        "port_pairs": pairs[:8],
+        "per_port": per_port,
+    }
+    blocks = _compute_mixed_mode_blocks(asym, n_ports)
+    if blocks is not None:
+        per_mode: dict[str, dict[str, float]] = {}
+        blk_e = {name: float(np.sum(np.abs(blk) ** 2)) for name, blk in blocks.items()}
+        tot_me = max(sum(blk_e.values()), 1e-30)
+        for name, blk in blocks.items():
+            per_mode[name] = {
+                "max_abs_diff": round(float(np.max(np.abs(blk))), 6),
+                "energy_share": round(blk_e[name] / tot_me, 6),
+            }
+        blame["per_mode"] = per_mode
+        blame["dominant_mode"] = max(per_mode.items(), key=lambda kv: kv[1]["max_abs_diff"])[0]
+    return blame
+
+
 def compute_pqmi_percent(sigma_max: np.ndarray) -> float:
     """Compute IEEE Std 370-2020 style Passivity Quality Metric (PQMi, 0..100%)."""
     excess = np.maximum(sigma_max - 1.0, 0.0)
@@ -364,6 +489,11 @@ def check_passivity(
     margin = limit - worst_sigma
     # Never emit FAIL with non-negative margin; report PQMi in details/message for VNA runs.
     passed = margin >= 0.0
+    details_out: dict[str, object] = {"pqmi_percent": pqmi, "renorm_z_ref_ohm": z_ref_ohm}
+    if not passed:
+        details_out["blame_attribution"] = compute_passivity_blame(
+            renorm.s[worst_idx], worst_freq
+        )
 
     return CheckResult(
         rule_id="checks.forensics.passivity",
@@ -402,7 +532,7 @@ def check_passivity(
                 "If this DUT is actually an active amplifier/oscillator, set device.passive: false."
             )
         ),
-        details={"pqmi_percent": pqmi, "renorm_z_ref_ohm": z_ref_ohm},
+        details=details_out,
     )
 
 
@@ -638,6 +768,18 @@ def check_reciprocity(
             "native real-reference power-wave frame (renorm skipped: partial measured_mask)"
         )
 
+    rec_details: dict[str, object] = {
+        "rqmi_percent": rqmi,
+        "renorm_z_ref_ohm": z_ref_ohm,
+        "measured_mask_applied": mask_applied,
+        "measured_pairs": measured_pairs if mask_applied else None,
+        "renorm_applied": renorm is not eval_net,
+    }
+    if not passed:
+        rec_details["blame_attribution"] = compute_reciprocity_blame(
+            renorm.s[worst_idx], worst_freq
+        )
+
     return CheckResult(
         rule_id="checks.forensics.reciprocity",
         category="forensics",
@@ -668,13 +810,7 @@ def check_reciprocity(
             if not passed
             else None
         ),
-        details={
-            "rqmi_percent": rqmi,
-            "renorm_z_ref_ohm": z_ref_ohm,
-            "measured_mask_applied": mask_applied,
-            "measured_pairs": measured_pairs if mask_applied else None,
-            "renorm_applied": renorm is not eval_net,
-        },
+        details=rec_details,
     )
 
 

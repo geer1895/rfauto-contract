@@ -1,4 +1,4 @@
-"""Plugin-based MetricRegistry for declarative RF frequency-band assertions (26 metrics)."""
+"""Plugin-based MetricRegistry for declarative RF frequency-band assertions (27 metrics)."""
 
 from __future__ import annotations
 
@@ -324,9 +324,15 @@ def _make_active_fn(metric: str, inv_key: str, *, is_db: bool = False) -> Metric
     ) -> tuple[npt.NDArray[np.float64], float, str]:
         if net.n_ports != 2:
             raise ValueError(f"Metric {metric!r} requires a 2-port network.")
-        if inv_key == "mu_prime":
-            from rfauto_contract.bounds.stability_circles import compute_stability_circles
+        if inv_key in ("mu_prime", "b1"):
+            from rfauto_contract.bounds.stability_circles import (
+                compute_b1_factor,
+                compute_stability_circles,
+            )
 
+            if inv_key == "b1":
+                vals = np.asarray(compute_b1_factor(net.s[mask]), dtype=np.float64)
+                return vals, parse_dimensionless(rule.limit), "b1"
             vals = np.asarray(compute_stability_circles(net.s[mask])["mu_prime"], dtype=np.float64)
             return vals, parse_dimensionless(rule.limit), "mu_prime"
         inv = compute_two_port_invariants(net.s[mask])
@@ -410,7 +416,7 @@ def _make_noise_fn(metric: str) -> MetricFn:
 
 
 def create_default_metric_registry() -> MetricRegistry:
-    """Create a MetricRegistry pre-populated with all 26 built-in RF/SI/noise metrics."""
+    """Create a MetricRegistry pre-populated with all 27 built-in RF/SI/noise metrics."""
     reg = MetricRegistry()
     reg.register("s_db", _m_s_db, category="scalar", units="dB", description="S_ij magnitude (dB)")
     reg.register(
@@ -492,6 +498,9 @@ def create_default_metric_registry() -> MetricRegistry:
         )
     reg.register(
         "stability_k", _make_active_fn("stability_k", "k"), category="active", units="k"
+    )
+    reg.register(
+        "stability_b1", _make_active_fn("stability_b1", "b1"), category="active", units="b1"
     )
     reg.register(
         "stability_mu", _make_active_fn("stability_mu", "mu"), category="active", units="mu"

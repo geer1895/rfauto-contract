@@ -395,3 +395,110 @@ def evaluate_joint_corner_mc_yield(
         "min_yield": float(min_yield),
         "derived": True,
     }
+
+
+def propagate_sparam_uncertainty_margin(
+    s_value: complex,
+    limit: float,
+    *,
+    op: str = "<=",
+    metric: Literal["s_db", "s_mag", "s_phase_deg"] = "s_db",
+    u_mag: float | None = None,
+    u_phase_deg: float | None = None,
+    cov_ri: list[list[float]] | np.ndarray | None = None,
+    confidence_level: float = 0.95,
+    coverage_factor: float | None = None,
+) -> dict[str, Any]:
+    """Propagate VNA GUM uncertainty (u_mag, u_phase_deg, or 2x2 cov_ri) into S-param margin.
+
+    Classifies the decision strictly into ``PASS`` (margin > U), ``UNCERTAIN``
+    (-U <= margin <= U), or ``FAIL`` (margin < -U).
+    """
+    if u_mag is None and u_phase_deg is None and cov_ri is None:
+        return {
+            "classification": "OUT_OF_SCOPE",
+            "status": CheckStatus.OUT_OF_SCOPE.value,
+            "message": "Abstained: supply u_mag, u_phase_deg, or cov_ri.",
+        }
+
+    re = float(s_value.real)
+    im = float(s_value.imag)
+    mag = max(abs(complex(re, im)), 1e-15)
+    phase_deg = math.degrees(math.atan2(im, re))
+
+    if cov_ri is not None:
+        cov = np.asarray(cov_ri, dtype=np.float64)
+        if cov.shape != (2, 2) or not np.all(np.isfinite(cov)):
+            raise ValueError("cov_ri must be a finite 2x2 matrix.")
+        cov_sym = 0.5 * (cov + cov.T)
+        if float(np.min(np.linalg.eigvalsh(cov_sym))) < -1e-15:
+            raise ValueError("cov_ri must be positive semi-definite.")
+        j_mag = np.array([re / mag, im / mag], dtype=np.float64)
+        u_mag_eff = math.sqrt(max(0.0, float(j_mag @ cov_sym @ j_mag)))
+        j_ph_rad = np.array([-im / (mag * mag), re / (mag * mag)], dtype=np.float64)
+        u_phase_eff_deg = math.degrees(math.sqrt(max(0.0, float(j_ph_rad @ cov_sym @ j_ph_rad))))
+    else:
+        if u_mag is not None and (not math.isfinite(u_mag) or u_mag < 0.0):
+            raise ValueError(f"u_mag must be finite and >= 0, got {u_mag!r}")
+        if u_phase_deg is not None and (not math.isfinite(u_phase_deg) or u_phase_deg < 0.0):
+            raise ValueError(f"u_phase_deg must be finite and >= 0, got {u_phase_deg!r}")
+        u_mag_eff = float(u_mag or 0.0)
+        u_phase_eff_deg = float(u_phase_deg or 0.0)
+
+    alpha_tail = 0.5 + 0.5 * confidence_level
+    k = float(coverage_factor) if coverage_factor is not None else float(norm_dist.ppf(alpha_tail))
+    if not math.isfinite(k) or k <= 0.0:
+        raise ValueError(f"coverage_factor must be finite and > 0, got {k!r}")
+
+    if metric == "s_db":
+        measured = 20.0 * math.log10(mag)
+        u_c = (20.0 / math.log(10.0)) * (u_mag_eff / mag)
+        units = "dB"
+    elif metric == "s_mag":
+        measured = mag
+        u_c = u_mag_eff
+        units = "linear"
+    elif metric == "s_phase_deg":
+        measured = phase_deg
+        u_c = u_phase_eff_deg
+        units = "deg"
+    else:
+        raise ValueError(f"Unsupported metric {metric!r}; expected s_db|s_mag|s_phase_deg.")
+
+    u_exp = k * u_c
+    if op in ("<=", "<"):
+        margin = limit - measured
+    elif op in (">=", ">"):
+        margin = measured - limit
+    else:
+        raise ValueError(f"Unsupported operator: {op!r}")
+
+    if margin > u_exp:
+        classification = "PASS"
+        check_status = CheckStatus.PASS
+    elif margin >= -u_exp:
+        classification = "UNCERTAIN"
+        check_status = CheckStatus.WARN
+    else:
+        classification = "FAIL"
+        check_status = CheckStatus.FAIL
+
+    return {
+        "classification": classification,
+        "status": check_status.value,
+        "metric": metric,
+        "op": op,
+        "measured": round(measured, 8),
+        "limit": round(limit, 8),
+        "margin": round(margin, 8),
+        "units": units,
+        "u_mag": round(u_mag_eff, 10),
+        "u_phase_deg": round(u_phase_eff_deg, 8),
+        "u_c": round(u_c, 10),
+        "k_factor": round(k, 8),
+        "confidence_level": float(confidence_level),
+        "u_expanded": round(u_exp, 10),
+        "interval_low": round(measured - u_exp, 8),
+        "interval_high": round(measured + u_exp, 8),
+        "derived": True,
+    }

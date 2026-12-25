@@ -363,6 +363,12 @@ def check_causality(
             worst_pair = (i, j)
 
     if worst_min_trunc > 0.20:
+        f_min_hz = float(net.freq_hz[0])
+        f_max_hz = float(net.freq_hz[-1])
+        dc_gap_ratio = f_min_hz / max(f_max_hz, 1.0)
+        decade_cov = math.log10(max(f_max_hz, 1.0) / max(f_min_hz, 1.0)) if f_min_hz > 0.0 else 0.0
+        coverage_ratio = min(1.0, 0.20 / max(worst_min_trunc, 1e-12))
+        dominant_gap = "low_frequency_dc_gap" if dc_gap_ratio > 0.05 else "high_frequency_tail"
         return CheckResult(
             rule_id="checks.causality",
             category="forensics",
@@ -377,12 +383,34 @@ def check_causality(
             ),
             message=(
                 f"Abstained (BANDWIDTH_TOO_NARROW_FOR_CAUSALITY): minimum FDR truncation "
-                f"uncertainty {worst_min_trunc:.3f} > 0.20."
+                f"uncertainty {worst_min_trunc:.3f} > 0.20 "
+                f"(coverage_ratio={coverage_ratio:.2%}, f_min/f_max={dc_gap_ratio:.3f}, "
+                f"span={decade_cov:.2f} dec, dominant={dominant_gap})."
+            ),
+            remediation_hint=(
+                "Extend sweep closer to DC (below 0.05*f_max) to shrink the low-frequency "
+                "truncation integral."
+                if dominant_gap == "low_frequency_dc_gap"
+                else "Extend upper frequency f_max and maintain low-frequency coverage to bring "
+                "FDR truncation uncertainty below 0.20."
             ),
             details={
                 "method": "triverio_fdr_two_stage",
                 "reason_code": "BANDWIDTH_TOO_NARROW_FOR_CAUSALITY",
                 "min_trunc_half": worst_min_trunc,
+                "required_trunc_limit": 0.20,
+                "coverage_ratio": round(coverage_ratio, 4),
+                "f_min_hz": f_min_hz,
+                "f_max_hz": f_max_hz,
+                "f_span_hz": f_max_hz - f_min_hz,
+                "dc_gap_ratio": round(dc_gap_ratio, 6),
+                "decade_coverage": round(decade_cov, 4),
+                "dominant_truncation_source": dominant_gap,
+                "explanation": (
+                    "Band-limited Hilbert/FDR dispersion relations cannot distinguish genuine "
+                    "non-causality from missing out-of-band energy when the minimum truncation "
+                    "bound exceeds 0.20. Reporting OUT_OF_SCOPE prevents false causality verdicts."
+                ),
             },
         )
 

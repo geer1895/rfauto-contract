@@ -15,6 +15,9 @@ from rfauto_contract.core.models import CheckResult, NetworkData
 TdrMethod = Literal["auto", "hermitian_irfft", "causal_deconv_tdr"]
 
 
+_C0_M_PER_S = 299_792_458.0
+
+
 @dataclass(frozen=True, slots=True)
 class TdrProfile:
     """Computed time-domain reflectometry (TDR) response for a single port."""
@@ -29,6 +32,84 @@ class TdrProfile:
     precursor_energy_ratio: float
     est_delay_s: float
     method_used: str = "hermitian_irfft"
+
+
+def localize_tdr_fault(
+    prof: TdrProfile,
+    *,
+    z_ref: float = 50.0,
+    eps_eff: float | None = None,
+) -> dict[str, object]:
+    """Localize the dominant TDR discontinuity (mm distance when eps_eff is known + polarity)."""
+    if eps_eff is not None and (not math.isfinite(eps_eff) or eps_eff <= 0.0):
+        raise ValueError(f"eps_eff must be finite and > 0, got {eps_eff!r}")
+
+    causal_mask = prof.time_s >= 0.0
+    causal_idx = np.where(causal_mask)[0]
+    if causal_idx.size == 0:
+        return {
+            "peak_time_ps": 0.0,
+            "one_way_delay_ps": 0.0,
+            "distance_mm": 0.0 if eps_eff is not None else None,
+            "eps_eff": eps_eff,
+            "polarity": "matched",
+            "peak_rho": 0.0,
+            "peak_z_ohm": float(z_ref),
+            "delta_z_ohm": 0.0,
+        }
+
+    # Find dominant causal discontinuity in the viewing window [0, 0.85 * T_max].
+    t_hi = 0.85 * float(prof.time_s[-1])
+    view_idx = np.where((prof.time_s >= 0.0) & (prof.time_s <= t_hi))[0]
+    if view_idx.size == 0:
+        view_idx = causal_idx
+    local_pos = int(np.argmax(np.abs(prof.impulse[view_idx])))
+    peak_idx = int(view_idx[local_pos])
+    peak_time_s = max(0.0, float(prof.time_s[peak_idx]))
+    one_way_s = 0.5 * peak_time_s
+
+    rho_center = float(prof.step_rho[peak_idx])
+    imp_val = float(prof.impulse[peak_idx])
+    z_val = float(prof.z_ohm[peak_idx])
+    # Measure impedance step relative to the baseline right before the peak, and evaluate
+    # settled post-pulse reflection coefficient (a symmetric windowed pulse integrates to
+    # only half its final step value right at peak_idx).
+    half_win = max(1, int(view_idx.size // 40))
+    pre_idx = max(int(view_idx[0]), peak_idx - half_win)
+    post_idx = min(int(view_idx[-1]), peak_idx + half_win)
+    z_base = float(prof.z_ohm[pre_idx])
+    z_post = float(prof.z_ohm[post_idx])
+    rho_post = float(prof.step_rho[post_idx])
+    rho_ref = rho_post if abs(rho_post) >= abs(rho_center) else rho_center
+    z_ref_peak = z_post if abs(z_post - z_ref) >= abs(z_val - z_ref) else z_val
+    delta_z = z_ref_peak - z_base
+
+    if rho_ref >= 0.85 or z_ref_peak >= 4.0 * z_ref:
+        polarity = "open"
+    elif rho_ref <= -0.85 or z_ref_peak <= 0.25 * z_ref:
+        polarity = "short"
+    elif abs(delta_z) < 0.5 and abs(imp_val) < 1e-3:
+        polarity = "matched"
+    elif imp_val >= 0.0 or delta_z > 0.0:
+        polarity = "inductive_peak"
+    else:
+        polarity = "capacitive_dip"
+
+    distance_mm: float | None = None
+    if eps_eff is not None:
+        v_p = _C0_M_PER_S / math.sqrt(float(eps_eff))
+        distance_mm = round(v_p * one_way_s * 1e3, 4)
+
+    return {
+        "peak_time_ps": round(peak_time_s * 1e12, 4),
+        "one_way_delay_ps": round(one_way_s * 1e12, 4),
+        "distance_mm": distance_mm,
+        "eps_eff": float(eps_eff) if eps_eff is not None else None,
+        "polarity": polarity,
+        "peak_rho": round(rho_ref, 6),
+        "peak_z_ohm": round(z_ref_peak, 4),
+        "delta_z_ohm": round(delta_z, 4),
+    }
 
 
 def _blackman_harris_half_window(n_u: int) -> npt.NDArray[np.float64]:
@@ -201,8 +282,9 @@ def check_tdr_profile(
     z_max_limit: float | None = None,
     max_precursor_ratio: float = 0.05,
     method: TdrMethod = "auto",
+    eps_eff: float | None = None,
 ) -> CheckResult:
-    """Audit TDR precursor energy ratio and optional characteristic impedance bounds."""
+    """Audit TDR precursor energy ratio, optional impedance bounds, and mm fault localization."""
     if not net.is_finite or not net.is_freq_strictly_ascending or net.n_freqs < 8:
         return CheckResult(
             rule_id="checks.tdr",
@@ -213,6 +295,7 @@ def check_tdr_profile(
         )
 
     prof = compute_tdr_profile(net, port=port, z_ref=z_ref, method=method)
+    loc = localize_tdr_fault(prof, z_ref=z_ref, eps_eff=eps_eff)
     issues: list[str] = []
     if prof.precursor_energy_ratio > max_precursor_ratio:
         issues.append(
@@ -231,6 +314,11 @@ def check_tdr_profile(
         if prof.method_used == "causal_deconv_tdr"
         else "Windowed Hermitian IRFFT TDR step response (Kaiser beta=6)."
     )
+    dist_note = (
+        f" (~{loc['distance_mm']} mm at eps_eff={eps_eff:g}, {loc['polarity']})"
+        if loc["distance_mm"] is not None
+        else f" ({loc['polarity']})"
+    )
     return CheckResult(
         rule_id="checks.tdr",
         category="forensics",
@@ -245,7 +333,7 @@ def check_tdr_profile(
         message=(
             f"TDR port-{port} ({prof.method_used}): "
             f"Z=[{prof.z_min_ohm:.1f}, {prof.z_max_ohm:.1f}] Ohm, "
-            f"peak discontinuity at {prof.peak_discontinuity_time_s*1e12:.1f} ps, "
+            f"peak discontinuity at {prof.peak_discontinuity_time_s*1e12:.1f} ps{dist_note}, "
             f"precursor={prof.precursor_energy_ratio*100:.2f}%."
             + (f" Issues: {'; '.join(issues)}." if issues else "")
         ),
@@ -256,5 +344,6 @@ def check_tdr_profile(
             "precursor_energy_ratio": prof.precursor_energy_ratio,
             "est_delay_ps": prof.est_delay_s * 1e12,
             "method_used": prof.method_used,
+            "fault_localization": loc,
         },
     )

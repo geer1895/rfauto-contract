@@ -12,7 +12,7 @@ import numpy as np
 
 from rfauto_contract.checks.causality import check_causality
 from rfauto_contract.checks.forensics import check_passivity, check_reciprocity
-from rfauto_contract.checks.time_domain import compute_tdr_profile
+from rfauto_contract.checks.time_domain import compute_tdr_profile, localize_tdr_fault
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, NetworkData
 from rfauto_contract.core.renorm import renormalize_network
@@ -26,6 +26,7 @@ def check_fixture_2x_thru(
     symmetry_tol: float = 0.08,
     half_tdr_tol_ohm: float = 5.0,
     z_ref_ohm: float = 50.0,
+    eps_eff: float | None = None,
 ) -> CheckResult:
     """Audit an IEEE Std 370 2x-Thru calibration fixture for quality and symmetry."""
     if net.n_ports != 2:
@@ -115,6 +116,7 @@ def check_fixture_2x_thru(
             "reciprocity_status": r_rec.status.value,
             "causality_status": r_cau.status.value,
             "est_delay_ps": round(max(tdr1.est_delay_s, tdr2.est_delay_s) * 1e12, 3),
+            "fault_localization": localize_tdr_fault(tdr1, z_ref=z_ref_ohm, eps_eff=eps_eff),
             "issues": issues,
         },
     )
@@ -129,6 +131,7 @@ def check_deembed_quality(
     launch_step_tol_ohm: float = 15.0,
     symmetry_tol: float = 0.15,
     z_ref_ohm: float = 50.0,
+    eps_eff: float | None = None,
 ) -> CheckResult:
     """Classify fixture over-/under-de-embedding vs asymmetry vs DUT defect (read-only)."""
     if net.n_ports < 2:
@@ -215,6 +218,7 @@ def check_deembed_quality(
             "z_min_ohm": round(z_min_all, 4),
             "z_max_ohm": round(z_max_all, 4),
             "passivity_status": r_pas.status.value,
+            "fault_localization": localize_tdr_fault(tdr1, z_ref=z_ref_ohm, eps_eff=eps_eff),
             "issues": issues,
         },
     )
@@ -230,6 +234,7 @@ def check_fixture_1x_reflect(
     precursor_limit: float = 0.05,
     phase_tol_deg: float = 35.0,
     z_ref_ohm: float = 50.0,
+    eps_eff: float | None = None,
 ) -> CheckResult:
     """Audit an IEEE Std 370 1x-Reflect (Open / Short) fixture without mutating source data."""
     if net.n_ports < 1 or not (1 <= port <= net.n_ports):
@@ -361,6 +366,7 @@ def check_fixture_1x_reflect(
             "dc_phase_deg": round(dc_phase_deg, 3),
             "phase_deviation_deg": round(phase_dev_deg, 3),
             "precursor_ratio": round(tdr.precursor_energy_ratio, 6),
+            "fault_localization": localize_tdr_fault(tdr, z_ref=z_ref_ohm, eps_eff=eps_eff),
             "issues": issues,
         },
     )
