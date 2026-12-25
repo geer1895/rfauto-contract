@@ -873,6 +873,18 @@ GLOSSARY: list[dict[str, str]] = [
 ]
 
 RCA_LABELS: dict[str, dict[str, Any]] = {
+    "ACTIVE_DEVICE_GAIN_EXPECTED": {
+        "summary_zh": "检测到有源二端口功率增益（非网格未收敛）",
+        "summary_en": "Active 2-port power gain detected (not a mesh defect).",
+        "actions_zh": [
+            "若按契约签核有源器件，请声明 device.passive: false。",
+            "检查稳定因子（K、B1、mu1、mu2）与源/负载稳定圆。",
+        ],
+        "actions_en": [
+            "Declare device.passive: false when auditing this DUT with a contract.",
+            "Inspect stability factors (K, B1, mu1, mu2) and stability circles.",
+        ],
+    },
     "PASSIVITY_VNA_RIPPLE": {
         "summary_zh": "VNA 实测存在轻微无源性越界波动",
         "summary_en": "Minor VNA passivity ripple slightly above unity.",

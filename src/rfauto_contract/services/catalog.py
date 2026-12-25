@@ -22,7 +22,7 @@ __all__ = [
 
 
 class RuleCatalogService:
-    """Introspectable catalog of all 40 RF-Bounds rules (30 core_rf + 10 rf_system) & 26 metrics."""
+    """Introspectable catalog of all 40 RF-Bounds rules (30 core_rf + 10 rf_system) & 27 metrics."""
 
     def list_bounds(self, *, domain: str | None = None) -> list[dict[str, Any]]:
         reg = create_default_bound_registry()

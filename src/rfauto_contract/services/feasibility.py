@@ -679,8 +679,253 @@ def compute_feasibility_map(
         "prior_points": priors_clean,
         "polytope": polytope,
     }
+    result["minimal_relaxations"] = compute_minimal_relaxations(result)
     json.dumps(result, allow_nan=False)
     return result
+
+
+def compute_minimal_relaxations(feas_result: dict[str, Any]) -> list[dict[str, Any]]:
+    """Compute Minimal Unsatisfiable Core (MUC) relaxations for coupled pre-flight bounds.
+
+    When one or more coupled bounds fail (e.g., Cohn loss vs loss_budget_db, Bode-Fano
+    matching ceiling, or Chu-Harrington small-antenna ka), return ranked single-parameter
+    and pair-parameter relaxations that restore feasibility.
+    """
+    inp = feas_result.get("inputs") or {}
+    axes = feas_result.get("axes") or {}
+    poly = feas_result.get("polytope") or {}
+
+    f_ghz = float(inp.get("f_ghz", 3.5))
+    bw_frac = float(inp.get("bw_frac", 0.06))
+    er = inp.get("er")
+    loss_budget_db = inp.get("loss_budget_db")
+    f0_hz = f_ghz * 1.0e9
+    qu_ref = 200.0 if er is None else max(80.0, 260.0 / math.sqrt(float(er) / 2.2))
+
+    violated: list[str] = []
+    cohn = axes.get("cohn_loss") or {}
+    bf = axes.get("bode_fano") or {}
+    chu = axes.get("chu_harrington") or {}
+    friis = axes.get("friis_noise") or {}
+
+    if cohn.get("status") == "FAIL":
+        violated.append("cohn_loss")
+    if bf.get("status") == "WARN":
+        violated.append("bode_fano")
+    if chu.get("status") == "WARN":
+        violated.append("chu_harrington")
+    if friis.get("status") == "WARN":
+        violated.append("friis_noise")
+    if not poly.get("feasible", True) and "coupled_polytope" not in violated:
+        violated.append("coupled_polytope")
+
+    if not violated:
+        return []
+
+    relaxations: list[dict[str, Any]] = []
+
+    # 1. Single-parameter: relax loss_budget_db to meet Cohn order-3 floor + 0.1 dB margin.
+    il_ord3 = cohn.get("il_order3_db")
+    if (
+        loss_budget_db is not None
+        and il_ord3 is not None
+        and float(loss_budget_db) < float(il_ord3)
+    ):
+        cur_lb = float(loss_budget_db)
+        req_lb = round(float(il_ord3) + 0.1, 3)
+        delta_pct = round(100.0 * (req_lb - cur_lb) / max(cur_lb, 0.1), 1)
+        relaxations.append(
+            {
+                "kind": "single",
+                "conflict_core": sorted(set(violated)),
+                "changes": {"loss_budget_db": {"from": round(cur_lb, 3), "to": req_lb}},
+                "normalized_cost": round((req_lb - cur_lb) / max(cur_lb, 0.5), 4),
+                "summary": (
+                    f"Raise loss_budget_db from {cur_lb:.2f} dB to {req_lb:.2f} dB "
+                    f"(+{delta_pct}%) to clear 3rd-order Cohn IL floor ({float(il_ord3):.2f} dB)."
+                ),
+            }
+        )
+
+    # 2. Single-parameter: widen bw_frac so Cohn IL fits inside loss_budget_db.
+    if (
+        loss_budget_db is not None
+        and bw_frac <= 0.15
+        and il_ord3 is not None
+        and float(loss_budget_db) < float(il_ord3)
+    ):
+        cur_lb = float(loss_budget_db)
+        for cand_bw in np.linspace(bw_frac + 0.005, 0.15, 60):
+            cand_il = compute_cohn_il_db(
+                3, fbw=float(cand_bw), qu=qu_ref, prototype="chebyshev", ripple_db=0.1
+            )
+            if cand_il <= cur_lb:
+                req_bw = round(float(cand_bw), 4)
+                relaxations.append(
+                    {
+                        "kind": "single",
+                        "conflict_core": ["cohn_loss", "loss_budget"],
+                        "changes": {"bw_frac": {"from": round(bw_frac, 4), "to": req_bw}},
+                        "normalized_cost": round((req_bw - bw_frac) / max(bw_frac, 0.01), 4),
+                        "summary": (
+                            f"Widen bw_frac from {bw_frac:.4f} to {req_bw:.4f} "
+                            f"so 3rd-order Cohn IL drops to <= {cur_lb:.2f} dB at Qu={qu_ref:.0f}."
+                        ),
+                    }
+                )
+                break
+
+    # 3. Single-parameter: raise resonator unloaded Qu (lower-loss dielectric/cavity).
+    if (
+        loss_budget_db is not None
+        and bw_frac <= 0.15
+        and il_ord3 is not None
+        and float(loss_budget_db) < float(il_ord3)
+    ):
+        cur_lb = float(loss_budget_db)
+        if cur_lb > 0.05:
+            req_qu = round(qu_ref * (float(il_ord3) / cur_lb) * 1.05, 1)
+            relaxations.append(
+                {
+                    "kind": "single",
+                    "conflict_core": ["cohn_loss", "loss_budget"],
+                    "changes": {"qu_ref": {"from": round(qu_ref, 1), "to": req_qu}},
+                    "normalized_cost": round((req_qu - qu_ref) / max(qu_ref, 1.0), 4),
+                    "summary": (
+                        f"Increase resonator unloaded Q_u from {qu_ref:.0f} to {req_qu:.0f} "
+                        f"to meet {cur_lb:.2f} dB loss budget."
+                    ),
+                }
+            )
+
+    # 4. Bode-Fano: narrow bw_frac to clear RL >= 10 dB ceiling.
+    rl_ceil = bf.get("rl_ceiling_db")
+    if rl_ceil is not None and float(rl_ceil) < 10.0:
+        r_ref = 50.0
+        c_ref = 1.0 / (2.0 * math.pi * f0_hz * r_ref)
+        for frac in np.linspace(bw_frac * 0.95, max(0.01, bw_frac * 0.1), 40):
+            g_m = compute_bode_fano_min_gamma(
+                "parallel_rc",
+                r_ohm=r_ref,
+                f_low_hz=f0_hz * (1.0 - 0.5 * float(frac)),
+                f_high_hz=f0_hz * (1.0 + 0.5 * float(frac)),
+                c_f=c_ref,
+            )
+            rl_m = -20.0 * math.log10(max(g_m, 1e-12))
+            if rl_m >= 10.0:
+                req_bw = round(float(frac), 4)
+                relaxations.append(
+                    {
+                        "kind": "single",
+                        "conflict_core": ["bode_fano"],
+                        "changes": {"bw_frac": {"from": round(bw_frac, 4), "to": req_bw}},
+                        "normalized_cost": round(abs(bw_frac - req_bw) / max(bw_frac, 0.01), 4),
+                        "summary": (
+                            f"Narrow bw_frac from {bw_frac:.4f} to {req_bw:.4f} "
+                            f"to lift Bode-Fano RL ceiling ({float(rl_ceil):.2f} dB -> >= 10 dB)."
+                        ),
+                    }
+                )
+                break
+
+    # 5. Pair relaxation when both Chu-Harrington and Cohn/loss_budget are stressed.
+    min_ka_req = chu.get("min_ka_required")
+    if (
+        loss_budget_db is not None
+        and il_ord3 is not None
+        and float(loss_budget_db) < float(il_ord3)
+        and min_ka_req is not None
+        and bw_frac <= 0.15
+    ):
+        cur_lb = float(loss_budget_db)
+        mid_bw = round(min(0.15, bw_frac * 1.35), 4)
+        il_mid = compute_cohn_il_db(3, fbw=mid_bw, qu=qu_ref, prototype="chebyshev", ripple_db=0.1)
+        new_lb = round(max(cur_lb, il_mid + 0.05), 3)
+        new_ka = round(_solve_min_ka_for_fbw(mid_bw, efficiency=0.9), 3)
+        pair_cost = (
+            abs(mid_bw - bw_frac) / max(bw_frac, 0.01)
+            + abs(new_lb - cur_lb) / max(cur_lb, 0.5)
+        )
+        relaxations.append(
+            {
+                "kind": "pair",
+                "conflict_core": sorted(set(violated)),
+                "changes": {
+                    "bw_frac": {"from": round(bw_frac, 4), "to": mid_bw},
+                    "loss_budget_db": {"from": round(cur_lb, 3), "to": new_lb},
+                    "implied_min_ka": new_ka,
+                },
+                "normalized_cost": round(pair_cost, 4),
+                "summary": (
+                    f"Jointly relax bw_frac ({bw_frac:.4f} -> {mid_bw:.4f}) and "
+                    f"loss_budget_db ({cur_lb:.2f} -> {new_lb:.2f} dB; min ka={new_ka:.3f})."
+                ),
+            }
+        )
+
+    # 6. Coupled polytope fallback when LP is infeasible without an explicit Cohn FAIL flag.
+    if not poly.get("feasible", True) and not relaxations:
+        relaxations.append(
+            {
+                "kind": "single",
+                "conflict_core": ["coupled_polytope"],
+                "changes": {"loss_budget_db": {"from": loss_budget_db, "to": "relax_+1dB"}},
+                "normalized_cost": 1.0,
+                "summary": (
+                    "Inner feasibility polytope is empty; relax insertion-loss budget or "
+                    "widen allowed ka / FBW bounds."
+                ),
+            }
+        )
+
+    relaxations.sort(key=lambda r: float(r["normalized_cost"]))
+    return relaxations
+
+
+def compute_report_muc_relaxations(results: list[Any]) -> list[dict[str, Any]]:
+    """Build structured minimal_relaxations summary from failed pre-flight bound CheckResults."""
+    relaxations: list[dict[str, Any]] = []
+    failed_bounds = [
+        r
+        for r in results
+        if getattr(r, "category", None) in ("bound", "bounds")
+        and getattr(r, "status", None) == CheckStatus.FAIL
+    ]
+    for r in failed_bounds:
+        margin = getattr(r, "margin", None)
+        deficit = round(abs(float(margin)), 6) if margin is not None else None
+        units = str(getattr(r, "units", "") or "")
+        measured = getattr(r, "measured", None)
+        limit = getattr(r, "limit", None)
+        relaxations.append(
+            {
+                "kind": "single",
+                "conflict_core": [str(r.rule_id)],
+                "measured": measured,
+                "limit": limit,
+                "deficit": deficit,
+                "units": units,
+                "summary": (
+                    f"Relax {r.rule_id} target by at least {deficit} {units} "
+                    f"(measured={measured}, limit={limit})."
+                    if deficit is not None
+                    else (str(r.remediation_hint or r.message))
+                ),
+            }
+        )
+    if len(failed_bounds) >= 2:
+        relaxations.append(
+            {
+                "kind": "pair",
+                "conflict_core": [str(r.rule_id) for r in failed_bounds],
+                "summary": (
+                    f"{len(failed_bounds)} coupled bounds failed simultaneously "
+                    f"({', '.join(str(r.rule_id) for r in failed_bounds)}); "
+                    "apply the listed single-bound relaxations together to restore feasibility."
+                ),
+            }
+        )
+    return relaxations
 
 
 def render_feasibility_html(data: dict[str, Any]) -> str:

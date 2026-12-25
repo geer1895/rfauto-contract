@@ -658,6 +658,17 @@ def diagnose(
         str,
         typer.Option("--origin", help="Data origin: em_simulation or vna_measurement."),
     ] = "em_simulation",
+    eps_eff: Annotated[
+        float | None,
+        typer.Option("--eps-eff", help="Effective permittivity for TDR mm fault localization."),
+    ] = None,
+    stability: Annotated[
+        bool,
+        typer.Option(
+            "--stability",
+            help="Include full stability analysis (K/B1/mu/circles/MAG/MSG).",
+        ),
+    ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Emit structured JSON summary.")] = False,
     html_out: Annotated[
         Path | None,
@@ -685,7 +696,17 @@ def diagnose(
 
     cert_doc = _load_json_dict(cert, "Certificate") if cert is not None else None
     ts_sha = hashlib.sha256(sparam.read_bytes()).hexdigest() if sparam.is_file() else None
-    report = diagnose_network(net, origin=origin, name=sparam.name)
+    try:
+        report = diagnose_network(
+            net,
+            origin=origin,
+            name=sparam.name,
+            eps_eff=eps_eff,
+            include_stability=stability,
+        )
+    except ValueError as exc:
+        typer.echo(f"Diagnose input error: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
     if ts_sha is not None:
         report.metadata["touchstone_sha256"] = ts_sha
     if cert_doc is not None:
@@ -885,6 +906,10 @@ def fixture_cmd(
     z_ref_ohm: Annotated[
         float, typer.Option("--z-ref", help="Reference impedance in Ohm.")
     ] = 50.0,
+    eps_eff: Annotated[
+        float | None,
+        typer.Option("--eps-eff", help="Effective permittivity for TDR mm fault localization."),
+    ] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
 ) -> None:
     """Run read-only IEEE Std 370 fixture & de-embedding quality forensics."""
@@ -909,14 +934,18 @@ def fixture_cmd(
         typer.echo(f"Fixture load error: {exc}", err=True)
         raise typer.Exit(code=3) from exc
 
-    if mode_key == "2x-thru":
-        res = check_fixture_2x_thru(net, z_ref_ohm=z_ref_ohm)
-    elif mode_key == "1x-reflect":
-        res = check_fixture_1x_reflect(net, port=port, z_ref_ohm=z_ref_ohm)
-    elif mode_key == "4n":
-        res = check_fixture_4n(net, z_ref_ohm=z_ref_ohm)
-    else:
-        res = check_deembed_quality(net, z_ref_ohm=z_ref_ohm)
+    try:
+        if mode_key == "2x-thru":
+            res = check_fixture_2x_thru(net, z_ref_ohm=z_ref_ohm, eps_eff=eps_eff)
+        elif mode_key == "1x-reflect":
+            res = check_fixture_1x_reflect(net, port=port, z_ref_ohm=z_ref_ohm, eps_eff=eps_eff)
+        elif mode_key == "4n":
+            res = check_fixture_4n(net, z_ref_ohm=z_ref_ohm)
+        else:
+            res = check_deembed_quality(net, z_ref_ohm=z_ref_ohm, eps_eff=eps_eff)
+    except ValueError as exc:
+        typer.echo(f"Fixture parameter error: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
 
     if as_json:
         typer.echo(json.dumps(res.model_dump(mode="json"), indent=2, allow_nan=False))
@@ -1321,6 +1350,226 @@ def spurious_cmd(
         )
     if res["status"] == "FAIL":
         raise typer.Exit(code=1)
+
+
+@app.command("inject-fault")
+def inject_fault_cmd(
+    source: Annotated[Path, typer.Argument(help="Healthy source Touchstone (.sNp / .ts) file.")],
+    fault: Annotated[
+        str,
+        typer.Option(
+            "--fault",
+            help=(
+                "Fault type: non_passive | non_causal | fixture_deembed_error | "
+                "reciprocity_break | mixed_mode_ref_mismatch | active_device_disguise | "
+                "invalid_noise_data | undersampling_aliasing."
+            ),
+        ),
+    ],
+    out: Annotated[
+        Path,
+        typer.Option("--out", help="Output Touchstone path (must differ from source)."),
+    ],
+    manifest: Annotated[
+        Path | None,
+        typer.Option("--manifest", help="Optional output path for ground-truth manifest JSON."),
+    ] = None,
+    seed: Annotated[int, typer.Option("--seed", help="Deterministic RNG seed.")] = 42,
+    param: Annotated[
+        list[str] | None,
+        typer.Option("--param", help="Repeatable key=value fault parameter override."),
+    ] = None,
+    fmt: Annotated[str, typer.Option("--fmt", help="Touchstone format: RI | MA | DB.")] = "RI",
+    force: Annotated[bool, typer.Option("--force", help="Overwrite existing output file.")] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit manifest JSON to stdout.")] = False,
+) -> None:
+    """Deterministically inject a physical fault into a copy of a Touchstone file."""
+    from rfauto_contract.forensics.fault_injector import inject_fault_file
+
+    parsed_params: dict[str, Any] = {}
+    for entry in param or []:
+        if "=" not in entry:
+            typer.echo(f"Invalid --param {entry!r}; expected key=value.", err=True)
+            raise typer.Exit(code=3)
+        k, v = entry.split("=", 1)
+        try:
+            parsed_params[k.strip()] = json.loads(v.strip())
+        except json.JSONDecodeError:
+            parsed_params[k.strip()] = v.strip()
+
+    try:
+        doc = inject_fault_file(
+            source,
+            fault,
+            out,
+            manifest_path=manifest,
+            seed=seed,
+            params=parsed_params or None,
+            fmt=fmt,
+            force=force,
+        )
+    except (TouchstoneLoadError, ValueError, FileExistsError, OSError) as exc:
+        typer.echo(f"Fault injection error: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
+
+    if as_json:
+        typer.echo(json.dumps(doc, indent=2, ensure_ascii=False, allow_nan=False))
+    else:
+        typer.echo(
+            f"Injected {doc['fault_type']} -> {doc['output_path']} "
+            f"(seed={doc['seed']}, flags={','.join(doc['expected_flags'])})"
+        )
+
+
+@app.command("stability")
+def stability_cmd(
+    sparam: Annotated[Path, typer.Argument(help="Touchstone (.sNp / .ts) file to analyze.")],
+    band_low: Annotated[
+        str | None, typer.Option("--band-low", help="Optional lower band edge (e.g. '2 GHz').")
+    ] = None,
+    band_high: Annotated[
+        str | None, typer.Option("--band-high", help="Optional upper band edge (e.g. '6 GHz').")
+    ] = None,
+    require_unconditional: Annotated[
+        bool,
+        typer.Option("--require-unconditional", help="Exit 1 if not unconditionally stable."),
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
+) -> None:
+    """Compute 2-port Rollett K/B1, Edwards-Sinsky mu1/mu2, circles, MAG/MSG or N-port check."""
+    from rfauto_contract.bounds.stability_circles import compute_stability_analysis
+    from rfauto_contract.core.units import parse_band_hz
+
+    try:
+        net = load_touchstone(sparam)
+        band_hz = (
+            parse_band_hz((band_low, band_high))
+            if (band_low is not None and band_high is not None)
+            else None
+        )
+        res = compute_stability_analysis(
+            net,
+            band_hz=band_hz,
+            require_unconditional=require_unconditional,
+        )
+    except (TouchstoneLoadError, ValueError, FileNotFoundError) as exc:
+        typer.echo(f"Stability error: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
+
+    if as_json:
+        typer.echo(json.dumps(res, indent=2, allow_nan=False))
+    elif res["n_ports"] == 2:
+        s = res["summary"]
+        typer.echo(
+            f"{res['status']}: uncond={res['unconditionally_stable']} "
+            f"(min K={s['min_k']}, min B1={s['min_b1']}, min mu1={s['min_mu1']}, "
+            f"min mu2={s['min_mu2']}, max MAG={s['max_mag_db']} dB, "
+            f"max MSG={s['max_msg_db']} dB)"
+        )
+    else:
+        typer.echo(
+            f"{res['status']}: {res['n_ports']}-port sufficient passive stable="
+            f"{res['sufficient_passive_stable']} (max sigma_max={res['max_sigma_max']})"
+        )
+    if res["status"] == "FAIL":
+        raise typer.Exit(code=1)
+
+
+@app.command("tdr")
+def tdr_cmd(
+    sparam: Annotated[Path, typer.Argument(help="Touchstone (.sNp / .ts) file for TDR audit.")],
+    port: Annotated[int, typer.Option("--port", help="1-based port index.")] = 1,
+    eps_eff: Annotated[
+        float | None,
+        typer.Option("--eps-eff", help="Effective permittivity for mm distance localization."),
+    ] = None,
+    z_ref_ohm: Annotated[
+        float, typer.Option("--z-ref", help="Reference impedance in Ohm.")
+    ] = 50.0,
+    method: Annotated[
+        str, typer.Option("--method", help="auto | hermitian_irfft | causal_deconv_tdr.")
+    ] = "auto",
+    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
+) -> None:
+    """Compute TDR impedance profile and millimeter-precision discontinuity localization."""
+    from typing import Literal, cast
+
+    from rfauto_contract.checks.time_domain import check_tdr_profile
+
+    m_low = method.strip().lower()
+    if m_low not in ("auto", "hermitian_irfft", "causal_deconv_tdr"):
+        typer.echo(f"Unsupported TDR method: {method!r}", err=True)
+        raise typer.Exit(code=3)
+    try:
+        net = load_touchstone(sparam)
+        res = check_tdr_profile(
+            net,
+            port=port,
+            z_ref=z_ref_ohm,
+            method=cast(Literal["auto", "hermitian_irfft", "causal_deconv_tdr"], m_low),
+            eps_eff=eps_eff,
+        )
+    except (TouchstoneLoadError, ValueError, FileNotFoundError) as exc:
+        typer.echo(f"TDR error: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
+
+    if as_json:
+        typer.echo(json.dumps(res.model_dump(mode="json"), indent=2, allow_nan=False))
+    else:
+        typer.echo(f"{res.status.value}: {res.message}")
+
+
+@app.command("batch-verify")
+def batch_verify_cmd(
+    files: Annotated[list[Path], typer.Argument(help="Touchstone (.sNp / .ts) files to verify.")],
+    contract: Annotated[
+        Path | None, typer.Option("--contract", help="Optional rf-contract.yaml.")
+    ] = None,
+    origin: Annotated[
+        str, typer.Option("--origin", help="em_simulation | vna_measurement.")
+    ] = "em_simulation",
+    eps_eff: Annotated[
+        float | None, typer.Option("--eps-eff", help="Optional eps_eff for TDR mm distance.")
+    ] = None,
+    stability: Annotated[
+        bool, typer.Option("--stability", help="Include compact stability summary.")
+    ] = False,
+    workers: Annotated[int, typer.Option("--workers", help="Worker thread count.")] = 1,
+    out: Annotated[Path | None, typer.Option("--out", help="Optional JSON output path.")] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = True,
+) -> None:
+    """Statelessly verify a batch of Touchstone networks with zero disk cache."""
+    from rfauto_contract.services.batch_verify import verify_network_batch
+
+    try:
+        verdicts = verify_network_batch(
+            files,
+            contract=contract,
+            origin=origin,
+            include_stability=stability,
+            eps_eff=eps_eff,
+            max_workers=workers,
+        )
+    except (ContractLoadError, ValueError, FileNotFoundError) as exc:
+        typer.echo(f"Batch verify error: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
+
+    payload = {
+        "count": len(verdicts),
+        "passed": sum(1 for v in verdicts if v.get("ok")),
+        "failed": sum(1 for v in verdicts if not v.get("ok")),
+        "verdicts": verdicts,
+    }
+    rendered = json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False)
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(rendered + "\n", encoding="utf-8")
+        typer.echo(f"Wrote batch verification report to {out}", err=True)
+    if as_json or out is None:
+        typer.echo(rendered)
+    worst_ec = max((int(v.get("exit_code", 0)) for v in verdicts), default=0)
+    if worst_ec != 0:
+        raise typer.Exit(code=worst_ec)
 
 
 @app.command()

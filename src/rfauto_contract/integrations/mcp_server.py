@@ -1,4 +1,4 @@
-"""Optional read-only MCP server exposing 13 atomic tools + 2 catalog resources.
+"""Optional read-only MCP server exposing 16 atomic tools + 2 catalog resources.
 
 The tool & resource functions require zero MCP SDK dependency and can be imported directly.
 Installing ``pip install -e ".[mcp]"`` enables ``create_mcp_server()`` and
@@ -445,8 +445,101 @@ def rf_resource_metrics_catalog() -> str:
     )
 
 
+def rf_inject_fault(
+    source_path: str,
+    fault_type: str,
+    out_path: str,
+    *,
+    manifest_path: str | None = None,
+    seed: int = 42,
+    params: dict[str, Any] | None = None,
+    fmt: str = "RI",
+    force: bool = False,
+) -> dict[str, Any]:
+    """Deterministically inject a physical fault into a copy of a Touchstone file."""
+    from rfauto_contract.forensics.fault_injector import inject_fault_file
+
+    try:
+        doc = inject_fault_file(
+            source_path,
+            fault_type,
+            out_path,
+            manifest_path=manifest_path,
+            seed=seed,
+            params=params,
+            fmt=fmt,
+            force=force,
+        )
+    except (TouchstoneLoadError, ValueError, FileExistsError, OSError) as exc:
+        return {"error": str(exc), "exit_code": 3, "is_error": True}
+    doc["exit_code"] = 0
+    doc["is_error"] = False
+    json.dumps(doc, allow_nan=False)
+    return doc
+
+
+def rf_analyze_stability(
+    touchstone_path: str,
+    *,
+    band_hz: tuple[float, float] | None = None,
+    require_unconditional: bool = False,
+) -> dict[str, Any]:
+    """Compute 2-port stability (K/B1/mu1/mu2/circles/MAG/MSG) or N-port passivity check."""
+    from rfauto_contract.bounds.stability_circles import compute_stability_analysis
+
+    try:
+        net = load_touchstone(touchstone_path)
+        res = compute_stability_analysis(
+            net,
+            band_hz=band_hz,
+            require_unconditional=require_unconditional,
+        )
+    except (TouchstoneLoadError, ValueError, FileNotFoundError) as exc:
+        return {"error": str(exc), "exit_code": 3, "is_error": True}
+    res["exit_code"] = 1 if res["status"] == "FAIL" else 0
+    res["is_error"] = res["status"] == "FAIL"
+    json.dumps(res, allow_nan=False)
+    return res
+
+
+def rf_verify_batch(
+    touchstone_paths: list[str],
+    *,
+    contract_path: str | None = None,
+    origin: str = "em_simulation",
+    include_stability: bool = False,
+    eps_eff: float | None = None,
+    max_workers: int = 1,
+) -> dict[str, Any]:
+    """Statelessly verify a batch of Touchstone files (zero cache, zero mutation)."""
+    from rfauto_contract.services.batch_verify import verify_network_batch
+
+    try:
+        verdicts = verify_network_batch(
+            touchstone_paths,
+            contract=contract_path,
+            origin=origin,
+            include_stability=include_stability,
+            eps_eff=eps_eff,
+            max_workers=max_workers,
+        )
+    except (ContractLoadError, ValueError, FileNotFoundError) as exc:
+        return {"error": str(exc), "exit_code": 3, "is_error": True}
+    worst_ec = max((int(v.get("exit_code", 0)) for v in verdicts), default=0)
+    out: dict[str, Any] = {
+        "count": len(verdicts),
+        "passed": sum(1 for v in verdicts if v.get("ok")),
+        "failed": sum(1 for v in verdicts if not v.get("ok")),
+        "verdicts": verdicts,
+        "exit_code": worst_ec,
+        "is_error": worst_ec != 0,
+    }
+    json.dumps(out, allow_nan=False)
+    return out
+
+
 def create_mcp_server() -> Any:
-    """Instantiate a FastMCP server exposing 13 atomic tools + 2 read-only catalog resources."""
+    """Instantiate a FastMCP server exposing 16 atomic tools + 2 read-only catalog resources."""
     try:
         from mcp.server.fastmcp import FastMCP
     except ImportError as exc:
@@ -454,7 +547,7 @@ def create_mcp_server() -> Any:
             "Optional MCP dependency is not installed. "
             'Install it with: pip install -e ".[mcp]" '
             "(or from GitHub Release / "
-            "git+https://github.com/geer1895/rfauto-contract.git@v1.1.0#egg=rfauto-contract[mcp])"
+            "git+https://github.com/geer1895/rfauto-contract.git@v1.2.0#egg=rfauto-contract[mcp])"
         ) from exc
 
     server = FastMCP("rfauto-contract")
@@ -471,6 +564,9 @@ def create_mcp_server() -> Any:
     server.tool()(rf_audit_si_pi_channel)
     server.tool()(rf_audit_pdn_signoff)
     server.tool()(rf_audit_fixture)
+    server.tool()(rf_inject_fault)
+    server.tool()(rf_analyze_stability)
+    server.tool()(rf_verify_batch)
     server.resource("rfauto-contract://catalog/bounds")(rf_resource_bounds_catalog)
     server.resource("rfauto-contract://catalog/metrics")(rf_resource_metrics_catalog)
     return server

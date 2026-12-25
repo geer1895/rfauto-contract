@@ -16,9 +16,28 @@ def summarize_root_causes(report: ContractReport) -> list[dict[str, Any]]:
     by_id = {r.rule_id: r for r in report.results}
 
     r_pas = by_id.get("checks.forensics.passivity")
+    detected_active = bool(report.metadata.get("detected_active", False))
     if r_pas is not None and r_pas.status == CheckStatus.FAIL:
         sigma = r_pas.measured
-        if origin == "vna_measurement" and sigma is not None and sigma <= 1.03:
+        if detected_active:
+            causes.append(
+                {
+                    "code": "ACTIVE_DEVICE_GAIN_EXPECTED",
+                    "severity": "info",
+                    "summary": (
+                        f"Active 2-port power gain detected (sigma_max={sigma:.4f}); "
+                        "not a mesh-convergence defect."
+                        if sigma is not None
+                        else "Active 2-port power gain detected; not a mesh-convergence defect."
+                    ),
+                    "evidence": r_pas.message,
+                    "next_actions": [
+                        "Declare device.passive: false when auditing this DUT with a contract.",
+                        "Inspect stability factors (K, B1, mu1, mu2) and stability circles.",
+                    ],
+                }
+            )
+        elif origin == "vna_measurement" and sigma is not None and sigma <= 1.03:
             causes.append(
                 {
                     "code": "PASSIVITY_VNA_RIPPLE",

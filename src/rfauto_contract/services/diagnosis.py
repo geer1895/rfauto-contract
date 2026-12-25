@@ -69,6 +69,8 @@ def diagnose_network(
     origin: str = "em_simulation",
     name: str | None = None,
     measured_mask: np.ndarray | None = None,
+    eps_eff: float | None = None,
+    include_stability: bool = False,
 ) -> ContractReport:
     """Run zero-YAML X-Ray triage on an in-memory NetworkData object.
 
@@ -111,7 +113,7 @@ def diagnose_network(
     per_port_tdr: list[dict[str, Any]] = []
     worst_tdr = None
     for p_idx in range(1, net.n_ports + 1):
-        r_p = check_tdr_profile(net, port=p_idx)
+        r_p = check_tdr_profile(net, port=p_idx, eps_eff=eps_eff)
         if r_p.status == CheckStatus.OUT_OF_SCOPE:
             worst_tdr = r_p
             break
@@ -123,6 +125,7 @@ def diagnose_network(
                 "z_max_ohm": r_p.details.get("z_max_ohm"),
                 "peak_discontinuity_ps": r_p.details.get("peak_discontinuity_ps"),
                 "precursor_energy_ratio": r_p.details.get("precursor_energy_ratio"),
+                "fault_localization": r_p.details.get("fault_localization"),
             }
         )
         if worst_tdr is None or float(r_p.measured or 0.0) > float(worst_tdr.measured or 0.0):
@@ -158,6 +161,12 @@ def diagnose_network(
     )
     f_min = float(net.freq_hz[0] / 1e9) if np.isfinite(net.freq_hz[0]) else 0.0
     f_max = float(net.freq_hz[-1] / 1e9) if np.isfinite(net.freq_hz[-1]) else 0.0
+    stability_report: dict[str, Any] | None = None
+    if include_stability and net.is_finite:
+        from rfauto_contract.bounds.stability_circles import compute_stability_analysis
+
+        stability_report = compute_stability_analysis(net)
+
     metadata: dict[str, Any] = {
         "n_ports": net.n_ports,
         "n_freqs": net.n_freqs,
@@ -174,6 +183,10 @@ def diagnose_network(
         "artifact_origin": origin,
         "active_summary": active_summary,
     }
+    if stability_report is not None:
+        metadata["stability_analysis"] = stability_report
+    if eps_eff is not None:
+        metadata["tdr_eps_eff"] = float(eps_eff)
     report = ContractReport(
         contract_name=f"X-Ray: {label}",
         overall_status=overall,

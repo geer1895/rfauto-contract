@@ -196,41 +196,110 @@ class ContractRunner:
                     )
         report = _summarize_report(spec, results, contract_sha256=contract_sha256)
         if spec.uncertainty is not None and not bounds_only:
-            from rfauto_contract.checks.uncertainty import UncertaintyBudget, evaluate_guard_band
+            u_raw = spec.uncertainty
+            if any(k in u_raw for k in ("u_mag", "u_phase_deg", "cov_ri")) and nominal is not None:
+                from rfauto_contract.checks.uncertainty import propagate_sparam_uncertainty_margin
 
-            try:
-                u_budget = UncertaintyBudget.model_validate(spec.uncertainty)
-            except Exception as exc:
-                results.append(
-                    CheckResult(
-                        rule_id="checks.uncertainty.budget",
-                        category="uncertainty",
-                        tier=VerdictTier.SPEC_ASSERTION,
-                        status=CheckStatus.ERROR,
-                        message=f"Invalid uncertainty budget: {exc}",
+                spec_res_u = [
+                    r
+                    for r in results
+                    if r.category == "spec"
+                    and r.measured is not None
+                    and r.worst_freq_hz is not None
+                ]
+                for sr_item in spec_res_u:
+                    sr_cfg = next((s for s in spec.specs if s.id == sr_item.rule_id), None)
+                    if (
+                        sr_cfg is None
+                        or sr_cfg.port_out is None
+                        or sr_cfg.port_in is None
+                        or sr_cfg.metric not in ("s_db", "s_mag", "s_phase_deg")
+                    ):
+                        continue
+                    f_idx = int(
+                        np.argmin(np.abs(nominal.freq_hz - float(sr_item.worst_freq_hz or 0.0)))
                     )
-                )
-                report = _summarize_report(spec, results, contract_sha256=contract_sha256)
-            else:
-                spec_res = [r for r in results if r.category == "spec" and r.measured is not None]
-                if spec_res:
-                    worst_r = min(
-                        spec_res, key=lambda r: r.margin if r.margin is not None else float("inf")
+                    s_val = complex(nominal.s[f_idx, sr_cfg.port_out - 1, sr_cfg.port_in - 1])
+                    gum_out = propagate_sparam_uncertainty_margin(
+                        s_val,
+                        float(sr_item.limit or 0.0),
+                        op=sr_cfg.op.value,
+                        metric=sr_cfg.metric,  # type: ignore[arg-type]
+                        u_mag=u_raw.get("u_mag"),
+                        u_phase_deg=u_raw.get("u_phase_deg"),
+                        cov_ri=u_raw.get("cov_ri"),
+                        confidence_level=float(u_raw.get("confidence_level", 0.95)),
+                        coverage_factor=u_raw.get("coverage_factor"),
                     )
-                    rule_op = next(
-                        (sr.op.value for sr in spec.specs if sr.id == worst_r.rule_id), "<="
+                    cls_name = str(gum_out["classification"])
+                    u_status = (
+                        CheckStatus.PASS
+                        if cls_name == "PASS"
+                        else (CheckStatus.FAIL if cls_name == "FAIL" else CheckStatus.WARN)
                     )
                     results.append(
-                        evaluate_guard_band(
-                            float(worst_r.measured or 0.0),
-                            float(worst_r.limit or 0.0),
-                            op=rule_op,
-                            uncertainty=u_budget,
-                            rule_id=f"checks.uncertainty.guard_band.{worst_r.rule_id}",
-                            units=worst_r.units,
+                        CheckResult(
+                            rule_id=f"checks.uncertainty.sparam.{sr_item.rule_id}",
+                            category="uncertainty",
+                            tier=VerdictTier.CONDITIONAL_BOUND,
+                            status=u_status,
+                            measured=float(gum_out["measured"]),
+                            limit=float(gum_out["limit"]),
+                            margin=float(gum_out["margin"]),
+                            units=str(gum_out["units"]),
+                            worst_freq_hz=float(nominal.freq_hz[f_idx]),
+                            provenance="GUM JCGM 100:2008 VNA S-parameter propagation",
+                            message=(
+                                f"VNA GUM [{cls_name}]: {sr_item.rule_id} "
+                                f"y={gum_out['measured']:.4g} ± {gum_out['u_expanded']:.4g} "
+                                f"{gum_out['units']} (margin={gum_out['margin']:+.4g})."
+                            ),
+                            details={**gum_out, "gum_classification": cls_name},
+                        )
+                    )
+                report = _summarize_report(spec, results, contract_sha256=contract_sha256)
+            else:
+                from rfauto_contract.checks.uncertainty import (
+                    UncertaintyBudget,
+                    evaluate_guard_band,
+                )
+
+                try:
+                    u_budget = UncertaintyBudget.model_validate(u_raw)
+                except Exception as exc:
+                    results.append(
+                        CheckResult(
+                            rule_id="checks.uncertainty.budget",
+                            category="uncertainty",
+                            tier=VerdictTier.SPEC_ASSERTION,
+                            status=CheckStatus.ERROR,
+                            message=f"Invalid uncertainty budget: {exc}",
                         )
                     )
                     report = _summarize_report(spec, results, contract_sha256=contract_sha256)
+                else:
+                    spec_res = [
+                        r for r in results if r.category == "spec" and r.measured is not None
+                    ]
+                    if spec_res:
+                        worst_r = min(
+                            spec_res,
+                            key=lambda r: r.margin if r.margin is not None else float("inf"),
+                        )
+                        rule_op = next(
+                            (sr.op.value for sr in spec.specs if sr.id == worst_r.rule_id), "<="
+                        )
+                        results.append(
+                            evaluate_guard_band(
+                                float(worst_r.measured or 0.0),
+                                float(worst_r.limit or 0.0),
+                                op=rule_op,
+                                uncertainty=u_budget,
+                                rule_id=f"checks.uncertainty.guard_band.{worst_r.rule_id}",
+                                units=worst_r.units,
+                            )
+                        )
+                        report = _summarize_report(spec, results, contract_sha256=contract_sha256)
         if spec.si_pi is not None and not bounds_only and nominal is not None:
             from rfauto_contract.checks.si_pi_channel import (
                 SiPiChannelSpec,
@@ -276,6 +345,15 @@ class ContractRunner:
         from rfauto_contract.services.root_cause import summarize_root_causes
 
         report.metadata["root_causes"] = summarize_root_causes(report)
+        if any(
+            r.category in ("bound", "bounds") and r.status == CheckStatus.FAIL
+            for r in report.results
+        ):
+            from rfauto_contract.services.feasibility import compute_report_muc_relaxations
+
+            report.metadata["minimal_relaxations"] = compute_report_muc_relaxations(
+                report.results
+            )
         return report
 
     def run_loaded(
