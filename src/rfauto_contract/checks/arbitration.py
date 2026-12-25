@@ -117,10 +117,17 @@ def compute_fsv_metrics(
         d2_hi1 = np.gradient(d_hi1)
         d2_hi2 = np.gradient(d_hi2)
 
-    fdm1 = np.abs(d_lo1 - d_lo2) / max(float(np.mean(np.abs(d_lo1) + np.abs(d_lo2))), 1e-2)
-    fdm2 = np.abs(d_hi1 - d_hi2) / max(float(np.mean(np.abs(d_hi1) + np.abs(d_hi2))), 1e-2)
-    fdm3 = np.abs(d2_hi1 - d2_hi2) / max(float(np.mean(np.abs(d2_hi1) + np.abs(d2_hi2))), 1e-2)
-    fdm_pts = 2.0 * (fdm1 + fdm2 + fdm3) / 6.0
+    # IEEE Std 1597.1-2008 Clause 5.2 exact FDM divisors: 2/N, 6/N, 7.2/N
+    # and FDM(f) = 2 * (|FDM1| + |FDM2| + |FDM3|).
+    # Floor at 5e-2 suppresses sub-0.01 dB ripple noise on near-flat ~0 dB lines
+    # without affecting curves with real spectral variation.
+    den1 = max((2.0 / float(n)) * float(np.sum(np.abs(d_lo1) + np.abs(d_lo2))), 5e-2)
+    den2 = max((6.0 / float(n)) * float(np.sum(np.abs(d_hi1) + np.abs(d_hi2))), 5e-2)
+    den3 = max((7.2 / float(n)) * float(np.sum(np.abs(d2_hi1) + np.abs(d2_hi2))), 5e-2)
+    fdm1 = np.abs(d_lo1 - d_lo2) / den1
+    fdm2 = np.abs(d_hi1 - d_hi2) / den2
+    fdm3 = np.abs(d2_hi1 - d2_hi2) / den3
+    fdm_pts = 2.0 * (np.abs(fdm1) + np.abs(fdm2) + np.abs(fdm3))
     fdm_tot = float(np.mean(fdm_pts))
 
     gdm_pts = np.sqrt(adm_pts**2 + fdm_pts**2)

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import threading
 
 import numpy as np
 import numpy.typing as npt
@@ -12,8 +11,6 @@ from scipy import integrate, signal
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec, NetworkData
 from rfauto_contract.core.units import db_to_linear_mag, parse_db
-
-_VF_LOCK = threading.Lock()
 
 
 def _estimate_conservative_delay(
@@ -351,11 +348,43 @@ def analyze_bode_blaschke_phase(
             "max_excess_phase_deg": None,
         }
 
+    # Guard against periodic even-mirror FFT cepstrum ringing on band-truncated steep
+    # rolloff lowpass or bandpass filters (e.g., 5-pole Butterworth LPF + 20 ps line).
+    mag_abs = np.abs(h_use)
+    mag_db = 20.0 * np.log10(np.maximum(mag_abs, 1e-12))
+    max_db = float(np.max(mag_db))
+    rolloff_db = max_db - float(mag_db[-1])
+    is_bandpass = dc_gap > 0.05
+    is_steep_rolloff = rolloff_db > 15.0
+    if is_steep_rolloff or is_bandpass:
+        reason = (
+            "bandpass_truncated"
+            if is_bandpass and not is_steep_rolloff
+            else (
+                "bandpass_and_steep_rolloff"
+                if is_bandpass and is_steep_rolloff
+                else "steep_rolloff_tail_truncated"
+            )
+        )
+        return {
+            "available": False,
+            "classification": "band_truncated_response",
+            "reason_code": "BAND_TRUNCATED_RESPONSE",
+            "truncation_reason": reason,
+            "rolloff_db": round(rolloff_db, 3),
+            "dc_gap_ratio": round(dc_gap, 4),
+            "rhp_zeros_count": 0,
+            "rhp_poles_count": 0,
+            "linear_excess_delay_ps": None,
+            "max_excess_phase_deg": None,
+            "deferred_to": "triverio_fdr_and_causal_vf",
+        }
+
     # Compute Bode minimum-phase phi_min(w) from ln|H(w)| via symmetric odd Hilbert integral
     # (discrete trapezoidal Hilbert transform on uniform grid interpolated over [0, f_max]).
     n_u = min(max(f_use.size, 64), 256)
     f_u = np.linspace(0.0, f_max, n_u)
-    mag_u = np.interp(f_u, f_use, np.abs(h_use))
+    mag_u = np.interp(f_u, f_use, mag_abs)
     mag_u[0] = mag_u[1]
     ln_mag = np.log(np.maximum(mag_u, 1e-12))
     # Even-symmetric spectrum for FFT-based discrete Hilbert transform (minimum-phase cepstrum).
@@ -386,32 +415,52 @@ def analyze_bode_blaschke_phase(
         tau_exc_s = 0.0
         phi_blaschke = np.zeros(1, dtype=np.float64)
 
-    # Check AAA poles and zeros in normalized Laplace plane s = j*(f - f0)/span.
+    # Conjugate-symmetric (+/- j*omega) AAA poles/zeros with Froissart doublet residue pruning.
     rhp_zeros = 0
     rhp_poles = 0
+    pruned_doublets = 0
     try:
         from rfauto_contract.checks.aaa import aaa_fit, aaa_poles
         from rfauto_contract.checks.filter_forensics import _aaa_zeros
 
-        f_sub = f_use[:: max(1, f_use.size // 101)]
-        h_sub = h_use[:: max(1, h_use.size // 101)]
+        step = max(1, f_use.size // 61)
+        f_sub = f_use[::step]
+        h_sub = h_use[::step]
         h_env = h_sub * np.exp(1j * 2.0 * math.pi * f_sub * max(0.0, tau_exc_s))
-        x = (f_sub - float(f_sub[0])) / max(float(f_sub[-1] - f_sub[0]), 1.0)
-        z_x = np.asarray(1j * x, dtype=np.complex128)
-        zj, fj, wj = aaa_fit(z_x, h_env, tol=2e-3, max_order=min(14, f_sub.size // 3))
+        f_span = max(float(f_sub[-1]), 1.0)
+        x_pos = f_sub / f_span
+        # Enforce Hermitian conjugate symmetry across (-j*omega, +j*omega).
+        x_sym = np.concatenate([-x_pos[::-1], x_pos])
+        h_sym = np.concatenate([np.conj(h_env[::-1]), h_env])
+        z_sym = np.asarray(1j * x_sym, dtype=np.complex128)
+        zj, fj, wj = aaa_fit(z_sym, h_sym, tol=2e-3, max_order=min(16, z_sym.size // 4))
         if zj.size >= 2:
             poles = aaa_poles(zj, wj)
             zeros = _aaa_zeros(zj, fj, wj)
-            rhp_poles = int(
-                np.sum(
-                    (poles.real > 0.05) & (poles.imag >= 0.0) & (poles.imag <= 1.0)
+            # Linear least-squares residue solve for Froissart doublet pruning (|res| < 1e-4).
+            finite_p = poles[np.isfinite(poles) & (np.abs(poles) < 50.0)]
+            if finite_p.size > 0:
+                cauchy = 1.0 / (z_sym[:, None] - finite_p[None, :])
+                phi_ls = np.hstack([cauchy, np.ones((z_sym.size, 1), dtype=np.complex128)])
+                coef_ls, _, _, _ = np.linalg.lstsq(phi_ls, h_sym, rcond=None)
+                res_mag = np.abs(coef_ls[: finite_p.size])
+                keep_p = res_mag >= 1e-4
+                pruned_doublets = int(np.sum(~keep_p))
+                clean_p = finite_p[keep_p]
+                rhp_poles = int(
+                    np.sum(
+                        (clean_p.real > 0.05) & (clean_p.imag >= 0.0) & (clean_p.imag <= 1.0)
+                    )
                 )
-            )
-            rhp_zeros = int(
-                np.sum(
-                    (zeros.real > 0.05) & (zeros.imag >= 0.0) & (zeros.imag <= 1.0)
-                )
-            )
+            # Prune zeros coincident with poles (Froissart pole-zero doublets).
+            for z0 in zeros:
+                if not (math.isfinite(z0.real) and math.isfinite(z0.imag)):
+                    continue
+                if z0.real > 0.05 and 0.0 <= z0.imag <= 1.0:
+                    if finite_p.size > 0 and float(np.min(np.abs(finite_p - z0))) < 1e-2:
+                        pruned_doublets += 1
+                        continue
+                    rhp_zeros += 1
     except Exception:
         pass
 
@@ -434,6 +483,7 @@ def analyze_bode_blaschke_phase(
         "max_blaschke_residual_deg": round(max_bl_deg, 3),
         "rhp_zeros_count": rhp_zeros,
         "rhp_poles_count": rhp_poles,
+        "pruned_doublets": pruned_doublets,
         "dc_gap_ratio": round(dc_gap, 4),
     }
 

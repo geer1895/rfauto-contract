@@ -1,4 +1,4 @@
-# `rfauto-contract` Technical Overview (`v1.3.0`)
+# `rfauto-contract` Technical Overview (`v1.4.0`)
 
 <p align="center">
   <picture>
@@ -8,7 +8,7 @@
   </picture>
 </p>
 
-This guide explains **how `rfauto-contract` (`v1.3.0`) verifies RF/microwave designs, Touchstone `.sNp` / CITIfile `.cti` / MDIF `.mdf` files, and neutral `.rfpack.zip` bundles without running any EM solver or LLM**. For the full B1–B40 SymPy proof matrix and honest blind spots, see [`FIDELITY.md`](FIDELITY.md); for exact formulas, see [`MATHEMATICAL_SPEC.md`](MATHEMATICAL_SPEC.md).
+This guide explains **how `rfauto-contract` (`v1.4.0`) verifies RF/microwave designs, Touchstone `.sNp` / CITIfile `.cti` / MDIF `.mdf` files, and neutral `.rfpack.zip` bundles without running any EM solver or LLM**. For the full B1–B40 SymPy proof matrix and honest blind spots, see [`FIDELITY.md`](FIDELITY.md); for exact formulas, see [`MATHEMATICAL_SPEC.md`](MATHEMATICAL_SPEC.md).
 
 ---
 
@@ -38,9 +38,9 @@ Crucially, **missing physical preconditions never become fake passes or fake fai
 - **SI/PI & PDN signoff**: read-only transient eye-diagram & **simplified analytical COM/ERL approximations** (not a full standards-certified COM/ERL simulator) for `.s2p`/`.s4p`/`.subckt` with optional multi-aggressor FEXT/NEXT crosstalk (`checks/si_pi_channel.py`); **PDN** target-impedance & anti-resonance signoff directly from real 1/2-port Touchstone networks (`checks/pdn_signoff.py`).
 - **Uncertainty & corners**: GUM (JCGM 100/101/102) complex MC, EURAMET cg-12 VNA budget, OTA chamber budget, `Cpk`, and exact one-sided 95% Clopper-Pearson `LCB95`.
 
-## 4. Neutral `.rfpack.zip` Bundles, 17-Tool MCP & Offline Loop Bench (`v1.3.0`)
+## 4. Neutral `.rfpack.zip` Bundles, 19-Tool MCP & Offline Loop Bench (`v1.4.0`)
 
 - **Exit codes**: `0` pass / `WARN` / `OUT_OF_SCOPE`, `1` spec/yield fail or Tier-2 conditional breach, **`2` Tier-1 hard axiom violation or tamper-lock mismatch**, `3` schema/I/O error.
 - **Neutral `.rfpack.zip` verification**: `ContractRunner.run_rfpack()` and `rfpack-inspect` keep `manifest.schema_version = "1.0"`, validate SHA-256 digests and all v1/v2/extended solver payloads (`mesh_quality`, `farfield`, `thermal_drift`, `calibration_profile`, `poynting_audit`, `hb_receipt`, `load_pull_receipt`, `layout_ports`, `accuracy_certificate`, `kb_provenance`, etc.) with thermodynamic PAE/energy-balance/SOA checks, and render standalone zero-CDN HTML reports via `SingleFileHtmlReporter`.
-- **17-tool read-only MCP & Loop Bench Web Workbench**: optional lazy-imported `FastMCP` server exposing **17 atomic read-only tools + 2 catalog resources** (GitHub-only `@v1.3.0`, zero PyPI); zero-CDN bilingual **`Bench Dark` / `Lab Paper`** Web Workbench meeting **WCAG 2.1 AA** contrast, skip-link, `:focus-visible`, and ARIA roles, plus the composite GitHub Action [`action.yml`](../action.yml) (see [`GITHUB_ACTION.md`](GITHUB_ACTION.md)).
+- **19-tool read-only MCP & Loop Bench Web Workbench**: optional lazy-imported `FastMCP` server exposing **19 atomic read-only tools + 2 catalog resources** (GitHub-only `@v1.4.0`, zero PyPI); zero-CDN bilingual **`Bench Dark` / `Lab Paper`** Web Workbench meeting **WCAG 2.1 AA** contrast, skip-link, `:focus-visible`, and ARIA roles, plus the composite GitHub Action [`action.yml`](../action.yml) (see [`GITHUB_ACTION.md`](GITHUB_ACTION.md)).
 - **Read-only guarantees**: never modifies source `.sNp` / `.cti` / `.mdf` / `.subckt` / `.rfpack.zip` files and **never performs silent passivity enforcement**.

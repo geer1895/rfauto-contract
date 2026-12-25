@@ -1,4 +1,4 @@
-# `rfauto-contract` 核心架构与技术细节概览（`v1.3.0`）
+# `rfauto-contract` 核心架构与技术细节概览（`v1.4.0`）
 
 <p align="center">
   <picture>
@@ -8,7 +8,7 @@
   </picture>
 </p>
 
-本文简明介绍 **`rfauto-contract`（`v1.3.0`）如何在不调用任何电磁求解器、也不依赖大模型的前提下，完成射频物理极限预审、`.sNp`/`.cti`/`.mdf` 法医取证、IEEE 370 夹具核验与 `.rfpack.zip` 证据包验收**。全部 40 条规则的前提与 SymPy 证明矩阵（B1–B40）见 [`FIDELITY.md`](FIDELITY.md)，精确数学定义见 [`MATHEMATICAL_SPEC.md`](MATHEMATICAL_SPEC.md)。
+本文简明介绍 **`rfauto-contract`（`v1.4.0`）如何在不调用任何电磁求解器、也不依赖大模型的前提下，完成射频物理极限预审、`.sNp`/`.cti`/`.mdf` 法医取证、IEEE 370 夹具核验与 `.rfpack.zip` 证据包验收**。全部 40 条规则的前提与 SymPy 证明矩阵（B1–B40）见 [`FIDELITY.md`](FIDELITY.md)，精确数学定义见 [`MATHEMATICAL_SPEC.md`](MATHEMATICAL_SPEC.md)。
 
 ---
 
@@ -38,9 +38,9 @@
 - **SI/PI 与 PDN 签核**：面向 `.s2p`/`.s4p`/`.subckt` 的只读瞬态眼图与**简化解析 COM/ERL 近似**（非完整标准认证仿真器），支持多干扰源 FEXT/NEXT 串扰（`checks/si_pi_channel.py`）；直接基于真实 1/2 端口 Touchstone 网络的 **PDN** 目标阻抗与反谐振峰核验（`checks/pdn_signoff.py`）。
 - **不确定度与工艺角**：GUM（JCGM 100/101/102）复数蒙特卡洛、EURAMET cg-12 VNA 预算、OTA 暗室预算、`Cpk` 与单侧 95% Clopper-Pearson `LCB95`。
 
-## 4. 中立 `.rfpack.zip`、17 工具 MCP 与离线 Loop Bench（`v1.3.0`）
+## 4. 中立 `.rfpack.zip`、19 工具 MCP 与离线 Loop Bench（`v1.4.0`）
 
 - **统一退出码**：`0` 通过 / `WARN` / `OUT_OF_SCOPE`，`1` 指标或良率未达标 / Tier-2 违例，**`2` Tier-1 硬公理违例 / 篡改锁失配**，`3` Schema / IO 错误。
 - **`.rfpack.zip` 证据包验收**：`ContractRunner.run_rfpack()` 与 `rfpack-inspect` 保持 `manifest.schema_version = "1.0"`，校验 SHA-256 指纹与全部 v1/v2/扩展求解器载荷（`mesh_quality`、`farfield`、`thermal_drift`、`calibration_profile`、`poynting_audit`、`hb_receipt`、`load_pull_receipt`、`layout_ports`、`accuracy_certificate`、`kb_provenance` 等）及 PAE/能量守恒/SOA 热力学检查，并通过 `SingleFileHtmlReporter` 输出零 CDN 独立 HTML 报告。
-- **17 工具只读 MCP 与 Loop Bench 工作台**：懒导入 `FastMCP` 暴露 **17 个原子只读工具 + 2 个目录资源**（仅 GitHub `@v1.3.0`，永久零 PyPI）；零 CDN 双语 **`Bench Dark` / `Lab Paper`** 工作台满足 **WCAG 2.1 AA** 对比度、skip-link、`:focus-visible` 与 ARIA 角色，配套 GitHub Action [`action.yml`](../action.yml)（详见 [`GITHUB_ACTION.md`](GITHUB_ACTION.md)）。
+- **19 工具只读 MCP 与 Loop Bench 工作台**：懒导入 `FastMCP` 暴露 **19 个原子只读工具 + 2 个目录资源**（仅 GitHub `@v1.4.0`，永久零 PyPI）；零 CDN 双语 **`Bench Dark` / `Lab Paper`** 工作台满足 **WCAG 2.1 AA** 对比度、skip-link、`:focus-visible` 与 ARIA 角色，配套 GitHub Action [`action.yml`](../action.yml)（详见 [`GITHUB_ACTION.md`](GITHUB_ACTION.md)）。
 - **严格只读承诺**：绝不修改原始 `.sNp` / `.cti` / `.mdf` / `.subckt` / `.rfpack.zip` 文件，也**绝不做静默无源强制**来掩盖错误仿真或校准故障。

@@ -1,4 +1,4 @@
-"""Comprehensive regression tests for rfauto-contract v1.3.0 (C-120CT-RFEXAM)."""
+"""Comprehensive regression tests for rfauto-contract v1.4.0 (C-120CT-RFEXAM)."""
 
 from __future__ import annotations
 
@@ -78,7 +78,7 @@ def _make_clean_4p(n_freqs: int = 41) -> NetworkData:
 
 
 def test_v120_version_and_skill_mirror() -> None:
-    assert __version__ == "1.3.0"
+    assert __version__ == "1.4.0"
     root = Path(__file__).resolve().parents[2]
     s1 = (root / "skills" / "rfauto-contract" / "SKILL.md").read_bytes()
     s2 = (root / ".agents" / "skills" / "rfauto-contract" / "SKILL.md").read_bytes()

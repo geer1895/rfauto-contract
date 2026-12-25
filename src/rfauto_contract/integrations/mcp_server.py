@@ -1,4 +1,4 @@
-"""Optional read-only MCP server exposing 17 atomic tools + 2 catalog resources.
+"""Optional read-only MCP server exposing 19 atomic tools + 2 catalog resources.
 
 The tool & resource functions require zero MCP SDK dependency and can be imported directly.
 Installing ``pip install -e ".[mcp]"`` enables ``create_mcp_server()`` and
@@ -569,8 +569,84 @@ def rf_audit_filter(
     return out
 
 
+def rf_plan_spurious(
+    f_rf_min_ghz: float,
+    f_rf_max_ghz: float,
+    f_if_min_ghz: float,
+    f_if_max_ghz: float,
+    *,
+    f_lo_min_ghz: float | None = None,
+    f_lo_max_ghz: float | None = None,
+    injection: Literal["high_side", "low_side", "auto"] = "auto",
+    max_m: int = 5,
+    max_n: int = 5,
+    guard_band_mhz: float = 0.0,
+    target_sfdr_dbc: float = 55.0,
+    spur_table_dbc: dict[str, float] | None = None,
+) -> dict[str, Any]:
+    """Enumerate mixer spurious products (m*f_LO +/- n*f_RF) via interval arithmetic."""
+    from pydantic import ValidationError
+
+    from rfauto_contract.services.spurious_plan import SpuriousPlanSpec, evaluate_spurious_plan
+
+    try:
+        spec = SpuriousPlanSpec(
+            f_rf_min_hz=f_rf_min_ghz * 1e9,
+            f_rf_max_hz=f_rf_max_ghz * 1e9,
+            f_if_min_hz=f_if_min_ghz * 1e9,
+            f_if_max_hz=f_if_max_ghz * 1e9,
+            f_lo_min_hz=(f_lo_min_ghz * 1e9) if f_lo_min_ghz is not None else None,
+            f_lo_max_hz=(f_lo_max_ghz * 1e9) if f_lo_max_ghz is not None else None,
+            injection=injection,
+            max_m=max_m,
+            max_n=max_n,
+            guard_band_hz=guard_band_mhz * 1e6,
+            target_sfdr_dbc=target_sfdr_dbc,
+            spur_table_dbc=spur_table_dbc,
+        )
+        out = evaluate_spurious_plan(spec)
+    except (ValidationError, ValueError) as exc:
+        return {"error": str(exc), "exit_code": 3, "is_error": True}
+    out["exit_code"] = 1 if out["status"] == "FAIL" else 0
+    out["is_error"] = out["status"] == "FAIL"
+    json.dumps(out, allow_nan=False)
+    return out
+
+
+def rf_audit_cam_signoff(
+    manifest_json: str | dict[str, Any],
+    *,
+    ipc356_path: str | None = None,
+    cad_snp_path: str | None = None,
+    cam_snp_path: str | None = None,
+) -> dict[str, Any]:
+    """Read-only CAM equivalence, IPC-D-356A LVS, RF-DFM & CAD/CAM .sNp arbitration."""
+    from pydantic import ValidationError
+
+    from rfauto_contract.checks.cam_signoff import CamSignoffManifest, evaluate_cam_signoff
+
+    try:
+        raw_doc: Any = (
+            json.loads(manifest_json) if isinstance(manifest_json, str) else manifest_json
+        )
+        if not isinstance(raw_doc, dict):
+            raise ValueError("manifest_json must decode to a JSON object.")
+        parsed = CamSignoffManifest.model_validate(raw_doc)
+        out = evaluate_cam_signoff(
+            parsed,
+            ipc356_path=ipc356_path,
+            cad_snp_path=cad_snp_path,
+            cam_snp_path=cam_snp_path,
+        )
+    except (ValidationError, json.JSONDecodeError, OSError, ValueError) as exc:
+        return {"error": str(exc), "exit_code": 3, "is_error": True}
+    out["is_error"] = int(out["exit_code"]) != 0
+    json.dumps(out, allow_nan=False)
+    return out
+
+
 def create_mcp_server() -> Any:
-    """Instantiate a FastMCP server exposing 17 atomic tools + 2 read-only catalog resources."""
+    """Instantiate a FastMCP server exposing 19 atomic tools + 2 read-only catalog resources."""
     try:
         from mcp.server.fastmcp import FastMCP
     except ImportError as exc:
@@ -578,7 +654,7 @@ def create_mcp_server() -> Any:
             "Optional MCP dependency is not installed. "
             'Install it with: pip install -e ".[mcp]" '
             "(or from GitHub Release / "
-            "git+https://github.com/geer1895/rfauto-contract.git@v1.3.0#egg=rfauto-contract[mcp])"
+            "git+https://github.com/geer1895/rfauto-contract.git@v1.4.0#egg=rfauto-contract[mcp])"
         ) from exc
 
     server = FastMCP("rfauto-contract")
@@ -599,6 +675,8 @@ def create_mcp_server() -> Any:
     server.tool()(rf_analyze_stability)
     server.tool()(rf_verify_batch)
     server.tool()(rf_audit_filter)
+    server.tool()(rf_plan_spurious)
+    server.tool()(rf_audit_cam_signoff)
     server.resource("rfauto-contract://catalog/bounds")(rf_resource_bounds_catalog)
     server.resource("rfauto-contract://catalog/metrics")(rf_resource_metrics_catalog)
     return server

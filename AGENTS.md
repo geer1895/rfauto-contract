@@ -1,6 +1,6 @@
 # `AGENTS.md` — Rapid-Start Handbook for AI Coding Agents
 
-Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` forensic judge (`rfauto-contract`, CLI alias `rf-contract`, `v1.3.0`). Part of the decoupled **RFAuto** ecosystem; 100% standalone.
+Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` forensic judge (`rfauto-contract`, CLI alias `rf-contract`, `v1.4.0`). Part of the decoupled **RFAuto** ecosystem; 100% standalone.
 
 ## Task → Command Decision Table
 
@@ -26,10 +26,11 @@ Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Tou
 | Evaluate cascaded RF link budget (Gain/NF/IIP3/SFDR/MDS/EVM/ADC) | `rfauto-contract budget examples/link_budget_demo.yaml --markdown --html rf_reports/budget.html --emit-contracts-dir rf_reports/stages/` |
 | SI/PI transient eye & simplified analytical COM/ERL signoff (`.s2p`/`.s4p`/`.subckt`) | `rfauto-contract si-pi channel.s4p --bit-rate-gbps 112 --modulation pam4 --json` |
 | PDN target impedance & anti-resonance signoff (`.s1p`/`.s2p`) | `rfauto-contract pdn pdn.s2p --vdd-v 1.0 --delta-i-max-a 10 --json` |
+| Manufacturing, IPC-D-356A LVS, RF-DFM & CAD/CAM equivalence signoff | `rfauto-contract cam-signoff <manifest.json> [--ipc356 test.d356] [--cad-snp cad.s2p --cam-snp cam.s2p] --json` |
 | Mixer spurious planning (interval arithmetic) | `rfauto-contract spurious --f-rf-min-ghz 2.4 --f-rf-max-ghz 2.5 --f-if-min-ghz 0.4 --f-if-max-ghz 0.45 --json` |
 | Referee self-test (6 positive/negative physics controls) | `rfauto-contract self-test` |
 
-Other utilities: `rfauto-contract rules --json` (`40` bounds = `6` `.sNp` data-driven + `34` analytical pre-flight, `29` metrics), `rfauto-contract schema --kind contract|budget --out schema.json`, `rfauto-contract lock <file.yaml>`, `rfauto-contract validate-suite benchmarks/suite_v1 --strict`, `rfauto-contract version`.
+Other utilities: `rfauto-contract rules --json` (`40` bounds = `6` `.sNp` data-driven + `34` analytical pre-flight, `29` metrics), `rfauto-contract schema --kind contract|budget|cam --out schema.json`, `rfauto-contract lock <file.yaml>`, `rfauto-contract validate-suite benchmarks/suite_v1 --strict`, `rfauto-contract version`.
 
 ## Exit Code Contract
 
@@ -58,15 +59,15 @@ from rfauto_contract.integrations.mcp_server import (
 )
 ```
 
-## Optional Read-Only MCP Server (17 Tools + 2 Resources)
+## Optional Read-Only MCP Server (19 Tools + 2 Resources)
 
-Install with `pip install -e ".[mcp]"` (GitHub-only, no PyPI; or `git+https://github.com/geer1895/rfauto-contract.git@v1.3.0`), then run via stdio:
+Install with `pip install -e ".[mcp]"` (GitHub-only, no PyPI; or `git+https://github.com/geer1895/rfauto-contract.git@v1.4.0`), then run via stdio:
 
 ```bash
 python -c "from rfauto_contract.integrations.mcp_server import run_stdio_server; run_stdio_server()"
 ```
 
-Tools: `rf_check_bounds`, `rf_check_contract`, `rf_audit_sparam`, `rf_diff_sparams`, `rf_calc_link_budget`, `rf_check_feasibility`, `rf_inspect_rfpack`, `rf_batch_diagnose`, `rf_check_corners`, `rf_synthesize_l_match`, `rf_audit_si_pi_channel`, `rf_audit_pdn_signoff`, `rf_audit_fixture`, `rf_inject_fault`, `rf_analyze_stability`, `rf_verify_batch`, `rf_audit_filter`.
+Tools: `rf_check_bounds`, `rf_check_contract`, `rf_audit_sparam`, `rf_diff_sparams`, `rf_calc_link_budget`, `rf_check_feasibility`, `rf_inspect_rfpack`, `rf_batch_diagnose`, `rf_check_corners`, `rf_synthesize_l_match`, `rf_audit_si_pi_channel`, `rf_audit_pdn_signoff`, `rf_audit_fixture`, `rf_inject_fault`, `rf_analyze_stability`, `rf_verify_batch`, `rf_audit_filter`, `rf_plan_spurious`, `rf_audit_cam_signoff`.
 Resources: `rfauto-contract://catalog/bounds`, `rfauto-contract://catalog/metrics`.
 
 ## 5 Non-Negotiable Rules

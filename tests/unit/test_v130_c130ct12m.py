@@ -1,4 +1,4 @@
-"""Comprehensive unit & regression tests for rfauto-contract v1.3.0 (C-130CT-12M)."""
+"""Comprehensive unit & regression tests for rfauto-contract v1.4.0 (C-130CT-12M)."""
 
 from __future__ import annotations
 
@@ -101,7 +101,7 @@ def _make_cameron_filter_2p(
 
 
 def test_v130_version_counts_and_dual_mirror_skill() -> None:
-    assert __version__ == "1.3.0"
+    assert __version__ == "1.4.0"
     assert len(SUPPORTED_FAULTS) == 9
     assert "intergrid_non_passive" in SUPPORTED_FAULTS
     m_reg = create_default_metric_registry()

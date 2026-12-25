@@ -1,0 +1,916 @@
+"""Read-only manufacturing, LVS, RF-DFM & CAD-vs-CAM equivalence signoff referee.
+
+Performs 4 deterministic read-only checks without mutating CAD/CAM/Touchstone inputs:
+1. Geometric CAD-vs-CAM equivalence gate (copper layer count, scale |s-1| <= 1e-6,
+   chirality det > 0, Hausdorff distance, XOR area ratio; HARD_VIOLATION -> exit 2
+   on unit/scale error, mirror flip, or missing copper layer).
+2. Clean-room 80-column IPC-D-356A (.d356) parser (317/327 records) + bare-board
+   LVS net-compare (0 shorts, 0 opens, 0 swapped RF ports; HARD_VIOLATION -> exit 2).
+3. RF stackup & DFM physical checks:
+   - Via backdrill stub resonance: f_notch = c0 / (4 * l_stub_max * sqrt(eps_eff)) >= 1.5 * f_max.
+   - Un-windowed LPI solder mask over RF lines (Delta Z0, Delta IL estimate).
+   - Trapezoidal etch sidewall (45-75 deg) + Hammerstad/Huray foil roughness Z0 corners.
+   - Ground via-fence pitch <= lambda_g(f_max) / 8 & reference-plane split guard.
+4. Optional CAD-vs-CAM .sNp arbitration gate (|S_CAM - S_CAD|_max, TDR Delta Z0).
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from rfauto_contract.checks.time_domain import compute_tdr_profiles_batch
+from rfauto_contract.core.enums import CheckStatus, VerdictTier
+from rfauto_contract.core.models import CheckResult, NetworkData
+from rfauto_contract.io.touchstone import TouchstoneLoadError, load_touchstone
+
+C0_M_PER_S = 299_792_458.0
+MU0_H_PER_M = 4.0e-7 * math.pi
+SIGMA_CU_S_PER_M = 5.8e7
+
+
+class GeometricEquivSpec(BaseModel):
+    """CAD-vs-CAM geometric equivalence summary emitted by layout/CAM tooling."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    expected_layer_count: int = Field(ge=1)
+    actual_layer_count: int = Field(ge=0)
+    scale_factor: float = Field(default=1.0, gt=0.0)
+    chirality_det: float = Field(default=1.0)
+    transform_matrix_2x2: tuple[tuple[float, float], tuple[float, float]] | None = None
+    hausdorff_um: float = Field(default=0.0, ge=0.0)
+    xor_ratio: float = Field(default=0.0, ge=0.0, le=1.0)
+    scale_tol: float = Field(default=1.0e-6, gt=0.0)
+    max_hausdorff_um: float = Field(default=5.0, ge=0.0)
+    max_xor_ratio: float = Field(default=0.005, ge=0.0, le=1.0)
+
+
+class StackupDfmSpec(BaseModel):
+    """RF stackup & DFM physical verification parameters."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    f_max_hz: float = Field(gt=0.0)
+    eps_eff: float = Field(ge=1.0)
+    z0_nominal_ohm: float = Field(default=50.0, gt=0.0)
+    # Via backdrill stub resonance
+    l_stub_max_mm: float | None = Field(default=None, ge=0.0)
+    min_backdrill_ratio: float = Field(default=1.5, gt=0.0)
+    # Solder mask over RF lines
+    solder_mask_windowed: bool = True
+    mask_er: float = Field(default=3.6, ge=1.0)
+    mask_loss_tan: float = Field(default=0.025, ge=0.0)
+    mask_thickness_um: float = Field(default=20.0, ge=0.0)
+    substrate_height_um: float = Field(default=127.0, gt=0.0)
+    rf_line_length_mm: float = Field(default=25.0, ge=0.0)
+    max_solder_mask_delta_z0_ohm: float = Field(default=3.0, ge=0.0)
+    max_solder_mask_delta_il_db: float = Field(default=0.5, ge=0.0)
+    # Etch sidewall & foil roughness
+    etch_sidewall_deg: float | None = Field(default=None, gt=0.0, lt=90.0)
+    etch_sidewall_min_deg: float = Field(default=45.0, gt=0.0, lt=90.0)
+    etch_sidewall_max_deg: float = Field(default=75.0, gt=0.0, lt=90.0)
+    copper_thickness_um: float = Field(default=35.0, gt=0.0)
+    trace_width_um: float = Field(default=250.0, gt=0.0)
+    foil_rq_um: float = Field(default=0.8, ge=0.0)
+    huray_sphere_radius_um: float | None = Field(default=None, gt=0.0)
+    huray_surface_ratio: float | None = Field(default=None, ge=0.0)
+    max_z0_corner_delta_ohm: float = Field(default=5.0, ge=0.0)
+    # Ground via-fence & reference-plane split guard
+    via_fence_pitch_mm: float | None = Field(default=None, gt=0.0)
+    max_via_fence_lambda_frac: float = Field(default=0.125, gt=0.0, le=0.5)
+    ref_plane_splits_crossed: int = Field(default=0, ge=0)
+
+
+class LvsExpectationSpec(BaseModel):
+    """Expected net connectivity and RF port assignments for bare-board LVS."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    expected_nets: dict[str, list[str]] = Field(default_factory=dict)
+    rf_ports: dict[str, str] = Field(default_factory=dict)
+
+
+class SnpArbitrationThresholds(BaseModel):
+    """Thresholds for optional CAD-vs-CAM Touchstone S-parameter arbitration."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    max_delta_s_abs: float = Field(default=0.05, gt=0.0, le=2.0)
+    max_tdr_delta_z0_ohm: float = Field(default=3.0, gt=0.0)
+    z_ref_ohm: float = Field(default=50.0, gt=0.0)
+
+
+class CamSignoffManifest(BaseModel):
+    """Strict input manifest for `rfauto-contract cam-signoff`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str = "1.0"
+    design_name: str = "unnamed_rf_board"
+    geometric_equiv: GeometricEquivSpec | None = None
+    lvs: LvsExpectationSpec | None = None
+    stackup_dfm: StackupDfmSpec | None = None
+    snp_thresholds: SnpArbitrationThresholds = Field(default_factory=SnpArbitrationThresholds)
+
+    @model_validator(mode="after")
+    def _check_non_empty_name(self) -> CamSignoffManifest:
+        if not self.design_name.strip():
+            raise ValueError("design_name must be non-empty.")
+        return self
+
+
+@dataclass(frozen=True, slots=True)
+class Ipc356Record:
+    """Single IPC-D-356A test record (317 through-hole / 327 SMT)."""
+
+    record_type: str
+    net_name: str
+    refdes: str
+    pin: str
+    endpoint_id: str
+    x_coord: str
+    y_coord: str
+    raw_line: str
+
+
+def _parse_xy_token(line: str, prefix: str) -> str:
+    idx = line.find(prefix)
+    if idx < 0:
+        return ""
+    seg = line[idx : idx + 8].strip()
+    return seg
+
+
+def parse_ipc356_d356(text: str) -> list[Ipc356Record]:
+    """Clean-room parser for 80-column IPC-D-356A bare-board netlist test records.
+
+    Parses record types ``317`` (through-hole) and ``327`` (SMT) using fixed
+    column slices defined by the public IPC-D-356A format:
+      - cols 0:3   record type (317 / 327)
+      - cols 3:17  net name (up to 14 chars)
+      - cols 20:26 reference designator
+      - cols 27:31 pin number
+      - remainder  access/hole/X/Y coordinate tokens
+    Comment lines (``C``), parameter lines (``P``), blank lines, and end marker
+    (``999``) are skipped. Non-empty malformed test records raise ``ValueError``.
+    """
+    records: list[Ipc356Record] = []
+    for lineno, raw in enumerate(text.splitlines(), start=1):
+        if not raw.strip():
+            continue
+        rec_type = raw[:3].strip()
+        if rec_type in ("C", "P", "999") or raw.startswith(("C ", "P ", "C\t", "P\t")):
+            continue
+        if rec_type in ("317", "327"):
+            if len(raw) < 31:
+                raise ValueError(
+                    f"IPC-D-356A line {lineno}: {rec_type} record truncated "
+                    f"(len={len(raw)} < 31): {raw!r}"
+                )
+            net_name = raw[3:17].strip()
+            refdes = raw[20:26].strip()
+            pin = raw[27:31].strip()
+            if not net_name:
+                raise ValueError(
+                    f"IPC-D-356A line {lineno}: {rec_type} record missing net name."
+                )
+            if not refdes or not pin:
+                raise ValueError(
+                    f"IPC-D-356A line {lineno}: {rec_type} record missing refdes/pin "
+                    f"(refdes={refdes!r}, pin={pin!r})."
+                )
+            tail = raw[31:]
+            records.append(
+                Ipc356Record(
+                    record_type=rec_type,
+                    net_name=net_name,
+                    refdes=refdes,
+                    pin=pin,
+                    endpoint_id=f"{refdes}.{pin}",
+                    x_coord=_parse_xy_token(tail, "X"),
+                    y_coord=_parse_xy_token(tail, "Y"),
+                    raw_line=raw,
+                )
+            )
+            continue
+        if rec_type.isdigit() and len(rec_type) == 3:
+            # Skip other valid 3-digit IPC-D-356A records (e.g. 367/377/389) honestly.
+            continue
+        raise ValueError(
+            f"IPC-D-356A line {lineno}: unrecognized record header {raw[:10]!r}."
+        )
+    return records
+
+
+def _check_geometric_equiv(spec: GeometricEquivSpec) -> CheckResult:
+    hard_issues: list[str] = []
+    soft_issues: list[str] = []
+
+    scale = spec.scale_factor
+    chirality = spec.chirality_det
+    if spec.transform_matrix_2x2 is not None:
+        (a, b), (c, d) = spec.transform_matrix_2x2
+        det = a * d - b * c
+        chirality = det
+        if abs(spec.scale_factor - 1.0) <= 1e-15 and abs(det) > 0.0:
+            scale = math.sqrt(abs(det))
+
+    if spec.actual_layer_count != spec.expected_layer_count:
+        hard_issues.append(
+            f"Copper layer count mismatch: actual={spec.actual_layer_count} "
+            f"vs expected={spec.expected_layer_count}."
+        )
+    if abs(scale - 1.0) > spec.scale_tol:
+        hard_issues.append(
+            f"Scale/unit error: scale={scale:.9g} (|s-1|={abs(scale - 1.0):.3e} "
+            f"> tol {spec.scale_tol:.3e})."
+        )
+    if chirality <= 0.0 or not math.isfinite(chirality):
+        hard_issues.append(
+            f"Mirror/chirality violation: det={chirality:.6g} <= 0."
+        )
+    if spec.hausdorff_um > spec.max_hausdorff_um:
+        soft_issues.append(
+            f"Hausdorff deviation {spec.hausdorff_um:.3f} um > {spec.max_hausdorff_um:.3f} um."
+        )
+    if spec.xor_ratio > spec.max_xor_ratio:
+        soft_issues.append(
+            f"XOR area ratio {spec.xor_ratio:.5f} > {spec.max_xor_ratio:.5f}."
+        )
+
+    details: dict[str, Any] = {
+        "expected_layer_count": spec.expected_layer_count,
+        "actual_layer_count": spec.actual_layer_count,
+        "scale_factor": scale,
+        "scale_error": abs(scale - 1.0),
+        "chirality_det": chirality,
+        "hausdorff_um": spec.hausdorff_um,
+        "xor_ratio": spec.xor_ratio,
+        "hard_issues": hard_issues,
+        "soft_issues": soft_issues,
+    }
+    if hard_issues:
+        return CheckResult(
+            rule_id="checks.cam.geometric_equiv",
+            category="cam",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.FAIL,
+            measured=abs(scale - 1.0),
+            limit=spec.scale_tol,
+            margin=-1.0,
+            units="ratio",
+            message="Geometric CAD-vs-CAM HARD_VIOLATION: " + "; ".join(hard_issues),
+            remediation_hint=(
+                "Verify Gerber/ODB++/IPC-2581 units (mm vs mil), copper layer stack order, "
+                "and top/bottom mirror polarity before fabrication release."
+            ),
+            details=details,
+        )
+    if soft_issues:
+        return CheckResult(
+            rule_id="checks.cam.geometric_equiv",
+            category="cam",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.FAIL,
+            measured=max(spec.hausdorff_um, spec.xor_ratio),
+            limit=spec.max_hausdorff_um,
+            margin=spec.max_hausdorff_um - spec.hausdorff_um,
+            units="um",
+            message="Geometric CAD-vs-CAM tolerance exceeded: " + "; ".join(soft_issues),
+            remediation_hint=(
+                "Inspect polygon export arc tolerance, copper pour fill parity, and "
+                "Boolean cleaning slivers between CAD and CAM outputs."
+            ),
+            details=details,
+        )
+    return CheckResult(
+        rule_id="checks.cam.geometric_equiv",
+        category="cam",
+        tier=VerdictTier.SPEC_ASSERTION,
+        status=CheckStatus.PASS,
+        measured=spec.hausdorff_um,
+        limit=spec.max_hausdorff_um,
+        margin=spec.max_hausdorff_um - spec.hausdorff_um,
+        units="um",
+        message=(
+            f"Geometric CAD-vs-CAM equivalence PASS "
+            f"(layers={spec.actual_layer_count}, scale={scale:.9g}, "
+            f"det={chirality:.6g}, hausdorff={spec.hausdorff_um:.3f} um, "
+            f"xor={spec.xor_ratio:.5f})."
+        ),
+        details=details,
+    )
+
+
+def _check_ipc356_lvs(
+    records: list[Ipc356Record],
+    lvs: LvsExpectationSpec | None,
+) -> CheckResult:
+    actual_net_to_pins: dict[str, set[str]] = {}
+    actual_pin_to_net: dict[str, str] = {}
+    conflicts: list[str] = []
+    for rec in records:
+        prev = actual_pin_to_net.get(rec.endpoint_id)
+        if prev is not None and prev != rec.net_name:
+            conflicts.append(
+                f"Endpoint {rec.endpoint_id} assigned to multiple IPC nets: "
+                f"{prev!r} vs {rec.net_name!r}."
+            )
+        actual_pin_to_net[rec.endpoint_id] = rec.net_name
+        actual_net_to_pins.setdefault(rec.net_name, set()).add(rec.endpoint_id)
+
+    if lvs is None or (not lvs.expected_nets and not lvs.rf_ports):
+        return CheckResult(
+            rule_id="checks.cam.ipc356_lvs",
+            category="cam",
+            tier=VerdictTier.HARD_VIOLATION if conflicts else VerdictTier.SPEC_ASSERTION,
+            status=CheckStatus.OUT_OF_SCOPE if not conflicts else CheckStatus.FAIL,
+            message=(
+                f"Parsed {len(records)} IPC-D-356A record(s) across "
+                f"{len(actual_net_to_pins)} net(s); no expected_nets supplied for LVS compare."
+                if not conflicts
+                else "IPC-D-356A internal short/conflict: " + "; ".join(conflicts)
+            ),
+            details={
+                "record_count": len(records),
+                "actual_net_count": len(actual_net_to_pins),
+                "conflicts": conflicts,
+            },
+        )
+
+    expected_pin_to_net: dict[str, str] = {}
+    for net_name, pins in lvs.expected_nets.items():
+        for pin in pins:
+            expected_pin_to_net[pin.strip()] = net_name.strip()
+
+    shorts: list[dict[str, Any]] = []
+    opens: list[dict[str, Any]] = []
+    swapped_ports: list[dict[str, Any]] = []
+
+    # Detect shorts: one actual net merges pins from >= 2 expected nets.
+    for act_net, act_pins in sorted(actual_net_to_pins.items()):
+        exp_nets = sorted(
+            {expected_pin_to_net[p] for p in act_pins if p in expected_pin_to_net}
+        )
+        if len(exp_nets) > 1:
+            shorts.append({"actual_net": act_net, "merged_expected_nets": exp_nets})
+
+    # Detect opens: expected pins missing or split across multiple actual nets.
+    for exp_net, exp_pins_list in sorted(lvs.expected_nets.items()):
+        exp_pins = [p.strip() for p in exp_pins_list]
+        missing = sorted(p for p in exp_pins if p not in actual_pin_to_net)
+        present_nets = sorted({actual_pin_to_net[p] for p in exp_pins if p in actual_pin_to_net})
+        if missing or len(present_nets) > 1:
+            opens.append(
+                {
+                    "expected_net": exp_net,
+                    "missing_pins": missing,
+                    "split_actual_nets": present_nets,
+                }
+            )
+
+    # Detect swapped RF ports: rf_ports maps port_label -> expected net or endpoint.
+    if lvs.rf_ports:
+        expected_port_by_pin: dict[str, str] = {}
+        expected_port_by_net: dict[str, str] = {}
+        for port_id, target in lvs.rf_ports.items():
+            t = target.strip()
+            if "." in t:
+                expected_port_by_pin[t] = port_id
+            else:
+                expected_port_by_net[t] = port_id
+        for port_id, target in sorted(lvs.rf_ports.items()):
+            t = target.strip()
+            if "." in t:
+                pin_act_net = actual_pin_to_net.get(t)
+                if pin_act_net is None:
+                    swapped_ports.append(
+                        {"port": port_id, "endpoint": t, "reason": "endpoint_missing"}
+                    )
+                else:
+                    # Check if this actual net carries another RF port's expected net.
+                    pin_exp_net = expected_pin_to_net.get(t)
+                    if pin_exp_net is not None and pin_act_net != pin_exp_net:
+                        other = expected_port_by_net.get(pin_act_net)
+                        swapped_ports.append(
+                            {
+                                "port": port_id,
+                                "endpoint": t,
+                                "expected_net": pin_exp_net,
+                                "actual_net": pin_act_net,
+                                "swapped_with": other,
+                            }
+                        )
+            else:
+                # Port mapped to expected net name: check all pins of that expected net.
+                exp_pins = [p.strip() for p in lvs.expected_nets.get(t, [])]
+                act_nets = sorted(
+                    {actual_pin_to_net[p] for p in exp_pins if p in actual_pin_to_net}
+                )
+                if exp_pins and (len(act_nets) != 1 or act_nets[0] != t):
+                    swapped_ports.append(
+                        {
+                            "port": port_id,
+                            "expected_net": t,
+                            "actual_nets": act_nets,
+                        }
+                    )
+                elif not exp_pins and t not in actual_net_to_pins:
+                    swapped_ports.append(
+                        {"port": port_id, "expected_net": t, "reason": "net_missing"}
+                    )
+                elif act_nets:
+                    # Check whether any pin on the actual net belongs to a different RF port.
+                    for p in actual_net_to_pins.get(act_nets[0], set()):
+                        other_p = expected_port_by_pin.get(p)
+                        if other_p is not None and other_p != port_id:
+                            swapped_ports.append(
+                                {
+                                    "port": port_id,
+                                    "expected_net": t,
+                                    "actual_net": act_nets[0],
+                                    "swapped_with": other_p,
+                                }
+                            )
+
+    total_faults = len(shorts) + len(opens) + len(swapped_ports) + len(conflicts)
+    details = {
+        "record_count": len(records),
+        "actual_net_count": len(actual_net_to_pins),
+        "shorts": shorts,
+        "opens": opens,
+        "swapped_rf_ports": swapped_ports,
+        "conflicts": conflicts,
+    }
+    if total_faults > 0:
+        return CheckResult(
+            rule_id="checks.cam.ipc356_lvs",
+            category="cam",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.FAIL,
+            measured=float(total_faults),
+            limit=0.0,
+            margin=-float(total_faults),
+            units="count",
+            message=(
+                f"Bare-board IPC-D-356A LVS HARD_VIOLATION: "
+                f"shorts={len(shorts)}, opens={len(opens)}, "
+                f"swapped_rf_ports={len(swapped_ports)}, conflicts={len(conflicts)}."
+            ),
+            remediation_hint=(
+                "Resolve all shorts, opens, and swapped RF port nets before releasing "
+                "Gerbers/ODB++ to board fabrication."
+            ),
+            details=details,
+        )
+    return CheckResult(
+        rule_id="checks.cam.ipc356_lvs",
+        category="cam",
+        tier=VerdictTier.SPEC_ASSERTION,
+        status=CheckStatus.PASS,
+        measured=0.0,
+        limit=0.0,
+        margin=0.0,
+        units="count",
+        message=(
+            f"Bare-board IPC-D-356A LVS PASS "
+            f"({len(records)} records, {len(actual_net_to_pins)} nets, "
+            f"0 shorts, 0 opens, 0 swapped RF ports)."
+        ),
+        details=details,
+    )
+
+
+def _check_stackup_dfm(spec: StackupDfmSpec) -> list[CheckResult]:
+    results: list[CheckResult] = []
+    sqrt_eps = math.sqrt(spec.eps_eff)
+    lambda_g_mm = (C0_M_PER_S / (spec.f_max_hz * sqrt_eps)) * 1e3
+
+    # 3a. Via backdrill stub resonance
+    if spec.l_stub_max_mm is not None:
+        if spec.l_stub_max_mm <= 0.0:
+            results.append(
+                CheckResult(
+                    rule_id="checks.cam.dfm.backdrill_stub",
+                    category="cam",
+                    tier=VerdictTier.SPEC_ASSERTION,
+                    status=CheckStatus.PASS,
+                    measured=None,
+                    limit=spec.min_backdrill_ratio * spec.f_max_hz,
+                    units="Hz",
+                    message="Via backdrill stub length is 0 mm (no quarter-wave stub notch).",
+                    details={"l_stub_max_mm": 0.0, "f_max_hz": spec.f_max_hz},
+                )
+            )
+        else:
+            l_stub_m = spec.l_stub_max_mm * 1e-3
+            f_notch_hz = C0_M_PER_S / (4.0 * l_stub_m * sqrt_eps)
+            ratio = f_notch_hz / spec.f_max_hz
+            ok = ratio >= spec.min_backdrill_ratio
+            results.append(
+                CheckResult(
+                    rule_id="checks.cam.dfm.backdrill_stub",
+                    category="cam",
+                    tier=VerdictTier.CONDITIONAL_BOUND,
+                    status=CheckStatus.PASS if ok else CheckStatus.FAIL,
+                    measured=f_notch_hz,
+                    limit=spec.min_backdrill_ratio * spec.f_max_hz,
+                    margin=f_notch_hz - spec.min_backdrill_ratio * spec.f_max_hz,
+                    units="Hz",
+                    message=(
+                        f"Backdrill stub resonance f_notch={f_notch_hz / 1e9:.3f} GHz "
+                        f"({ratio:.2f}x f_max={spec.f_max_hz / 1e9:.3f} GHz, "
+                        f"req >= {spec.min_backdrill_ratio:.2f}x)."
+                    ),
+                    remediation_hint=(
+                        None
+                        if ok
+                        else "Reduce maximum backdrill stub length l_stub_max or switch to "
+                        "blind/buried microvias so f_notch >= 1.5 * f_max."
+                    ),
+                    details={
+                        "l_stub_max_mm": spec.l_stub_max_mm,
+                        "eps_eff": spec.eps_eff,
+                        "f_notch_hz": f_notch_hz,
+                        "f_max_hz": spec.f_max_hz,
+                        "ratio": ratio,
+                        "derived": True,
+                    },
+                )
+            )
+
+    # 3b. Un-windowed LPI solder mask over RF lines
+    if not spec.solder_mask_windowed:
+        # First-order microstrip dielectric loading estimate (mask fills fringing height).
+        fill_frac = min(0.25, 0.45 * (spec.mask_thickness_um / max(spec.substrate_height_um, 1.0)))
+        eps_eff_masked = spec.eps_eff + fill_frac * (spec.mask_er - 1.0)
+        z0_masked = spec.z0_nominal_ohm * math.sqrt(spec.eps_eff / max(eps_eff_masked, 1.0))
+        delta_z0 = z0_masked - spec.z0_nominal_ohm
+        eff_loss_tan = fill_frac * spec.mask_loss_tan
+        beta = (2.0 * math.pi * spec.f_max_hz / C0_M_PER_S) * math.sqrt(eps_eff_masked)
+        alpha_d_np_per_m = 0.5 * beta * eff_loss_tan
+        delta_il_db = alpha_d_np_per_m * 8.685889638065037 * (spec.rf_line_length_mm * 1e-3)
+        ok_mask = (
+            abs(delta_z0) <= spec.max_solder_mask_delta_z0_ohm
+            and delta_il_db <= spec.max_solder_mask_delta_il_db
+        )
+        results.append(
+            CheckResult(
+                rule_id="checks.cam.dfm.solder_mask",
+                category="cam",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.PASS if ok_mask else CheckStatus.FAIL,
+                measured=abs(delta_z0),
+                limit=spec.max_solder_mask_delta_z0_ohm,
+                margin=spec.max_solder_mask_delta_z0_ohm - abs(delta_z0),
+                units="Ohm",
+                message=(
+                    "Un-windowed LPI solder mask over RF line: "
+                    f"Delta Z0={delta_z0:+.2f} Ohm "
+                    f"(lim +/-{spec.max_solder_mask_delta_z0_ohm:.2f}), "
+                    f"Delta IL={delta_il_db:.3f} dB "
+                    f"(lim {spec.max_solder_mask_delta_il_db:.3f} dB)."
+                ),
+                remediation_hint=(
+                    None
+                    if ok_mask
+                    else "Open solder-mask windows (solder mask relief) over high-frequency "
+                    "RF traces or re-tune trace width for coated eps_eff."
+                ),
+                details={
+                    "solder_mask_windowed": False,
+                    "eps_eff_nominal": spec.eps_eff,
+                    "eps_eff_masked": eps_eff_masked,
+                    "z0_masked_ohm": z0_masked,
+                    "delta_z0_ohm": delta_z0,
+                    "delta_il_db": delta_il_db,
+                    "derived": True,
+                },
+            )
+        )
+    else:
+        results.append(
+            CheckResult(
+                rule_id="checks.cam.dfm.solder_mask",
+                category="cam",
+                tier=VerdictTier.SPEC_ASSERTION,
+                status=CheckStatus.PASS,
+                measured=0.0,
+                limit=spec.max_solder_mask_delta_z0_ohm,
+                margin=spec.max_solder_mask_delta_z0_ohm,
+                units="Ohm",
+                message="Solder mask is windowed over RF traces (Delta Z0=0, Delta IL=0).",
+                details={"solder_mask_windowed": True},
+            )
+        )
+
+    # 3c. Trapezoidal etch sidewall (45-75 deg) + Hammerstad/Huray roughness Z0 corners
+    if spec.etch_sidewall_deg is not None:
+        angle = spec.etch_sidewall_deg
+        angle_ok = spec.etch_sidewall_min_deg <= angle <= spec.etch_sidewall_max_deg
+        delta_w_um = 2.0 * spec.copper_thickness_um / math.tan(math.radians(angle))
+        w_eff_top = max(spec.trace_width_um - delta_w_um, 1.0)
+        w_eff_bot = spec.trace_width_um + delta_w_um
+        # Approximate microstrip impedance sensitivity: Z0 ~ 1 / sqrt(W_eff / h + 1.393)
+        h = spec.substrate_height_um
+        z0_nom_proxy = 1.0 / math.sqrt(spec.trace_width_um / h + 1.393)
+        z0_hi = spec.z0_nominal_ohm * (1.0 / math.sqrt(w_eff_top / h + 1.393)) / z0_nom_proxy
+        z0_lo = spec.z0_nominal_ohm * (1.0 / math.sqrt(w_eff_bot / h + 1.393)) / z0_nom_proxy
+        delta_z0_corner = 0.5 * (z0_hi - z0_lo)
+
+        skin_depth_m = math.sqrt(1.0 / (math.pi * spec.f_max_hz * MU0_H_PER_M * SIGMA_CU_S_PER_M))
+        skin_depth_um = max(skin_depth_m * 1e6, 1e-6)
+        k_hammerstad = 1.0 + (2.0 / math.pi) * math.atan(
+            1.4 * (spec.foil_rq_um / skin_depth_um) ** 2
+        )
+        if spec.huray_sphere_radius_um is not None and spec.huray_surface_ratio is not None:
+            k_rough = 1.0 + spec.huray_surface_ratio / (
+                1.0
+                + skin_depth_um / spec.huray_sphere_radius_um
+                + 0.5 * (skin_depth_um / spec.huray_sphere_radius_um) ** 2
+            )
+            rough_model = "huray_snowball"
+        else:
+            k_rough = k_hammerstad
+            rough_model = "hammerstad_jensen"
+
+        ok_etch = angle_ok and (delta_z0_corner <= spec.max_z0_corner_delta_ohm)
+        results.append(
+            CheckResult(
+                rule_id="checks.cam.dfm.etch_roughness",
+                category="cam",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.PASS if ok_etch else CheckStatus.FAIL,
+                measured=delta_z0_corner,
+                limit=spec.max_z0_corner_delta_ohm,
+                margin=spec.max_z0_corner_delta_ohm - delta_z0_corner,
+                units="Ohm",
+                message=(
+                    f"Etch sidewall={angle:.1f} deg "
+                    f"(allowed {spec.etch_sidewall_min_deg:.0f}-"
+                    f"{spec.etch_sidewall_max_deg:.0f} deg), "
+                    f"Z0 corner=[{z0_lo:.2f}, {z0_hi:.2f}] Ohm "
+                    f"(+/-{delta_z0_corner:.2f} Ohm), "
+                    f"{rough_model} K_sr={k_rough:.3f} at {spec.f_max_hz / 1e9:.2f} GHz."
+                ),
+                remediation_hint=(
+                    None
+                    if ok_etch
+                    else "Keep trapezoidal etch sidewall within 45-75 deg, tighten copper "
+                    "thickness tolerance, or specify smoother HVLP/VLP foil."
+                ),
+                details={
+                    "etch_sidewall_deg": angle,
+                    "angle_in_range": angle_ok,
+                    "delta_w_um": delta_w_um,
+                    "z0_corner_min_ohm": z0_lo,
+                    "z0_corner_max_ohm": z0_hi,
+                    "delta_z0_corner_ohm": delta_z0_corner,
+                    "skin_depth_um": skin_depth_um,
+                    "roughness_model": rough_model,
+                    "roughness_factor_k": k_rough,
+                    "derived": True,
+                },
+            )
+        )
+
+    # 3d. Ground via-fence pitch <= lambda_g(f_max) / 8 & reference-plane split guard
+    if spec.via_fence_pitch_mm is not None or spec.ref_plane_splits_crossed > 0:
+        max_pitch_mm = lambda_g_mm * spec.max_via_fence_lambda_frac
+        pitch_ok = (
+            True
+            if spec.via_fence_pitch_mm is None
+            else (spec.via_fence_pitch_mm <= max_pitch_mm)
+        )
+        split_ok = spec.ref_plane_splits_crossed == 0
+        ok_fence = pitch_ok and split_ok
+        msgs: list[str] = []
+        if spec.via_fence_pitch_mm is not None:
+            msgs.append(
+                f"via-fence pitch={spec.via_fence_pitch_mm:.3f} mm "
+                f"(lim <= lambda_g/{1.0 / spec.max_via_fence_lambda_frac:.0f}="
+                f"{max_pitch_mm:.3f} mm)"
+            )
+        if spec.ref_plane_splits_crossed > 0:
+            msgs.append(
+                f"ref_plane_splits_crossed={spec.ref_plane_splits_crossed} (must be 0)"
+            )
+        results.append(
+            CheckResult(
+                rule_id="checks.cam.dfm.via_fence_and_ref_plane",
+                category="cam",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.PASS if ok_fence else CheckStatus.FAIL,
+                measured=spec.via_fence_pitch_mm,
+                limit=max_pitch_mm,
+                margin=(
+                    max_pitch_mm - spec.via_fence_pitch_mm
+                    if spec.via_fence_pitch_mm is not None
+                    else -float(spec.ref_plane_splits_crossed)
+                ),
+                units="mm",
+                message="Via-fence & reference-plane check: " + "; ".join(msgs) + ".",
+                remediation_hint=(
+                    None
+                    if ok_fence
+                    else "Tighten ground via-fence pitch to <= lambda_g(f_max)/8 and route "
+                    "RF traces continuously over an unbroken reference ground plane."
+                ),
+                details={
+                    "lambda_g_mm": lambda_g_mm,
+                    "max_pitch_mm": max_pitch_mm,
+                    "via_fence_pitch_mm": spec.via_fence_pitch_mm,
+                    "ref_plane_splits_crossed": spec.ref_plane_splits_crossed,
+                    "derived": True,
+                },
+            )
+        )
+
+    return results
+
+
+def _check_cad_cam_snp_arbitration(
+    cad_net: NetworkData,
+    cam_net: NetworkData,
+    thresholds: SnpArbitrationThresholds,
+) -> CheckResult:
+    if cad_net.n_ports != cam_net.n_ports:
+        return CheckResult(
+            rule_id="checks.cam.snp_arbitration",
+            category="cam",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.FAIL,
+            message=(
+                f"CAD vs CAM port-count mismatch: CAD={cad_net.n_ports} vs CAM={cam_net.n_ports}."
+            ),
+            details={"cad_ports": cad_net.n_ports, "cam_ports": cam_net.n_ports},
+        )
+    if (
+        cad_net.n_freqs == cam_net.n_freqs
+        and np.allclose(cad_net.freq_hz, cam_net.freq_hz, rtol=1e-9, atol=1.0)
+    ):
+        s_cam_cmp = cam_net.s
+        cad_s_cmp = cad_net.s
+        f_cmp = cad_net.freq_hz
+        interpolated = False
+    else:
+        f_lo = max(float(cad_net.freq_hz[0]), float(cam_net.freq_hz[0]))
+        f_hi = min(float(cad_net.freq_hz[-1]), float(cam_net.freq_hz[-1]))
+        if f_hi <= f_lo:
+            return CheckResult(
+                rule_id="checks.cam.snp_arbitration",
+                category="cam",
+                tier=VerdictTier.HARD_VIOLATION,
+                status=CheckStatus.FAIL,
+                message="CAD and CAM Touchstone frequency bands do not overlap.",
+                details={
+                    "cad_band_hz": [float(cad_net.freq_hz[0]), float(cad_net.freq_hz[-1])],
+                    "cam_band_hz": [float(cam_net.freq_hz[0]), float(cam_net.freq_hz[-1])],
+                },
+            )
+        mask = (cad_net.freq_hz >= f_lo) & (cad_net.freq_hz <= f_hi)
+        f_cmp = cad_net.freq_hz[mask]
+        s_cam_cmp = np.empty((f_cmp.size, cad_net.n_ports, cad_net.n_ports), dtype=np.complex128)
+        for i in range(cad_net.n_ports):
+            for j in range(cad_net.n_ports):
+                re = np.interp(f_cmp, cam_net.freq_hz, cam_net.s[:, i, j].real)
+                im = np.interp(f_cmp, cam_net.freq_hz, cam_net.s[:, i, j].imag)
+                s_cam_cmp[:, i, j] = re + 1j * im
+        cad_s_cmp = cad_net.s[mask]
+        interpolated = True
+
+    diff = np.abs(s_cam_cmp - cad_s_cmp)
+    max_delta_s = float(np.max(diff))
+    worst_idx = int(np.unravel_index(int(np.argmax(diff)), diff.shape)[0])
+    worst_freq_hz = float(f_cmp[worst_idx])
+    max_tdr_delta_z0 = _compute_max_tdr_delta_z0(cad_net, cam_net, thresholds.z_ref_ohm)
+    ok = (
+        max_delta_s <= thresholds.max_delta_s_abs
+        and max_tdr_delta_z0 <= thresholds.max_tdr_delta_z0_ohm
+    )
+    return CheckResult(
+        rule_id="checks.cam.snp_arbitration",
+        category="cam",
+        tier=VerdictTier.CONDITIONAL_BOUND,
+        status=CheckStatus.PASS if ok else CheckStatus.FAIL,
+        measured=max_delta_s,
+        limit=thresholds.max_delta_s_abs,
+        margin=thresholds.max_delta_s_abs - max_delta_s,
+        units="abs",
+        worst_freq_hz=worst_freq_hz,
+        message=(
+            f"CAD vs CAM .s{cad_net.n_ports}p arbitration: "
+            f"max|S_CAM-S_CAD|={max_delta_s:.4g} "
+            f"(lim {thresholds.max_delta_s_abs:.4g}), "
+            f"TDR max|Delta Z0|={max_tdr_delta_z0:.2f} Ohm "
+            f"(lim {thresholds.max_tdr_delta_z0_ohm:.2f} Ohm)."
+        ),
+        details={
+            "max_delta_s_abs": max_delta_s,
+            "max_delta_s_db": 20.0 * math.log10(max(max_delta_s, 1e-15)),
+            "worst_freq_hz": worst_freq_hz,
+            "max_tdr_delta_z0_ohm": max_tdr_delta_z0,
+            "interpolated": interpolated,
+        },
+    )
+
+
+def _compute_max_tdr_delta_z0(
+    cad_net: NetworkData, cam_net: NetworkData, z_ref_ohm: float
+) -> float:
+    ports = list(range(1, cad_net.n_ports + 1))
+    cad_tdrs = compute_tdr_profiles_batch(cad_net, ports=ports, z_ref=z_ref_ohm)
+    cam_tdrs = compute_tdr_profiles_batch(cam_net, ports=ports, z_ref=z_ref_ohm)
+    max_dz = 0.0
+    for c_prof, m_prof in zip(cad_tdrs, cam_tdrs, strict=True):
+        t_c = c_prof.time_s
+        z_c = c_prof.z_ohm
+        t_m = m_prof.time_s
+        z_m = m_prof.z_ohm
+        z_m_interp = np.interp(t_c, t_m, z_m)
+        dz = float(np.max(np.abs(z_m_interp - z_c)))
+        if dz > max_dz:
+            max_dz = dz
+    return max_dz
+
+
+def evaluate_cam_signoff(
+    manifest: CamSignoffManifest,
+    *,
+    ipc356_path: str | Path | None = None,
+    cad_snp_path: str | Path | None = None,
+    cam_snp_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Run all configured read-only CAM signoff sub-checks and return JSON-safe report."""
+    results: list[CheckResult] = []
+
+    if manifest.geometric_equiv is not None:
+        results.append(_check_geometric_equiv(manifest.geometric_equiv))
+
+    if ipc356_path is not None:
+        ipc_text = Path(ipc356_path).read_text(encoding="utf-8")
+        records = parse_ipc356_d356(ipc_text)
+        results.append(_check_ipc356_lvs(records, manifest.lvs))
+
+    if manifest.stackup_dfm is not None:
+        results.extend(_check_stackup_dfm(manifest.stackup_dfm))
+
+    if (cad_snp_path is None) != (cam_snp_path is None):
+        raise ValueError("Provide both cad_snp_path and cam_snp_path, or omit both.")
+    if cad_snp_path is not None and cam_snp_path is not None:
+        try:
+            cad_net = load_touchstone(cad_snp_path)
+            cam_net = load_touchstone(cam_snp_path)
+        except TouchstoneLoadError as exc:
+            raise ValueError(str(exc)) from exc
+        results.append(
+            _check_cad_cam_snp_arbitration(cad_net, cam_net, manifest.snp_thresholds)
+        )
+
+    if not results:
+        results.append(
+            CheckResult(
+                rule_id="checks.cam.summary",
+                category="cam",
+                tier=VerdictTier.SPEC_ASSERTION,
+                status=CheckStatus.OUT_OF_SCOPE,
+                message="No CAM signoff sub-checks supplied in manifest or CLI options.",
+            )
+        )
+
+    has_hard = any(
+        r.status == CheckStatus.FAIL and r.tier == VerdictTier.HARD_VIOLATION
+        for r in results
+    )
+    has_fail = any(r.status == CheckStatus.FAIL for r in results)
+    has_pass = any(r.status == CheckStatus.PASS for r in results)
+
+    if has_hard:
+        overall = "HARD_VIOLATION"
+        exit_code = 2
+    elif has_fail:
+        overall = "FAIL"
+        exit_code = 1
+    elif has_pass:
+        overall = "PASS"
+        exit_code = 0
+    else:
+        overall = "OUT_OF_SCOPE"
+        exit_code = 0
+
+    return {
+        "schema_version": manifest.schema_version,
+        "design_name": manifest.design_name,
+        "overall_status": overall,
+        "exit_code": exit_code,
+        "passed_count": sum(1 for r in results if r.status == CheckStatus.PASS),
+        "failed_count": sum(1 for r in results if r.status == CheckStatus.FAIL),
+        "out_of_scope_count": sum(1 for r in results if r.status == CheckStatus.OUT_OF_SCOPE),
+        "results": [r.model_dump(mode="json") for r in results],
+    }

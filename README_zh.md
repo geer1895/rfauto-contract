@@ -78,7 +78,7 @@ cd rfauto-contract
 pip install -e ".[mcp]"   # 或：pip install -e .  /  pip install -e ".[dev]"
 
 # 从 GitHub Tag 固定版本直装（适合 CI 或家族环境联调）
-pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.3.0"
+pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.4.0"
 ```
 
 与 `rfauto`、`rfauto-kb`、`rfauto-helm` 共装时无需任何硬性跨仓导入，既支持中性 `v1.0` 便携文件（`.rfpack.zip`、`contract_mask.json`、`corner_manifest.json`、`spec_targets.json`），也自动注册 `entry_points`。
@@ -138,7 +138,7 @@ print(report.overall_status.value, report.exit_code)
 
 ---
 
-## 可视化 Web 工作台（`v1.3.0`，零外网、中英双语）
+## 可视化 Web 工作台（`v1.4.0`，零外网、中英双语）
 
 纯原生 HTML/CSS/Canvas JS 构建（零外部 CDN 请求、严格离线 CSP 头），提供**深色仪器台（Bench Dark）**与**浅色工程纸（Lab Paper）**双主题、`ZH` / `EN` 实时切换和 6 步交互式新手引导。
 
@@ -167,7 +167,7 @@ print(report.overall_status.value, report.exit_code)
 - **零耦合挂载 `rfauto`**：装在同一个 Python 环境即可自动注册 `rfauto.hooks`、`rfauto.exporters` 与 `rfauto.candidate_gates`；`src/rfauto_contract/` 内零行 `import rfauto`。
 
 <details>
-<summary><b>展开查看完整技术与数学规格（`v1.3.0`）</b></summary>
+<summary><b>展开查看完整技术与数学规格（`v1.4.0`）</b></summary>
 
 - **纯 NumPy 快速 Touchstone 1.0/2.0 加载器**（`io/touchstone_fast.py`）+ **统一 `.cti` / `.mdf` / TS 2.1 分发**（`io/touchstone.py`）。
 - **40 条经 SymPy 符号校验的 `RF-Bounds` 规则**（`30 core_rf` + `10 rf_system`；**6 条读取 `.sNp` 数据 + 34 条解析型事前估算**）、**27 条实时 Pareto 权衡曲线**与 **29 项声明式插件指标**（含免解卷绕 `group_delay_aaa_ns` 与 `phase_linearity_deg`）。
@@ -198,7 +198,7 @@ print(report.overall_status.value, report.exit_code)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {1.3.0},
+  version = {1.4.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -208,4 +208,4 @@ print(report.overall_status.value, report.exit_code)
 
 ## 更新日志
 
-更新日志：本次更新了哈密顿束网格间无源检验（新增第 9 类故障 `intergrid_non_passive` 并移除 `|r_fine| > 1.2` 静默截断）、Pospieszalski/Rothe-Dahlke 噪声 PSD 与 Bosma 被动噪声一致性公理、2K 端口差分/混模有源稳定性（`mu_DD`/`mu_CC`/跨模/Nyquist）、免解卷绕 AAA 群时延与相位线性度指标（`27 -> 29` 项）及 Bode-Blaschke 过剩相位因果诊断、遵循 T-10 墓地禁令的只读滤波器取证（`filter-audit` CLI 与第 17 个 MCP `rf_audit_filter`，零高斯-牛顿优化）、`vna-12term` / 4P 差分 `2x-thru` / `trl-kit` 命令、向后兼容 `.rfpack.zip` 热力学/SOA/能量守恒检查（`hb_receipt`/`load_pull_receipt`/`poynting_audit`/`layout_ports`/增强 `farfield`）以及 `.s16p` 向量化加速（向量化 Triverio FDR、批处理 `irfft` TDR、`np.fromstring`、缓存 `MetricRegistry` 与单次重归一化），保持 40/40 SymPy 审计、零 CDN 与永久零 PyPI 铁律。目前版本 v1.3.0
+更新日志：本次更新了只读制造/LVS/RF-DFM/CAD-vs-CAM 等价签核仲裁器（`checks/cam_signoff.py`、`cam-signoff` CLI、`schema --kind cam` 与第 19 个 MCP `rf_audit_cam_signoff`）及第 18 个 MCP 工具 `rf_plan_spurious`（`17 -> 19` 个只读 MCP 工具），修复了 Bode-Blaschke 陡峭滚降/带通因果误判弃权（`C-1`）、SPICE `R`/`L`/`C`/`G`/`E` 严格解析（`C-2`）、IEEE Std 1597.1-2008 第 5.2 节 FSV `FDM` 分母（`C-3`）以及 Cameron `N+2` `M_SS`/`M_LL` 对角项与 Froissart 伪偶极子剔除（`C-4`），并完成去冗余瘦身（`C-F1` TDR 单行委托、`C-F2` 删除冗余 `_VF_LOCK`），保持 40/40 SymPy 审计、29 项指标、零 CDN 与永久零 PyPI 铁律。目前版本 v1.4.0

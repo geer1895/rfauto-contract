@@ -1065,12 +1065,12 @@ def schema(
         str,
         typer.Option(
             "--kind",
-            help="Schema target: 'contract' (default) or 'budget'.",
+            help="Schema target: 'contract' (default), 'budget', or 'cam'.",
         ),
     ] = "contract",
     out: Annotated[Path | None, typer.Option("--out", help="Write JSON Schema to file.")] = None,
 ) -> None:
-    """Emit the canonical zero-drift JSON Schema generated from ContractSpec or LinkBudgetSpec."""
+    """Emit the canonical zero-drift JSON Schema generated from Pydantic spec models."""
     kind_norm = kind.strip().lower()
     if kind_norm == "contract":
         payload = export_contract_json_schema()
@@ -1078,9 +1078,13 @@ def schema(
         from rfauto_contract.services.budget import LinkBudgetSpec
 
         payload = LinkBudgetSpec.model_json_schema()
+    elif kind_norm == "cam":
+        from rfauto_contract.checks.cam_signoff import CamSignoffManifest
+
+        payload = CamSignoffManifest.model_json_schema()
     else:
         typer.echo(
-            f"Unsupported --kind {kind!r}; expected 'contract' or 'budget'.",
+            f"Unsupported --kind {kind!r}; expected 'contract', 'budget', or 'cam'.",
             err=True,
         )
         raise typer.Exit(code=3)
@@ -1709,6 +1713,55 @@ def trl_kit_cmd(
         typer.echo(f"{res.status.value}: {res.message}")
     if res.status == CheckStatus.FAIL:
         raise typer.Exit(code=2 if res.tier == VerdictTier.HARD_VIOLATION else 1)
+
+
+@app.command("cam-signoff")
+def cam_signoff_cmd(
+    manifest: Annotated[
+        Path, typer.Argument(help="JSON manifest for geometric/LVS/RF-DFM CAM signoff.")
+    ],
+    ipc356: Annotated[
+        Path | None,
+        typer.Option("--ipc356", help="Optional IPC-D-356A (.d356) bare-board netlist."),
+    ] = None,
+    cad_snp: Annotated[
+        Path | None,
+        typer.Option("--cad-snp", help="Optional CAD reference Touchstone (.sNp) file."),
+    ] = None,
+    cam_snp: Annotated[
+        Path | None,
+        typer.Option("--cam-snp", help="Optional CAM re-imported Touchstone (.sNp) file."),
+    ] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
+) -> None:
+    """Read-only manufacturing, IPC-D-356A LVS, RF-DFM & CAD-vs-CAM equivalence signoff."""
+    from pydantic import ValidationError
+
+    from rfauto_contract.checks.cam_signoff import CamSignoffManifest, evaluate_cam_signoff
+
+    doc = _load_json_dict(manifest, "CAM signoff manifest")
+    try:
+        parsed = CamSignoffManifest.model_validate(doc)
+        report = evaluate_cam_signoff(
+            parsed,
+            ipc356_path=ipc356,
+            cad_snp_path=cad_snp,
+            cam_snp_path=cam_snp,
+        )
+    except (ValidationError, OSError, ValueError) as exc:
+        typer.echo(f"CAM signoff error: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
+
+    if as_json:
+        typer.echo(json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False))
+    else:
+        typer.echo(
+            f"{report['overall_status']}: {report['design_name']} "
+            f"(pass={report['passed_count']}, fail={report['failed_count']}, "
+            f"oos={report['out_of_scope_count']})"
+        )
+    if int(report["exit_code"]) != 0:
+        raise typer.Exit(code=int(report["exit_code"]))
 
 
 @app.command()

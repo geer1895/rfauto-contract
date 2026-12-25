@@ -45,7 +45,7 @@ def test_w21_wcag_aa_dual_theme_contrast_and_copper_dim_guard() -> None:
     # Zero stale v0.9.0 CSS headers
     assert "v0.9.0" not in tokens_css
     assert "v0.9.0" not in comp_css
-    assert "v1.3.0" in tokens_css and "v1.3.0" in comp_css
+    assert "v1.4.0" in tokens_css and "v1.4.0" in comp_css
 
     dark_vars, light_vars = _parse_theme_vars(tokens_css)
     fg_tokens = (
@@ -110,13 +110,13 @@ def test_w21_html_a11y_skip_link_aria_and_focus_visible() -> None:
     # Zero external CDN & zero banned term
     assert "http://" not in html and "https://" not in html
     assert "oscilloscope" not in html.lower()
-    assert "?v=1.3.0" in html
+    assert "?v=1.4.0" in html
 
 
 def test_w21_fullstack_ci_templates_wasm_and_invariants() -> None:
     # 1. YAML syntax & version sync on GitHub Actions
     root_action = yaml.safe_load((REPO_ROOT / "action.yml").read_text(encoding="utf-8"))
-    assert root_action["inputs"]["version"]["default"] == "v1.3.0"
+    assert root_action["inputs"]["version"]["default"] == "v1.4.0"
     gate_action = yaml.safe_load(
         (REPO_ROOT / ".github/actions/rfauto-contract-gate/action.yml").read_text(encoding="utf-8")
     )
@@ -124,7 +124,7 @@ def test_w21_fullstack_ci_templates_wasm_and_invariants() -> None:
 
     # 2. Docs & zero PyPI / zero Windows drive letters
     gh_doc = (REPO_ROOT / "docs/GITHUB_ACTION.md").read_text(encoding="utf-8")
-    assert "v1.3.0" in gh_doc
+    assert "v1.4.0" in gh_doc
 
     for rel in (
         "action.yml",
@@ -141,7 +141,7 @@ def test_w21_fullstack_ci_templates_wasm_and_invariants() -> None:
         assert _BARE_PYPI_RE.search(txt) is None, f"Bare PyPI command leaked in {rel}"
 
     # 3. Version & catalog invariants
-    assert __version__ == "1.3.0"
+    assert __version__ == "1.4.0"
     cat = RuleCatalogService().summary()
     assert cat["bounds_count"] == 40
     assert cat["core_rf_count"] == 30
@@ -156,7 +156,7 @@ def test_w21_fullstack_ci_templates_wasm_and_invariants() -> None:
     res_fns = [
         n for n, o in vars(mcp_server).items() if n.startswith("rf_resource_") and callable(o)
     ]
-    assert len(tool_fns) == 17
+    assert len(tool_fns) == 19
     assert len(res_fns) == 2
 
     s1 = (REPO_ROOT / "skills/rfauto-contract/SKILL.md").read_bytes()

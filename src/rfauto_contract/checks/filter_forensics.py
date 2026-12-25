@@ -226,6 +226,9 @@ def _try_transversal_from_immittance(
         }
 
     m_mat = np.zeros((n_ord + 2, n_ord + 2), dtype=np.float64)
+    # Populate diagonal port reactances M_SS and M_LL from direct constant imaginary terms.
+    m_mat[0, 0] = float(d_11.imag)
+    m_mat[n_ord + 1, n_ord + 1] = float(d_22.imag)
     m_sl = float(d_21.imag)
     m_mat[0, n_ord + 1] = m_sl
     m_mat[n_ord + 1, 0] = m_sl
@@ -402,6 +405,7 @@ def audit_filter_network(
     s_var = np.asarray(1j * om_w, dtype=np.complex128)
     poles_out: list[list[float]] = []
     zeros_out: list[list[float]] = []
+    pruned_froissart_count = 0
     s21_fit_rel: float | None = None
     try:
         zj, fj, wj = aaa_fit(s_var, s_w[:, 1, 0], tol=1e-3, max_order=min(16, om_w.size // 2))
@@ -412,11 +416,28 @@ def audit_filter_network(
             )
             raw_p = aaa_poles(zj, wj)
             raw_z = _aaa_zeros(zj, fj, wj)
-            poles_out = [
-                [round(float(p.real), 6), round(float(p.imag), 6)]
+            in_band_p = [
+                complex(p)
                 for p in sorted(raw_p, key=lambda c: c.imag)
                 if math.isfinite(p.real) and math.isfinite(p.imag) and abs(p.imag) <= 6.0
             ]
+            # Prune Froissart doublets (|res| / max_res < 1e-3) before estimating filter order.
+            if in_band_p:
+                p_arr_s = np.asarray(in_band_p, dtype=np.complex128)
+                cauchy_s = 1.0 / (s_var[:, None] - p_arr_s[None, :])
+                phi_s = np.hstack([cauchy_s, np.ones((s_var.size, 1), dtype=np.complex128)])
+                coef_s, _, _, _ = np.linalg.lstsq(phi_s, s_w[:, 1, 0], rcond=None)
+                res_mags = np.abs(coef_s[: p_arr_s.size])
+                max_res = float(np.max(res_mags)) if res_mags.size else 0.0
+                if max_res > 0.0:
+                    kept_p: list[complex] = []
+                    for p_c, rm in zip(in_band_p, res_mags, strict=True):
+                        if float(rm) / max_res >= 1e-3:
+                            kept_p.append(p_c)
+                        else:
+                            pruned_froissart_count += 1
+                    in_band_p = kept_p
+            poles_out = [[round(float(p.real), 6), round(float(p.imag), 6)] for p in in_band_p]
             zeros_out = [
                 [round(float(z.real), 6), round(float(z.imag), 6)]
                 for z in sorted(raw_z, key=lambda c: c.imag)
@@ -456,6 +477,7 @@ def audit_filter_network(
         "qu_estimate": qu_est,
         "qu_method": qu_note,
         "s21_fit_rel_rmse": round(s21_fit_rel, 6) if s21_fit_rel is not None else None,
+        "pruned_froissart_count": pruned_froissart_count,
         "poles_proto": poles_out,
         "transmission_zeros_proto": zeros_out,
         "cameron_extracted": bool(cameron["extracted"]),

@@ -2,6 +2,23 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [1.4.0] - 2026-12-25
+
+### Added (`C-140CT-CAM-SIGNOFF`)
+- **Read-Only Manufacturing, LVS, RF-DFM & CAD-vs-CAM Signoff (`checks/cam_signoff.py`, CLI `cam-signoff`, `schema --kind cam`, 19th MCP `rf_audit_cam_signoff`)**:
+  - Geometric CAD-vs-CAM equivalence gate (copper layer count, scale `|s - 1| <= 1e-6`, chirality `det > 0`, Hausdorff distance, XOR area ratio; `HARD_VIOLATION` -> `exit_code == 2` on unit/scale error, mirror flip, or missing layer).
+  - Clean-room 80-column `IPC-D-356A` (`.d356`) parser (`317` through-hole / `327` SMT test records) + bare-board LVS net-compare (`0` shorts, `0` opens, `0` swapped RF ports; `HARD_VIOLATION` -> `exit_code == 2`).
+  - RF stackup & DFM physical checks: via backdrill stub resonance (`f_notch = c0 / (4 * l_stub_max * sqrt(eps_eff)) >= 1.5 * f_max`), un-windowed LPI solder mask loading (`Delta Z0`, `Delta IL`), trapezoidal etch sidewall (`45-75 deg`) + Hammerstad-Jensen / Huray snowball foil roughness `Z0` corners, and ground via-fence pitch `<= lambda_g(f_max) / 8` + reference-plane split guard.
+  - Optional CAD-vs-CAM `.sNp` arbitration gate (`|S_CAM - S_CAD|_max` and batched TDR `max |Delta Z0|`).
+- **18th MCP Tool `rf_plan_spurious` (`integrations/mcp_server.py`)**: wrapped the existing interval-arithmetic mixer spurious planner (`services/spurious_plan.py`) as an atomic read-only MCP tool (**17 -> 19 MCP tools + 2 resources**).
+
+### Fixed (`C-1`..`C-4`, `C-F1`, `C-F2`)
+- **`C-1` (`checks/causality.py`)**: `analyze_bode_blaschke_phase` now detects band-truncated steep-rolloff lowpass (`|H(f_max)| < |H_max| - 15 dB`) and bandpass (`f_min > 0.05 * f_max`) responses and abstains honestly (`band_truncated_response`, deferring causality to `triverio_fdr_and_causal_vf`) instead of misclassifying causal filters as `"non_causal_phase_advance"`, and uses conjugate-symmetric `(±j*omega)` AAA with Froissart doublet residue pruning.
+- **`C-2` (`checks/si_pi_channel.py`)**: `parse_spice_subckt_to_network` no longer silently swallows unparseable controlled sources via `except ValueError: continue`; raises deterministic `ValueError` (`exit_code == 3`) on unsupported syntax and supports standard SPICE `R`, `L`, `C`, `G` (2-term/4-term VCCS), and `E` (4-term VCVS) state-space `.subckt` files.
+- **`C-3` (`checks/arbitration.py`)**: fixed IEEE Std 1597.1-2008 Clause 5.2 FSV `FDM` divisors (`2/N`, `6/N`, `7.2/N`) and `FDM(f) = 2 * (|FDM1| + |FDM2| + |FDM3|)`.
+- **`C-4` (`checks/filter_forensics.py`)**: populated diagonal `M_SS = m_mat[0, 0]` and `M_LL = m_mat[N+1, N+1]` from `d_11.imag` / `d_22.imag` and pruned Froissart doublets (`|res| / max_res < 1e-3`) before `est_order` while strictly preserving graveyard rule `T-10`.
+- **`C-F1` / `C-F2` (surgical debloat)**: replaced duplicate `compute_tdr_profile` body in `checks/time_domain.py` with delegation to `compute_tdr_profiles_batch`, and removed unused `_VF_LOCK` / `import threading` in `checks/causality.py`.
+
 ## [1.3.0] - 2026-12-25
 
 ### Added (`C-130CT-12M`)

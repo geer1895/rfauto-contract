@@ -144,6 +144,8 @@ def parse_spice_subckt_to_network(
     ref_node = "0"
     laplace_entries: list[tuple[int, int, str]] = []
     rlgc_entries: list[tuple[str, str, str, float]] = []
+    vccs_entries: list[tuple[str, str, str, str, float]] = []
+    vcvs_entries: list[tuple[str, str, str, str, float]] = []
 
     for raw_line in text.splitlines():
         line = raw_line.strip()
@@ -160,6 +162,8 @@ def parse_spice_subckt_to_network(
                 else:
                     port_nodes = toks
             continue
+        if line.startswith("."):
+            continue
         m_lap = _LAPLACE_RE.match(line)
         if m_lap:
             r_idx = int(m_lap.group(1))
@@ -167,15 +171,48 @@ def parse_spice_subckt_to_network(
             laplace_entries.append((r_idx, c_idx, m_lap.group(3)))
             continue
         parts = line.split()
-        if len(parts) >= 4 and parts[0][0].upper() in ("R", "L", "C", "G"):
-            kind = parts[0][0].upper()
-            n1 = parts[1].lower()
-            n2 = parts[2].lower()
-            try:
+        head = parts[0][0].upper()
+        if head in ("R", "L", "C"):
+            if len(parts) < 4:
+                raise ValueError(f"Malformed SPICE element line: {line!r}")
+            val = _parse_spice_number(parts[3])
+            rlgc_entries.append((head, parts[1].lower(), parts[2].lower(), val))
+        elif head == "G":
+            # Support both 2-terminal conductance (G name n1 n2 val) and
+            # 4-terminal linear VCCS (G name n+ n- nc+ nc- gm).
+            if len(parts) >= 6:
+                gm = _parse_spice_number(parts[5])
+                vccs_entries.append(
+                    (
+                        parts[1].lower(),
+                        parts[2].lower(),
+                        parts[3].lower(),
+                        parts[4].lower(),
+                        gm,
+                    )
+                )
+            elif len(parts) == 4:
                 val = _parse_spice_number(parts[3])
-            except ValueError:
-                continue
-            rlgc_entries.append((kind, n1, n2, val))
+                rlgc_entries.append(("G", parts[1].lower(), parts[2].lower(), val))
+            else:
+                raise ValueError(f"Unsupported or unparseable SPICE G source: {line!r}")
+        elif head == "E":
+            # 4-terminal linear VCVS (E name n+ n- nc+ nc- gain).
+            if len(parts) >= 6:
+                gain = _parse_spice_number(parts[5])
+                vcvs_entries.append(
+                    (
+                        parts[1].lower(),
+                        parts[2].lower(),
+                        parts[3].lower(),
+                        parts[4].lower(),
+                        gain,
+                    )
+                )
+            else:
+                raise ValueError(f"Unsupported or unparseable SPICE E source: {line!r}")
+        else:
+            raise ValueError(f"Unsupported SPICE element syntax in .subckt: {line!r}")
 
     s_jw = np.asarray(1j * 2.0 * math.pi * freqs, dtype=np.complex128)
 
@@ -195,16 +232,24 @@ def parse_spice_subckt_to_network(
             source_path=src_path,
         )
 
-    if rlgc_entries and port_nodes:
-        # Exact complex nodal MNA + Kron reduction to port admittance Y_port(jw).
+    if (rlgc_entries or vccs_entries or vcvs_entries) and port_nodes:
+        # Exact complex nodal MNA (with optional VCCS G & VCVS E) + Kron reduction to Y_port(jw).
         p_low = [p.lower() for p in port_nodes]
         n_ports = len(p_low)
         all_nodes: list[str] = list(p_low)
+        node_refs: list[str] = []
         for _, n1, n2, _ in rlgc_entries:
-            for nd in (n1, n2):
-                if nd != ref_node and nd != "0" and nd not in all_nodes:
-                    all_nodes.append(nd)
-        n_tot = len(all_nodes)
+            node_refs.extend((n1, n2))
+        for n_p, n_m, nc_p, nc_m, _ in vccs_entries:
+            node_refs.extend((n_p, n_m, nc_p, nc_m))
+        for n_p, n_m, nc_p, nc_m, _ in vcvs_entries:
+            node_refs.extend((n_p, n_m, nc_p, nc_m))
+        for nd in node_refs:
+            if nd != ref_node and nd != "0" and nd not in all_nodes:
+                all_nodes.append(nd)
+        n_nodes = len(all_nodes)
+        n_vcvs = len(vcvs_entries)
+        n_tot = n_nodes + n_vcvs
         node_idx = {nd: i for i, nd in enumerate(all_nodes)}
         y_all = np.zeros((freqs.size, n_tot, n_tot), dtype=np.complex128)
 
@@ -231,19 +276,61 @@ def parse_spice_subckt_to_network(
                 y_all[:, i1, i2] -= y_br
                 y_all[:, i2, i1] -= y_br
 
-        eye_p = np.eye(n_ports, dtype=np.complex128)
+        for n_p, n_m, nc_p, nc_m, gm in vccs_entries:
+            ip = node_idx.get(n_p)
+            im = node_idx.get(n_m)
+            icp = node_idx.get(nc_p)
+            icm = node_idx.get(nc_m)
+            if ip is not None and icp is not None:
+                y_all[:, ip, icp] += gm
+            if ip is not None and icm is not None:
+                y_all[:, ip, icm] -= gm
+            if im is not None and icp is not None:
+                y_all[:, im, icp] -= gm
+            if im is not None and icm is not None:
+                y_all[:, im, icm] += gm
+
+        for k_e, (n_p, n_m, nc_p, nc_m, gain) in enumerate(vcvs_entries):
+            b_idx = n_nodes + k_e
+            ip = node_idx.get(n_p)
+            im = node_idx.get(n_m)
+            icp = node_idx.get(nc_p)
+            icm = node_idx.get(nc_m)
+            if ip is not None:
+                y_all[:, ip, b_idx] += 1.0
+                y_all[:, b_idx, ip] += 1.0
+            if im is not None:
+                y_all[:, im, b_idx] -= 1.0
+                y_all[:, b_idx, im] -= 1.0
+            if icp is not None:
+                y_all[:, b_idx, icp] -= gain
+            if icm is not None:
+                y_all[:, b_idx, icm] += gain
+
+        g0 = 1.0 / z0_val
         s_mat = np.zeros((freqs.size, n_ports, n_ports), dtype=np.complex128)
+        eye_p = np.eye(n_ports, dtype=np.complex128)
+        b_rhs = np.zeros((n_tot, n_ports), dtype=np.complex128)
+        b_rhs[:n_ports, :n_ports] = 2.0 * g0 * eye_p
+        port_diag = np.arange(n_ports)
         for k in range(freqs.size):
-            if n_tot > n_ports:
-                y_pp = y_all[k, :n_ports, :n_ports]
-                y_pi = y_all[k, :n_ports, n_ports:]
-                y_ip = y_all[k, n_ports:, :n_ports]
-                y_ii = y_all[k, n_ports:, n_ports:]
-                y_port = y_pp - y_pi @ np.linalg.pinv(y_ii) @ y_ip
+            if vcvs_entries:
+                # Exact terminated MNA solve (handles ideal VCVS directly at port nodes).
+                m_mat = y_all[k].copy()
+                m_mat[port_diag, port_diag] += g0
+                x_sol = np.linalg.solve(m_mat, b_rhs)
+                s_mat[k] = x_sol[:n_ports, :] - eye_p
             else:
-                y_port = y_all[k]
-            z0_y = z0_val * y_port
-            s_mat[k] = np.linalg.solve(eye_p + z0_y, eye_p - z0_y)
+                if n_tot > n_ports:
+                    y_pp = y_all[k, :n_ports, :n_ports]
+                    y_pi = y_all[k, :n_ports, n_ports:]
+                    y_ip = y_all[k, n_ports:, :n_ports]
+                    y_ii = y_all[k, n_ports:, n_ports:]
+                    y_port = y_pp - y_pi @ np.linalg.pinv(y_ii) @ y_ip
+                else:
+                    y_port = y_all[k]
+                z0_y = z0_val * y_port
+                s_mat[k] = np.linalg.solve(eye_p + z0_y, eye_p - z0_y)
 
         return NetworkData(
             freq_hz=freqs,
@@ -253,7 +340,9 @@ def parse_spice_subckt_to_network(
             source_path=src_path,
         )
 
-    raise ValueError("SPICE .subckt contains neither LAPLACE nor passive Foster RLGC elements.")
+    raise ValueError(
+        "SPICE .subckt contains neither LAPLACE nor R/L/C/G/E state-space elements."
+    )
 
 
 class SiPiChannelSpec(BaseModel):
