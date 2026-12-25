@@ -781,11 +781,32 @@ class ContractRunner:
         pa = payloads.get("poynting_audit")
         if isinstance(pa, dict):
             pa_passed = pa.get("passed")
-            pa_err = pa.get("max_rel_err", pa.get("max_abs_err", pa.get("balance_residual")))
+            pa_err = pa.get(
+                "max_power_balance_residual",
+                pa.get("max_rel_err", pa.get("max_abs_err", pa.get("balance_residual"))),
+            )
             pa_err_f = float(pa_err) if pa_err is not None else None
-            if pa_passed is False or (
-                pa_err_f is not None and (not math.isfinite(pa_err_f) or pa_err_f > 0.05)
-            ):
+            pa_hard_issues: list[str] = []
+            pa_warn_issues: list[str] = []
+            if pa_passed is False:
+                pa_hard_issues.append("passed=False")
+            if pa_err_f is not None and (not math.isfinite(pa_err_f) or pa_err_f > 0.05):
+                pa_hard_issues.append(f"residual={pa_err_f} > 0.05")
+            elif pa_err_f is not None and pa_err_f > 0.01:
+                pa_warn_issues.append(f"residual={pa_err_f:.4f} > 0.01")
+            max_sv_pa = pa.get("max_s_singular_value")
+            if is_passive and max_sv_pa is not None:
+                msv_f = float(max_sv_pa)
+                if not math.isfinite(msv_f) or msv_f > 1.0 + 1e-2:
+                    pa_hard_issues.append(f"passive max_s_singular_value={msv_f:.5f} > 1.01")
+            pml_leak = pa.get("pml_wall_leakage_ratio")
+            if pml_leak is not None:
+                pl_f = float(pml_leak)
+                if not math.isfinite(pl_f) or pl_f < -1e-6 or pl_f > 0.25:
+                    pa_hard_issues.append(f"pml_wall_leakage_ratio={pl_f} out of bounds")
+                elif pl_f > 0.05:
+                    pa_warn_issues.append(f"pml_wall_leakage_ratio={pl_f:.4f} > 0.05")
+            if pa_hard_issues:
                 pa_margin = (
                     (0.05 - pa_err_f)
                     if (pa_err_f is not None and math.isfinite(pa_err_f))
@@ -802,8 +823,9 @@ class ContractRunner:
                         margin=pa_margin,
                         units="rel_err",
                         message=(
-                            f"HARD_VIOLATION: poynting_audit failed energy balance "
-                            f"(passed={pa_passed}, err={pa_err_f})."
+                            "HARD_VIOLATION: poynting_audit failed energy balance ("
+                            + "; ".join(pa_hard_issues)
+                            + ")."
                         ),
                         remediation_hint=(
                             "Inspect EM power normalization, PML reflections, "
@@ -812,7 +834,7 @@ class ContractRunner:
                         details=pa,
                     )
                 )
-            elif pa_err_f is not None and pa_err_f > 0.01:
+            elif pa_warn_issues:
                 payload_checks.append(
                     CheckResult(
                         rule_id="rfpack.poynting_audit",
@@ -821,9 +843,9 @@ class ContractRunner:
                         status=CheckStatus.WARN,
                         measured=pa_err_f,
                         limit=0.01,
-                        margin=0.01 - pa_err_f,
+                        margin=(0.01 - pa_err_f) if pa_err_f is not None else None,
                         units="rel_err",
-                        message=f"poynting_audit residual={pa_err_f:.4f} exceeds 0.01 warn gate.",
+                        message="poynting_audit warning: " + "; ".join(pa_warn_issues) + ".",
                         details=pa,
                     )
                 )
@@ -845,8 +867,24 @@ class ContractRunner:
         if isinstance(hb, dict):
             hb_hard: list[str] = []
             hb_warns: list[str] = []
-            pae_raw = hb.get("pae_pct")
-            pae_ratio = hb.get("pae")
+            hb_raw_metrics = hb.get("metrics")
+            hb_metrics: dict[str, Any] = (
+                hb_raw_metrics if isinstance(hb_raw_metrics, dict) else {}
+            )
+
+            def _hb_val(*keys: str) -> Any:
+                for k in keys:
+                    if k in hb_metrics and hb_metrics[k] is not None:
+                        return hb_metrics[k]
+                    if k in hb and hb[k] is not None:
+                        return hb[k]
+                return None
+
+            if hb.get("converged") is False:
+                hb_warns.append("HB solver reported converged=False")
+
+            pae_raw = _hb_val("pae_pct")
+            pae_ratio = _hb_val("pae")
             if pae_raw is not None:
                 pv = float(pae_raw)
                 if not math.isfinite(pv) or pv > 100.5 or pv < -0.5:
@@ -861,27 +899,46 @@ class ContractRunner:
                     or pv_r > 100.5
                 ):
                     hb_hard.append(f"PAE={pv_r:.4f} outside physical bounds")
-            eta_d = hb.get("drain_eff_pct", hb.get("drain_efficiency"))
+            eta_d = _hb_val("drain_eff_pct", "drain_efficiency")
             if eta_d is not None:
                 ed = float(eta_d)
-                max_ed = 100.5 if "drain_eff_pct" in hb or ed > 1.5 else 1.005
+                is_pct_key = (
+                    "drain_eff_pct" in hb_metrics or "drain_eff_pct" in hb or ed > 1.5
+                )
+                max_ed = 100.5 if is_pct_key else 1.005
                 if not math.isfinite(ed) or ed < -0.5 or ed > max_ed:
                     hb_hard.append(f"drain_efficiency={ed:.4f} outside physical bounds")
-            p_dc = hb.get("p_dc_w")
-            p_in = hb.get("p_in_w")
-            p_out = hb.get("p_out_w")
-            p_diss = hb.get("p_diss_w")
-            if p_dc is not None and p_in is not None and p_out is not None:
-                supply = float(p_dc) + float(p_in)
-                if float(p_out) > supply + max(1e-3, 0.02 * abs(supply)):
+            p_dc = _hb_val("p_dc_w")
+            p_in_raw = _hb_val("p_in_w")
+            p_out_raw = _hb_val("p_out_w")
+            p_in_dbm = _hb_val("p_in_dbm")
+            p_out_dbm = _hb_val("p_out_dbm")
+            p_in_w = (
+                float(p_in_raw)
+                if p_in_raw is not None
+                else (1e-3 * (10.0 ** (float(p_in_dbm) / 10.0)) if p_in_dbm is not None else None)
+            )
+            p_out_w = (
+                float(p_out_raw)
+                if p_out_raw is not None
+                else (
+                    1e-3 * (10.0 ** (float(p_out_dbm) / 10.0))
+                    if p_out_dbm is not None
+                    else None
+                )
+            )
+            p_diss = _hb_val("p_diss_w")
+            if p_dc is not None and p_in_w is not None and p_out_w is not None:
+                supply = float(p_dc) + p_in_w
+                if p_out_w > supply + max(1e-3, 0.02 * abs(supply)):
                     hb_hard.append(
-                        f"energy conservation violated: P_out={float(p_out):.4g} W > "
+                        f"energy conservation violated: P_out={p_out_w:.4g} W > "
                         f"P_dc+P_in={supply:.4g} W"
                     )
                 if p_diss is not None and float(p_diss) < -1e-3:
                     hb_hard.append(f"negative dissipated power P_diss={float(p_diss):.4g} W")
-            tj = hb.get("t_j_c", hb.get("t_max_c"))
-            tj_max = hb.get("t_j_max_c")
+            tj = _hb_val("t_j_c", "t_max_c")
+            tj_max = _hb_val("t_j_max_c")
             if tj is not None:
                 tj_f = float(tj)
                 if not math.isfinite(tj_f) or tj_f < -273.15:
@@ -892,8 +949,8 @@ class ContractRunner:
                     )
                 elif tj_f > 200.0:
                     hb_warns.append(f"elevated junction temperature T_j={tj_f:.1f} C (> 200 C)")
-            v_pk = hb.get("v_ds_peak_v")
-            v_bk = hb.get("v_bk_v")
+            v_pk = _hb_val("v_ds_peak_v")
+            v_bk = _hb_val("v_bk_v")
             if v_pk is not None and v_bk is not None and float(v_pk) > float(v_bk):
                 hb_warns.append(
                     f"SOA voltage warning: V_ds_peak={float(v_pk):.2f} V > "
@@ -945,12 +1002,54 @@ class ContractRunner:
         if isinstance(lp, dict):
             lp_hard: list[str] = []
             lp_warns: list[str] = []
+
+            def _check_lp_opt_point(label: str, obj: Any) -> None:
+                if not isinstance(obj, dict):
+                    return
+                pae_v = obj.get("pae_pct")
+                if pae_v is not None:
+                    mp = float(pae_v)
+                    if not math.isfinite(mp) or mp > 100.5 or mp < -0.5:
+                        lp_hard.append(f"{label}.pae_pct={mp:.2f}% outside [0, 100]%")
+                pout_v = obj.get("p_out_dbm")
+                if pout_v is not None and not math.isfinite(float(pout_v)):
+                    lp_hard.append(f"non-finite {label}.p_out_dbm")
+                g_re = obj.get("gamma_re")
+                g_im = obj.get("gamma_im")
+                if g_re is not None or g_im is not None:
+                    gr = float(g_re or 0.0)
+                    gi = float(g_im or 0.0)
+                    gm_opt = math.hypot(gr, gi)
+                    if not math.isfinite(gm_opt) or gm_opt >= 1.0:
+                        lp_hard.append(
+                            f"|{label}.Gamma_L|={gm_opt:.4f} >= 1.0 (outside passive Smith chart)"
+                        )
+                tj_v = obj.get("t_j_c")
+                if tj_v is not None:
+                    tjf = float(tj_v)
+                    if not math.isfinite(tjf) or tjf < -273.15:
+                        lp_hard.append(f"unphysical {label}.t_j_c={tjf} C")
+                    elif tjf > 200.0:
+                        lp_warns.append(f"elevated {label}.t_j_c={tjf:.1f} C (> 200 C)")
+
+            # Canonical rfauto-helm nested opt_pae / opt_pout + thermal_summary.
+            _check_lp_opt_point("opt_pae", lp.get("opt_pae"))
+            _check_lp_opt_point("opt_pout", lp.get("opt_pout"))
+            tsum = lp.get("thermal_summary")
+            if isinstance(tsum, dict):
+                t_max_lp = tsum.get("t_j_max_c", tsum.get("max_t_j_c"))
+                if t_max_lp is not None:
+                    tml = float(t_max_lp)
+                    if not math.isfinite(tml) or tml < -273.15:
+                        lp_hard.append(f"unphysical thermal_summary.t_j_max_c={tml} C")
+
+            # Flat compatibility aliases.
             max_pae = lp.get("max_pae_pct", lp.get("peak_pae_pct"))
             if max_pae is not None:
                 mp = float(max_pae)
                 if not math.isfinite(mp) or mp > 100.5 or mp < -0.5:
                     lp_hard.append(f"max_pae_pct={mp:.2f}% outside [0, 100]%")
-            g_mag = lp.get("opt_gamma_mag", lp.get("max_gamma_mag"))
+            g_mag = lp.get("opt_gamma_mag", lp.get("max_gamma_mag", lp.get("gamma_max")))
             if g_mag is not None:
                 gm = float(g_mag)
                 if not math.isfinite(gm) or gm >= 1.0:
@@ -960,6 +1059,10 @@ class ContractRunner:
                 lp_hard.append("non-finite max_pout_dbm")
             if lp.get("converged") is False:
                 lp_warns.append("load-pull sweep reported converged=False")
+            n_pts = lp.get("n_points")
+            n_conv = lp.get("n_converged")
+            if n_pts is not None and n_conv is not None and int(n_conv) < int(n_pts):
+                lp_warns.append(f"partial convergence: n_converged={int(n_conv)} < {int(n_pts)}")
             if lp_hard:
                 payload_checks.append(
                     CheckResult(

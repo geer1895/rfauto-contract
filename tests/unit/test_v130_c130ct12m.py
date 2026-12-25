@@ -447,3 +447,111 @@ def test_rfpack_full_keys_and_thermodynamic_checks(tmp_path: Path) -> None:
         "rfpack.farfield",
     ):
         assert by_id[rid].status == CheckStatus.FAIL
+
+
+def test_rfpack_canonical_rfauto_helm_nested_receipt_schemas(tmp_path: Path) -> None:
+    """Verify real rfauto-helm nested hb/load_pull/poynting receipt schemas are audited."""
+    clean = _make_clean_2p()
+    p_ts = write_touchstone_file(clean, tmp_path / "nom.s2p")
+
+    # 1. Valid canonical rfauto-helm shapes -> exit_code == 0, all PASS.
+    z_ok = export_rfpack(
+        tmp_path / "helm_ok.rfpack.zip",
+        p_ts,
+        poynting_audit={
+            "passed": True,
+            "max_power_balance_residual": 1.2e-4,
+            "max_s_singular_value": 0.998,
+            "pml_wall_leakage_ratio": 0.002,
+        },
+        hb_receipt={
+            "converged": True,
+            "metrics": {
+                "p_in_dbm": 20.0,  # 0.1 W
+                "p_out_dbm": 34.77,  # ~3.0 W
+                "gain_db": 14.77,
+                "pae_pct": 58.0,
+                "p_dc_w": 5.0,  # supply = 5.1 W >= 3.0 W
+                "t_j_c": 115.0,
+                "delta_t_k": 88.0,
+                "rth_k_per_w": 25.0,
+                "t_amb_c": 27.0,
+            },
+        },
+        load_pull_receipt={
+            "gamma_max": 0.85,
+            "n_points": 25,
+            "n_converged": 25,
+            "opt_pae": {
+                "gamma_re": 0.5,
+                "gamma_im": 0.4,
+                "z_re_ohm": 65.0,
+                "z_im_ohm": 45.0,
+                "pae_pct": 61.5,
+                "p_out_dbm": 35.1,
+                "gain_db": 15.1,
+                "t_j_c": 120.0,
+            },
+            "opt_pout": {
+                "gamma_re": 0.4,
+                "gamma_im": 0.3,
+                "z_re_ohm": 60.0,
+                "z_im_ohm": 32.0,
+                "pae_pct": 56.0,
+                "p_out_dbm": 36.2,
+                "gain_db": 16.2,
+                "t_j_c": 135.0,
+            },
+            "thermal_summary": {"t_j_max_c": 135.0},
+        },
+    )
+    rep_ok = ContractRunner().run_rfpack(z_ok)
+    assert rep_ok.exit_code == 0
+    by_ok = {r.rule_id: r for r in rep_ok.results}
+    for rid in ("rfpack.poynting_audit", "rfpack.hb_receipt", "rfpack.load_pull_receipt"):
+        assert by_ok[rid].status == CheckStatus.PASS
+
+    # 2. Unphysical canonical nested shapes -> HARD_VIOLATION (exit_code == 2).
+    z_bad = export_rfpack(
+        tmp_path / "helm_bad.rfpack.zip",
+        p_ts,
+        poynting_audit={
+            "max_power_balance_residual": 0.12,
+            "max_s_singular_value": 1.05,
+            "pml_wall_leakage_ratio": 0.40,
+        },
+        hb_receipt={
+            "converged": False,
+            "metrics": {
+                "p_in_dbm": 20.0,  # 0.1 W
+                "p_out_dbm": 40.0,  # 10.0 W > 2.0 + 0.1 W supply!
+                "pae_pct": 118.0,
+                "p_dc_w": 2.0,
+                "t_j_c": -300.0,
+            },
+        },
+        load_pull_receipt={
+            "gamma_max": 1.05,
+            "n_points": 25,
+            "n_converged": 19,
+            "opt_pae": {
+                "gamma_re": 0.8,
+                "gamma_im": 0.7,  # |Gamma| = 1.063 >= 1.0
+                "pae_pct": 109.0,
+                "p_out_dbm": 34.0,
+                "t_j_c": -290.0,
+            },
+            "opt_pout": {
+                "gamma_re": 0.3,
+                "gamma_im": 0.2,
+                "pae_pct": -5.0,
+                "p_out_dbm": 33.0,
+                "t_j_c": 215.0,
+            },
+        },
+    )
+    rep_bad = ContractRunner().run_rfpack(z_bad)
+    assert rep_bad.exit_code == 2
+    by_bad = {r.rule_id: r for r in rep_bad.results}
+    for rid in ("rfpack.poynting_audit", "rfpack.hb_receipt", "rfpack.load_pull_receipt"):
+        assert by_bad[rid].status == CheckStatus.FAIL
