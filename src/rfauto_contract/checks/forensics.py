@@ -986,8 +986,8 @@ def check_intergrid_passivity(
             from rfauto_contract.checks.aaa import aaa_eval
 
             env_fit_vals = aaa_eval(z_fit, zj, fj, wj)
-            rel_err_ch = float(
-                np.linalg.norm(env - env_fit_vals) / max(np.linalg.norm(env), 1e-12)
+            rel_err_ch = float(np.linalg.norm(env - env_fit_vals)) / max(
+                float(np.linalg.norm(env)), 1e-12
             )
         else:
             rel_err_ch = 1.0
@@ -1010,7 +1010,7 @@ def check_intergrid_passivity(
             res_ch = coef[:n_p]
             d_ch = coef[n_p]
             pred_ch = reg_mat @ coef
-            ls_rel = float(np.linalg.norm(env - pred_ch) / max(np.linalg.norm(env), 1e-12))
+            ls_rel = float(np.linalg.norm(env - pred_ch)) / max(float(np.linalg.norm(env)), 1e-12)
             if ls_rel <= fit_rel_tol and abs(d_ch) < gamma - 1e-6:
                 a_siso = np.diag(np.asarray(lhp_ch, dtype=np.complex128))
                 b_siso = np.ones((n_p, 1), dtype=np.complex128)
@@ -1073,8 +1073,8 @@ def check_intergrid_passivity(
             y_flat = renorm.s.reshape(s_laplace.size, n_ports * n_ports)
             coef_m, _, _, _ = np.linalg.lstsq(phi, y_flat, rcond=None)
             pred_m = phi @ coef_m
-            rel_m = float(
-                np.linalg.norm(y_flat - pred_m) / max(np.linalg.norm(y_flat), 1e-12)
+            rel_m = float(np.linalg.norm(y_flat - pred_m)) / max(
+                float(np.linalg.norm(y_flat)), 1e-12
             )
             mimo_fit_rel = rel_m
             if rel_m <= min(fit_rel_tol, 0.015):

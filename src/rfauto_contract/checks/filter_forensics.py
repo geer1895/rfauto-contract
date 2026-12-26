@@ -131,7 +131,7 @@ def _try_transversal_from_immittance(
     try:
         zj, fj, wj = aaa_fit(
             s_var,
-            m_imm[:, 1, 0],
+            np.asarray(m_imm[:, 1, 0], dtype=np.complex128),
             tol=1e-5,
             max_order=min(max_order + 2, max(4, n_f // 3)),
         )
@@ -210,9 +210,7 @@ def _try_transversal_from_immittance(
         s_recon = np.linalg.solve(i_plus_v, eye2[None, :, :] - v_recon)
     else:
         s_recon = np.linalg.solve(i_plus_v, v_recon - eye2[None, :, :])
-    rel_rmse = float(
-        np.linalg.norm(s_recon - s_band) / max(np.linalg.norm(s_band), 1e-12)
-    )
+    rel_rmse = float(np.linalg.norm(s_recon - s_band)) / max(float(np.linalg.norm(s_band)), 1e-12)
     if not math.isfinite(rel_rmse) or rel_rmse > fit_rmse_gate:
         return {
             "extracted": False,
@@ -411,8 +409,8 @@ def audit_filter_network(
         zj, fj, wj = aaa_fit(s_var, s_w[:, 1, 0], tol=1e-3, max_order=min(16, om_w.size // 2))
         if zj.size >= 2:
             r_s21 = aaa_eval(s_var, zj, fj, wj)
-            s21_fit_rel = float(
-                np.linalg.norm(s_w[:, 1, 0] - r_s21) / max(np.linalg.norm(s_w[:, 1, 0]), 1e-12)
+            s21_fit_rel = float(np.linalg.norm(s_w[:, 1, 0] - r_s21)) / max(
+                float(np.linalg.norm(s_w[:, 1, 0])), 1e-12
             )
             raw_p = aaa_poles(zj, wj)
             raw_z = _aaa_zeros(zj, fj, wj)
