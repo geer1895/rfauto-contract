@@ -26,7 +26,7 @@ keywords = [
   "benchmark"
 ]
 classifiers = [
-  "Development Status :: 4 - Beta",
+  "Development Status :: 5 - Production/Stable",
   "Intended Audience :: Science/Research",
   "Intended Audience :: Developers",
   "License :: OSI Approved :: Apache Software License",
@@ -96,12 +96,18 @@ include = [
   "/schemas",
   "/examples",
   "/benchmarks",
-  "/docs/web-demo",
+  "/docs",
   "/skills",
+  "/.agents",
+  "/llms.txt",
   "/assets/rfauto-ecosystem-light.svg",
   "/assets/rfauto-ecosystem-dark.svg",
   "/assets/rfauto-ecosystem-zh-light.svg",
   "/assets/rfauto-ecosystem-zh-dark.svg",
+  "/assets/contract-architecture-light.svg",
+  "/assets/contract-architecture-dark.svg",
+  "/assets/contract-architecture-zh-light.svg",
+  "/assets/contract-architecture-zh-dark.svg",
   "/assets/workbench-inspect-dark.png",
   "/assets/workbench-bounds-light.png",
   "/assets/workbench-compare-dark.png",

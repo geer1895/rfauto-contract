@@ -4,7 +4,7 @@
 
 ## 摘要
 
-`rfauto-contract` 定位为射频/微波工程中只读、零求解器、零大模型的物理验收法典。它不产生电磁场，而是在仿真投入算力前用 40 条经 SymPy 符号证明且**全部 40/40 与生产源码数值双向互证**的物理极限拦截不可达指标；在仿真或实测后无损审查 Touchstone（`.sNp` / `.ts` 2.1）、CITIfile（`.cti`）与 MDIF（`.mdf`）文件；通过 IEEE Std 1597.1 FSV 仲裁多求解器分歧；并对板级制造包执行只读签收（`IPC-D-356A` LVS、几何 XOR/Hausdorff、背钻残桩与 CAD-vs-CAM 漂移）。引擎围绕确定性退出码（`0/1/2/3`）与诚实弃权原则（前提缺失即返 `OUT_OF_SCOPE`）设计，提供 `19` 项只读 MCP 工具与零 CDN 双语工作台。本文简要阐述其方法论、实测指标以及**成功设计与失败/证伪复盘**。
+`rfauto-contract` 定位为射频/微波工程中只读、零求解器、零大模型的物理验收法典。它不产生电磁场，而是在仿真投入算力前用 40 条经 SymPy 符号证明且**全部 40/40 与生产源码数值双向互证**的物理极限拦截不可达指标；在仿真或实测后无损审查 Touchstone（`.sNp` / `.ts` 2.1）、CITIfile（`.cti`）与 MDIF（`.mdf`）文件；支持相控阵有源扫描盲点检测（`array-scan`）、Platzker/Nyquist NDF 多级内部环路稳定性审查（`ndf-stability`）以及原始 X 参数/Load-Pull 大信号取证（`large-signal`）；通过 IEEE Std 1597.1 FSV 仲裁多求解器分歧；并对板级制造包执行只读签收（`IPC-D-356A` LVS、几何 XOR/Hausdorff、背钻残桩与 CAD-vs-CAM 漂移）。引擎围绕确定性退出码（`0/1/2/3`）与诚实弃权原则（前提缺失即返 `OUT_OF_SCOPE`）设计，提供 `19` 项只读 MCP 工具与零 CDN 双语工作台。本文简要阐述其 `v1.4.0` 功能封板版的方法论、实测指标以及**成功设计与失败/证伪复盘**。
 
 <p align="center">
   <picture>
@@ -54,7 +54,10 @@ flowchart LR
 - **噪声与混模完整性**：通过 Pospieszalski/Rothe-Dahlke PSD 与 Bosma 被动噪声公理核验 `[Noise Data]`；`core/renorm.py` 重归一化时完整保留并经 Möbius 变换更新 `Gamma_opt`；稳定度分析（`K`、`B1`、`mu1`、`mu2`、`mu_DD`、`mu_CC`、`MAG`/`MSG`、Mason `U`）推广至 `2K` 端口（`4/8/12+` 端口）。
 - **因果性与滤波器取证**：向量化 Triverio-FDR 与 Bode-Blaschke 过剩相位诊断可识别非因果提前，同时在陡峭带通/低通截断处诚实弃权；`filter-audit` 提取 AAA 极零点与 Cohn `Q_u`，严格按 T-10 门控（通带 `RL >= 8 dB`、条件数/RMSE 门槛、零高斯-牛顿拟合）执行 Cameron `N+2` 横向耦合矩阵（含 `M_SS`/`M_LL` 与 Froissart 剪枝）。
 
-### 2.3 计量夹具、制造签收与系统级工具
+### 2.3 相控阵、内部环路、大信号取证与制造签收
+- **相控阵有源扫描（`array-scan`，可选接入 B11）**：计算逐单元有源反射系数 `Gamma_m(theta, phi)`、扫描角 TARC、扫描盲点越界以及 TR 组件逆功率风险（`|Gamma_m| > 1`）。
+- **多级内部环路稳定性（`ndf-stability`）**：基于 Platzker/Nyquist 归一化行列式函数（`NDF`），支持单环返回比、多级返回比阵列与开环环路矩阵；采用无分支割线伪影的相邻相位差 `arg(NDF[i+1]*conj(NDF[i]))` 计算精确 Cauchy 绕数，内置欠采样 `OUT_OF_SCOPE` 守卫与单环增益/相位裕度（`GM`/`PM`）。
+- **原始 X 参数与 Load-Pull 大信号取证（`large-signal`）**：只读审查 `.xnp`、`.lp`、`.csv`、`.tsv` 与 `.json` 数据集，检验非有限值、无源负载 `|Gamma_L| <= 1`、能量守恒（`Pout <= Pin + Pdc + tol`）、负耗散、`PAE <= 100.1%`、`PAE <= DE`、上报与物理 PAE 一致性、低激励 `X^(S)` 与 `.s2p` 对应关系、共轭泄漏 `|X^(T)|/|X^(S)|` 以及热结温安全工作区（SOA）。
 - **IEEE Std 370 / TRL / 12 项误差盒**：只读诊断 `2x-thru`（2P/4P）、`1x-reflect`、`4n`、`trl-kit` 与 `vna-12term`，将夹具不对称或去嵌失误与器件本身缺陷区分开来。
 - **CAM 与 IPC-D-356A 签收（`cam-signoff`）**：检验几何 XOR/Hausdorff、单位缩放与镜像手性（`det = -1` 触发退出码 `2`）、标准 80 列 `IPC-D-356A` 开短路 LVS（支持空引脚 `VIA` 与 `N/C` 隔离）、背钻残桩谐振、蚀刻/粗糙度阻抗角点、缝合地孔间距及 CAD-vs-CAM `.sNp` 仲裁。
 - **系统计算器与中性交换包**：提供级联链路 `budget`、区间混频 `spurious` 规划、PDN 目标阻抗签核、简化解析 SI/PI 眼图/COM/ERL 近似，以及 `.rfpack.zip`（`manifest.schema_version = "1.0"`）SHA-256 与嵌套热力学载荷审计。
@@ -79,7 +82,8 @@ flowchart LR
 | Touchstone 回归语料库 | **`2,581`** 份分层文件 | 纯 NumPy 零 `skrf` 热路径（`touchstone_fast.py`） |
 | 物理故障注入检出率（`inject-fault`） | **`9/9`** 全部检出 | 覆盖 `intergrid_non_passive` 与 `mixed_mode_ref_mismatch` |
 | 向量化 `.s16p` 诊断耗时 | **`0.0438 s`**（提速 **`8.19×`**） | 批处理 SVD、TDR 与 2K 端口混模稳定 |
-| 自动化测试、类型与静态检查 | **`390/390 pytest`**, `mypy 0/129`, `ruff 0` | 含 `19` 项只读 MCP 工具与 `29` 项声明式指标 |
+| 真实工程 `.s2p`/`.s4p` 因果卫生回归 | **`252/252`** 解析通过，`0` 告警 | 已精确屏蔽上游误导性 `passivity_enforce()` 告警 |
+| 自动化测试、类型与静态检查 | **`400/400 pytest`**, `mypy 0/130`, `ruff 0` | 含 `19` 项只读 MCP 工具与 `29` 项声明式指标 |
 | 有源 vs 无源归因 | 精确区分 `ACTIVE_DEVICE_GAIN_EXPECTED` | 严禁把未收敛 2 端口无源网格误判为有源器件 |
 
 ---
@@ -105,8 +109,9 @@ flowchart LR
 
 ---
 
-## 5. 适用范围、退出码契约与深度文档索引
+## 5. 功能封板成熟度、退出码契约与深度文档索引
 
+- **项目状态 — 功能完备封板（`v1.4.0`，维护模式）**：40 条事前解析/数据驱动极限加上普适事后物理公理取证，已充分覆盖日常无源、有源、相控阵、封装、大信号与 CAD-to-CAM 验收需求。为避免演变成冗余的公式百科全书，后续不再计划大功能扩展，仅保留 Bug 修复与仪器文件方言兼容维护。
 - **退出码契约**：`0`（`PASS` / `WARN` / `OUT_OF_SCOPE`，需逐项查看 `status`）、`1`（指标/良率/Tier-2 未达标）、`2`（Tier-1 硬公理违例/防篡改锁失配/CAM 镜像或缩放失效）、`3`（Schema/IO/语法错误）。
-- **诚实边界**：SI/PI `COM`/`ERL` 为简化解析近似（非完整 IEEE 802.3 认证仿真器）；源数据文件绝不原地修改；零大模型运行期依赖、零反向 `import rfauto`。
+- **诚实边界**：SI/PI `COM`/`ERL` 为简化解析近似（非完整 IEEE 802.3 认证仿真器）；源数据文件（`.sNp`、`.cti`、`.mdf`、`.xnp`、`.lp`、`.d356`、`.rfpack.zip`）绝不原地修改；零大模型运行期依赖、零反向 `import rfauto`。
 - **延伸阅读**：[`FIDELITY.md`](FIDELITY.md)（B1–B40 假设与盲点） · [`MATHEMATICAL_SPEC.md`](MATHEMATICAL_SPEC.md) · [`TUTORIAL_zh.md`](TUTORIAL_zh.md) · [`GITHUB_ACTION.md`](GITHUB_ACTION.md) · [`DOCS_SPEC.md`](DOCS_SPEC.md)。

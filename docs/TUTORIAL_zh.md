@@ -143,13 +143,13 @@ rfauto-contract self-test
 pytest --rf-contract path/to/rf-contract.yaml
 ```
 
-### 可选只读 MCP Server（4 个原子工具）
+### 可选只读 MCP Server（19 个原子工具）
 ```bash
 pip install -e ".[mcp]"
 # 或从 GitHub Tag 安装（不上 PyPI）：
-# pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v0.6.0"
+# pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.4.0"
 ```
-提供 `rf_check_bounds`、`rf_check_contract`、`rf_audit_sparam`、`rf_diff_sparams`（全部严格只读）以及 2 个只读目录资源。
+提供 19 个严格只读 MCP 工具（含 `rf_check_bounds`、`rf_check_contract`、`rf_audit_sparam`、`rf_diff_sparams`、`rf_calc_link_budget`、`rf_audit_fixture`、`rf_inject_fault`、`rf_analyze_stability`、`rf_verify_batch`、`rf_audit_filter`、`rf_plan_spurious`、`rf_audit_cam_signoff`）以及 2 个只读目录资源。
 
 ### 挂载至 `rfauto` 宿主（零耦合 `entry_points`）
 只要将 `rfauto-contract` 安装在 `rfauto` 所在的 Python 环境中，即自动注册以下 3 组已预实例化单例入口点：

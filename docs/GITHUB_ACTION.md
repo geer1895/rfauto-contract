@@ -46,7 +46,7 @@ jobs:
           upload-sarif: "true"
 
       - name: Evaluate RX Cascaded Link Budget
-        uses: geer1895/rfauto-contract@v1.2.0
+        uses: geer1895/rfauto-contract@v1.4.0
         with:
           mode: budget
           target: rx-link-budget.yaml

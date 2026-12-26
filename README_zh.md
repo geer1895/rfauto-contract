@@ -18,11 +18,14 @@
   <img alt="RFAuto Ecosystem" src="https://img.shields.io/badge/RFAuto-Verification%20Plane-059669?style=flat-square" />
   <img alt="100% Standalone" src="https://img.shields.io/badge/100%25-Standalone-059669?style=flat-square" />
   <img alt="Zero-Solver · Zero-LLM" src="https://img.shields.io/badge/Zero--Solver-Zero--LLM-475569?style=flat-square" />
+  <img alt="状态: 功能完备封板 v1.4.0" src="https://img.shields.io/badge/Status-Feature--Complete%20(v1.4.0)-059669?style=flat-square" />
 </p>
 
 <p align="center">
-  <strong>技术白皮书：</strong> <a href="docs/TECHNICAL_OVERVIEW_zh.md">论文式图文技术白皮书（架构 · 实测 · 成功与证伪复盘）</a> · <a href="docs/TECHNICAL_OVERVIEW.md">Technical Monograph (EN)</a> · <a href="AGENTS.md">AGENTS.md</a>
+  <strong>技术白皮书：</strong> <a href="docs/TECHNICAL_OVERVIEW_zh.md">论文式图文技术白皮书（架构 · 实测 · 成功与证伪复盘）</a> · <a href="docs/TECHNICAL_OVERVIEW.md">Technical Monograph (EN)</a> · <a href="AGENTS.md">AGENTS.md</a> · <a href="llms.txt">llms.txt</a>
 </p>
+
+> **项目状态说明 — 功能完备封板（`v1.4.0`，维护模式）：** 本项目的核心功能已经开发完善并完成全套验证——涵盖 `40/40` SymPy 双向互证物理极限、只读 `.sNp`/`.ts`/`.cti`/`.mdf` 法医取证、`2K` 混模与 NDF 内部环路稳定、相控阵有源扫描 `array-scan`、原始 `.xnp`/Load-Pull 大信号取证 `large-signal`、IEEE 370/TRL/12 项误差计量以及 `cam-signoff` 制造签收。后续基本不再进行大的功能扩展，仅保留必要的 Bug 修复与格式兼容性维护。欢迎直接阅读 [论文式图文技术白皮书（中文）](docs/TECHNICAL_OVERVIEW_zh.md)、[英文技术白皮书](docs/TECHNICAL_OVERVIEW.md)、[保真度与盲区说明书（FIDELITY.md）](docs/FIDELITY.md)、[数学规范（MATHEMATICAL_SPEC.md）](docs/MATHEMATICAL_SPEC.md)、[中文教程](docs/TUTORIAL_zh.md)、[AGENTS.md](AGENTS.md) 与 [SKILL.md](skills/rfauto-contract/SKILL.md)。
 
 ## 30 秒看懂：它是干什么的？
 
@@ -64,8 +67,9 @@
   </picture>
 </p>
 
-- **核心 S 参数裁判**：Pydantic v2 禁未知键校验、显式 SI 单位解析、纯 NumPy Touchstone 快速加载（含 `.cti`/`.mdf`/TS 2.1 分发）、功率波无源 SVD、`#314 measured_mask` 互易纪律、Triverio-FDR 因果检验、去时延 AAA 欠采样、IEEE 370 `fixture` 取证、`LCB95`/`Cpk` 良率与端口参考面去嵌建议。
-- **40 条事前物理极限**：经 SymPy 符号校验的三级理论界（`30 core_rf + 10 rf_system`；**6 条 `.sNp` 数据驱动 + 34 条解析型事前估算**），前提缺失时诚实返回 `OUT_OF_SCOPE`。
+- **核心 S 参数裁判**：Pydantic v2 禁未知键校验、显式 SI 单位解析、纯 NumPy Touchstone 快速加载（含 `.cti`/`.mdf`/TS 2.1 分发）、功率波无源 SVD、哈密顿束网格间无源检验、`#314 measured_mask` 互易纪律、Triverio-FDR 因果检验、去时延 AAA 欠采样、IEEE 370 `fixture`/`vna-12term`/`trl-kit` 取证、`LCB95`/`Cpk` 良率与端口参考面去嵌建议。
+- **有源、阵列、大信号与制造签收**：2P 与 `2K` 混模稳定度、Platzker/Nyquist **NDF** 多级内部环路稳定性（`ndf-stability`，Cauchy 绕数 + GM/PM）、相控阵 **ARC/TARC/扫描盲点**（`array-scan`）、原始 **`.xnp` / Load-Pull** 能量守恒/效率/热结温 SOA 取证（`large-signal`），以及只读制造 / `IPC-D-356A` LVS / RF-DFM / CAD-vs-CAM 等价签收（`cam-signoff`）。
+- **40 条事前物理极限**：经 SymPy 符号证明且**40/40 与生产源码数值互证**的三级理论界（`30 core_rf + 10 rf_system`；**6 条 `.sNp` 数据驱动 + 34 条解析型事前估算**），前提缺失时诚实返回 `OUT_OF_SCOPE`。
 - **高级系统 / 通道计算器**：级联链路 `budget`（`examples/link_budget_demo.yaml`、`schema --kind budget`）、`feasibility` 可行域多胞体（4 条耦合极限）、`spurious` 区间混频规划、`pdn` 目标阻抗签核及 `si-pi` 简化解析眼图/COM/ERL 近似。
 - **延伸阅读**：查看图文版 [核心架构与技术细节概览](docs/TECHNICAL_OVERVIEW_zh.md)（完整边界见 [FIDELITY.md](docs/FIDELITY.md) 与 [MATHEMATICAL_SPEC.md](docs/MATHEMATICAL_SPEC.md)）。
 
@@ -76,12 +80,18 @@
 `rfauto-contract` **永久不发布 PyPI**，统一通过 GitHub 源码检出与 GitHub Release 预编译资产（`.whl` / `.tar.gz` + `SHA256SUMS.txt`）分发。
 
 ```bash
-# 独立源码安装（按需加装 [mcp] 或 [dev]）
+# 方式 A：直接安装 GitHub Release 发布的 wheel 包（下载即用、零配置）
+pip install rfauto_contract-1.4.0-py3-none-any.whl
+
+# 方式 B：下载 GitHub 源码压缩包（ZIP/tar.gz）解压后直接安装
+pip install .   # 或：pip install ".[mcp]"
+
+# 方式 C：克隆仓库源码可编辑安装（按需加装 [mcp] 或 [dev]）
 git clone https://github.com/geer1895/rfauto-contract.git
 cd rfauto-contract
 pip install -e ".[mcp]"   # 或：pip install -e .  /  pip install -e ".[dev]"
 
-# 从 GitHub Tag 固定版本直装（适合 CI 或家族环境联调）
+# 方式 D：从 GitHub Tag 固定版本直装（适合 CI 或家族环境联调）
 pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.4.0"
 ```
 
@@ -123,6 +133,12 @@ rfauto-contract diff \
 
 # 6. 裁判自检（6 项已知正反物理对照样本）
 rfauto-contract self-test
+
+# 7. 相控阵扫描盲点、NDF 内部环路稳定、大信号（.xnp/.lp/.csv）与 CAM 制造签收
+rfauto-contract array-scan <array.sNp> --positions <pos.json> --theta-max-deg 60 --json
+rfauto-contract ndf-stability <ndf.json> --json
+rfauto-contract large-signal <data.xnp|.lp|.csv|.json> [--small-signal-s2p ref.s2p] [--rth R --tj-max T] --json
+rfauto-contract cam-signoff <cam_manifest.json> [--ipc356 test.d356] [--cad-snp cad.s2p --cam-snp cam.s2p] --json
 ```
 
 > **目录命名提示**：输出报告和缓存默认放在 `rf_reports/` 与 `.rfauto_contract_cache/`。请勿命名为 `contract/`，以免误触常见清理脚本中的 `rm -rf contract`。
@@ -178,7 +194,7 @@ print(report.overall_status.value, report.exit_code)
 - **网格间无源、噪声 PSD、滤波器 T-10 取证与向量化仲裁**：功率波无源/互易检查 + **哈密顿束虚轴特征值网格间检查**、**Pospieszalski/Rothe-Dahlke PSD 与 Bosma 被动噪声一致性**、向量化 **Triverio FDR + Bode-Blaschke 过剩相位**、去时延 **AAA** 欠采样检测（不静默截断）、批处理全端口 TDR、只读 **`filter-audit`**（T-10 门控 Cameron `N+2`）、**`fixture`**（2P/4P `2x-thru`、`1x-reflect`、`4n`、`deembed`）、**`vna-12term`** 与 **`trl-kit`**。
 - **2,581 文件分级 Touchstone 语料库**（`datasets/`）：**241 个**真实开源文件（`scikit-rf`、`kit370`、`SQualCheck`，BSD-3-Clause / MIT；`241/241` 解析通过，**`0` 例因果性假阳性 `FAIL`**）+ **2,340 个**由 `datasets/build_physics_corpus.py` 确定性生成的合成对照文件（Apache-2.0）。完整署名见 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)。
 - **工艺角统计**：良率统计、精确单侧 **95% Clopper-Pearson 置信下界（`LCB95`）** 与 `Cpk`。
-- **可选只读 MCP Server**：源码目录执行 `pip install -e ".[mcp]"` 提供 **17 个只读工具**（含 `rf_audit_fixture`、`rf_inject_fault`、`rf_analyze_stability`、`rf_verify_batch`、`rf_audit_filter`）与 2 个目录资源。
+- **可选只读 MCP Server**：源码目录执行 `pip install -e ".[mcp]"` 提供 **19 个只读工具**（含 `rf_audit_fixture`、`rf_inject_fault`、`rf_analyze_stability`、`rf_verify_batch`、`rf_audit_filter`、`rf_plan_spurious`、`rf_audit_cam_signoff`）与 2 个目录资源。
 
 </details>
 
@@ -186,7 +202,8 @@ print(report.overall_status.value, report.exit_code)
 
 ## 文档与生态索引
 
-- **AI Agent 速查手册**：[`AGENTS.md`](AGENTS.md) · [`skills/rfauto-contract/SKILL.md`](skills/rfauto-contract/SKILL.md)
+- **AI Agent 速查手册**：[`AGENTS.md`](AGENTS.md) · [`llms.txt`](llms.txt) · [`skills/rfauto-contract/SKILL.md`](skills/rfauto-contract/SKILL.md)
+- **论文式技术白皮书**：[`docs/TECHNICAL_OVERVIEW_zh.md`](docs/TECHNICAL_OVERVIEW_zh.md)（简体中文） · [`docs/TECHNICAL_OVERVIEW.md`](docs/TECHNICAL_OVERVIEW.md)（English）
 - **上手教程**：[`docs/TUTORIAL_zh.md`](docs/TUTORIAL_zh.md)（简体中文） · [`docs/TUTORIAL.md`](docs/TUTORIAL.md)（English）
 - **物理保真度与公式**：[`docs/FIDELITY.md`](docs/FIDELITY.md)（B1–B40 验证等级、强制前提与已知盲区） · [`docs/MATHEMATICAL_SPEC.md`](docs/MATHEMATICAL_SPEC.md)
 - **家族统一规范**：[`docs/DOCS_SPEC.md`](docs/DOCS_SPEC.md) · [`docs/RFAUTO_FAMILY_UI_SYSTEM.md`](docs/RFAUTO_FAMILY_UI_SYSTEM.md) · [`docs/readme_headers/`](docs/readme_headers/)
@@ -212,4 +229,4 @@ print(report.overall_status.value, report.exit_code)
 
 ## 更新日志
 
-更新日志：本次更新了只读制造/LVS/RF-DFM/CAD-vs-CAM 等价签核仲裁器（`checks/cam_signoff.py`、`cam-signoff` CLI、`schema --kind cam` 与第 19 个 MCP `rf_audit_cam_signoff`）及第 18 个 MCP 工具 `rf_plan_spurious`（`17 -> 19` 个只读 MCP 工具），修复了 Bode-Blaschke 陡峭滚降/带通因果误判弃权（`C-1`）、SPICE `R`/`L`/`C`/`G`/`E` 严格解析（`C-2`）、IEEE Std 1597.1-2008 第 5.2 节 FSV `FDM` 分母（`C-3`）以及 Cameron `N+2` `M_SS`/`M_LL` 对角项与 Froissart 伪偶极子剔除（`C-4`），并完成去冗余瘦身（`C-F1` TDR 单行委托、`C-F2` 删除冗余 `_VF_LOCK`），保持 40/40 SymPy 审计、29 项指标、零 CDN 与永久零 PyPI 铁律。目前版本 v1.4.0
+更新日志：本次更新了 `v1.4.0` 最终功能封板版本（后续仅做 Bug 修复与兼容性维护）：新增了只读制造/LVS/RF-DFM/CAD-vs-CAM 等价签核仲裁器（`checks/cam_signoff.py`、`cam-signoff` CLI、`schema --kind cam` 与第 19 个 MCP `rf_audit_cam_signoff`）、第 18 个 MCP 工具 `rf_plan_spurious`、相控阵有源扫描与盲点检查（`array-scan` 及可选 B11 集成）、Platzker/Nyquist NDF 多级内部环路稳定性审查（`ndf-stability`，Cauchy 绕数 + GM/PM）以及原始 X 参数与 Load-Pull 大信号只读取证（`large-signal`）；优化了发布打包（升级为 `Development Status :: 5 - Production/Stable`，在 sdist 中补齐 `docs/`、`llms.txt` 与架构 SVG 确保源码压缩包开箱即用）、双语技术白皮书与封板说明文档；以及对于 Bode-Blaschke 陡峭滚降/带通因果误判弃权（`C-1`）、SPICE `R`/`L`/`C`/`G`/`E` 严格解析（`C-2`）、IEEE Std 1597.1-2008 第 5.2 节 FSV `FDM` 分母（`C-3`）、Cameron `N+2` `M_SS`/`M_LL` 对角项与 Froissart 伪偶极子剔除（`C-4`）、上游 `passivity_enforce()` 告警清理与去冗余瘦身（`C-F1`/`C-F2`）实现了更改。已通过 `40/40` SymPy 符号与源码双向互证、`400/400` pytest、`mypy 0/130`、`ruff 0` 验证，维持 29 项指标、19 项只读 MCP 工具、零 CDN 与永久零 PyPI 铁律。目前版本 v1.4.0

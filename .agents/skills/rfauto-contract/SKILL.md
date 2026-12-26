@@ -17,6 +17,9 @@ Use `rfauto-contract` as a read-only, deterministic physics compiler when planni
    rfauto-contract vna-12term <error_terms.json> --json
    rfauto-contract trl-kit <thru.s2p> <reflect.s1p> <line.s2p> --json
    rfauto-contract cam-signoff <cam_manifest.json> [--ipc356 test.d356] [--cad-snp cad.s2p --cam-snp cam.s2p] --json
+   rfauto-contract array-scan <array.sNp> --positions <pos.json> --theta-max-deg 60 --json
+   rfauto-contract ndf-stability <ndf.json> --json
+   rfauto-contract large-signal <data.xnp|.lp|.csv|.json> [--small-signal-s2p ref.s2p] [--rth R --tj-max T] --json
    rfauto-contract stability <file.sNp> --json
    rfauto-contract tdr <file.sNp> --eps-eff 3.48 --json
    rfauto-contract batch-verify <files...> --eps-eff 3.48 --stability --json

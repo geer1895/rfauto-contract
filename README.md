@@ -18,11 +18,14 @@
   <img alt="RFAuto Ecosystem" src="https://img.shields.io/badge/RFAuto-Verification%20Plane-059669?style=flat-square" />
   <img alt="100% Standalone" src="https://img.shields.io/badge/100%25-Standalone-059669?style=flat-square" />
   <img alt="Zero-Solver · Zero-LLM" src="https://img.shields.io/badge/Zero--Solver-Zero--LLM-475569?style=flat-square" />
+  <img alt="Status: Feature-Complete v1.4.0" src="https://img.shields.io/badge/Status-Feature--Complete%20(v1.4.0)-059669?style=flat-square" />
 </p>
 
 <p align="center">
-  <strong>Technical Paper:</strong> <a href="docs/TECHNICAL_OVERVIEW.md">Paper-Style Illustrated Monograph (EN)</a> · <a href="docs/TECHNICAL_OVERVIEW_zh.md">论文式图文技术白皮书 (中文)</a> · <a href="AGENTS.md">AGENTS.md</a>
+  <strong>Technical Paper:</strong> <a href="docs/TECHNICAL_OVERVIEW.md">Paper-Style Illustrated Monograph (EN)</a> · <a href="docs/TECHNICAL_OVERVIEW_zh.md">论文式图文技术白皮书 (中文)</a> · <a href="AGENTS.md">AGENTS.md</a> · <a href="llms.txt">llms.txt</a>
 </p>
+
+> **Project Status — Feature-Complete Final Release (`v1.4.0`, Maintenance Mode):** Core verification capabilities—40/40 SymPy-verified bounds, read-only `.sNp`/`.ts`/`.cti`/`.mdf` forensics, 2K mixed-mode & NDF loop stability, phased-array `array-scan`, raw `.xnp`/Load-Pull `large-signal` auditing, IEEE 370/TRL/12-term metrology, and `cam-signoff`—are mature and complete. No further major feature expansions are planned; future updates will focus strictly on bug fixes and parser/format compatibility. Start with the [Technical Monograph (EN)](docs/TECHNICAL_OVERVIEW.md) ([中文白皮书](docs/TECHNICAL_OVERVIEW_zh.md)), [FIDELITY.md](docs/FIDELITY.md), [MATHEMATICAL_SPEC.md](docs/MATHEMATICAL_SPEC.md), [TUTORIAL.md](docs/TUTORIAL.md), [AGENTS.md](AGENTS.md), and [SKILL.md](skills/rfauto-contract/SKILL.md).
 
 ## What Is This in 30 Seconds?
 
@@ -64,8 +67,9 @@ Think of **`rfauto-contract`** as **`pytest` plus a physical health checkup for 
   </picture>
 </p>
 
-- **Core S-Parameter Referee**: Pydantic v2 validation (`extra="forbid"`, explicit SI units), zero-`skrf` fast Touchstone loader (+ `.cti`/`.mdf`/TS 2.1 dispatch), power-wave passivity SVD, `#314 measured_mask` reciprocity, Triverio-FDR causality, de-delayed AAA undersampling, IEEE 370 `fixture` forensics, `LCB95`/`Cpk` corner yield, and port-plane delay arbitration.
-- **Pre-flight 40 RF-Bounds**: SymPy-verified 3-tier physical limits (`30 core_rf + 10 rf_system`; **6 `.sNp` data-driven + 34 analytical pre-flight**) that honestly return `OUT_OF_SCOPE` whenever required preconditions are absent.
+- **Core S-Parameter Referee**: Pydantic v2 validation (`extra="forbid"`, explicit SI units), zero-`skrf` fast Touchstone loader (+ `.cti`/`.mdf`/TS 2.1 dispatch), power-wave passivity SVD, Hamiltonian inter-grid passivity, `#314 measured_mask` reciprocity, Triverio-FDR causality, de-delayed AAA undersampling, IEEE 370 `fixture` / `vna-12term` / `trl-kit` forensics, `LCB95`/`Cpk` corner yield, and port-plane delay arbitration.
+- **Active, Array, Large-Signal & CAM Signoff**: 2P & `2K` mixed-mode stability, Platzker/Nyquist **NDF** internal loop stability (`ndf-stability`, Cauchy winding + GM/PM), phased-array **ARC/TARC/scan-blindness** (`array-scan`), raw **`.xnp` / Load-Pull** energy, PAE & thermal SOA forensics (`large-signal`), and read-only manufacturing / `IPC-D-356A` LVS / RF-DFM / CAD-vs-CAM signoff (`cam-signoff`).
+- **Pre-flight 40 RF-Bounds**: SymPy-verified 3-tier physical limits (`30 core_rf + 10 rf_system`; **6 `.sNp` data-driven + 34 analytical pre-flight**, **40/40** live Python cross-checked) that honestly return `OUT_OF_SCOPE` whenever required preconditions are absent.
 - **Advanced System / Channel Calculators**: cascaded RF link `budget` (`examples/link_budget_demo.yaml`, `schema --kind budget`), `feasibility` Chebyshev polytope (4 coupled bounds), `spurious` interval planner, `pdn` target-impedance signoff, and `si-pi` simplified analytical eye/COM/ERL approximation.
 - **Deep dive**: read the illustrated [Technical Overview](docs/TECHNICAL_OVERVIEW.md) (or [FIDELITY.md](docs/FIDELITY.md) and [MATHEMATICAL_SPEC.md](docs/MATHEMATICAL_SPEC.md)).
 
@@ -76,12 +80,18 @@ Think of **`rfauto-contract`** as **`pytest` plus a physical health checkup for 
 `rfauto-contract` is **distributed exclusively via GitHub** (source checkout and GitHub Release `.whl` / `.tar.gz` + `SHA256SUMS.txt`) — **never uploaded to PyPI**.
 
 ```bash
-# Standalone editable install (core verifier + optional MCP / dev extras)
+# Option A: Install directly from a downloaded GitHub Release wheel (zero-config, offline-ready)
+pip install rfauto_contract-1.4.0-py3-none-any.whl
+
+# Option B: Unzip the GitHub source archive (ZIP/tar.gz) and install non-editably
+pip install .   # or: pip install ".[mcp]"
+
+# Option C: Standalone editable install from a git clone
 git clone https://github.com/geer1895/rfauto-contract.git
 cd rfauto-contract
 pip install -e ".[mcp]"   # or: pip install -e .  /  pip install -e ".[dev]"
 
-# Direct pinned install from GitHub tag (e.g. CI or family integration)
+# Option D: Direct pinned install from GitHub tag (e.g. CI or family integration)
 pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.4.0"
 ```
 
@@ -123,6 +133,12 @@ rfauto-contract diff \
 
 # 6. Verify the checker itself (6 known pass/fail physics controls)
 rfauto-contract self-test
+
+# 7. Phased-array scan blindness, NDF internal loop stability, large-signal (.xnp/.lp/.csv) & CAM signoff
+rfauto-contract array-scan <array.sNp> --positions <pos.json> --theta-max-deg 60 --json
+rfauto-contract ndf-stability <ndf.json> --json
+rfauto-contract large-signal <data.xnp|.lp|.csv|.json> [--small-signal-s2p ref.s2p] [--rth R --tj-max T] --json
+rfauto-contract cam-signoff <cam_manifest.json> [--ipc356 test.d356] [--cad-snp cad.s2p --cam-snp cam.s2p] --json
 ```
 
 > **Folder naming tip**: Reports and caches default to `rf_reports/` and `.rfauto_contract_cache/` — avoid naming folders `contract/` because common shell cleanups like `rm -rf contract` can delete them.
@@ -186,7 +202,8 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 
 ## Documentation & Ecosystem Links
 
-- **AI Agent Quick-Start**: [`AGENTS.md`](AGENTS.md) · [`skills/rfauto-contract/SKILL.md`](skills/rfauto-contract/SKILL.md)
+- **AI Agent Quick-Start**: [`AGENTS.md`](AGENTS.md) · [`llms.txt`](llms.txt) · [`skills/rfauto-contract/SKILL.md`](skills/rfauto-contract/SKILL.md)
+- **Technical Monograph**: [`docs/TECHNICAL_OVERVIEW.md`](docs/TECHNICAL_OVERVIEW.md) (English) · [`docs/TECHNICAL_OVERVIEW_zh.md`](docs/TECHNICAL_OVERVIEW_zh.md) (简体中文)
 - **Tutorials**: [`docs/TUTORIAL.md`](docs/TUTORIAL.md) (English) · [`docs/TUTORIAL_zh.md`](docs/TUTORIAL_zh.md) (简体中文)
 - **Physics & Math**: [`docs/FIDELITY.md`](docs/FIDELITY.md) (B1–B40 tiers, preconditions & blind spots) · [`docs/MATHEMATICAL_SPEC.md`](docs/MATHEMATICAL_SPEC.md)
 - **Family Standards**: [`docs/DOCS_SPEC.md`](docs/DOCS_SPEC.md) · [`docs/RFAUTO_FAMILY_UI_SYSTEM.md`](docs/RFAUTO_FAMILY_UI_SYSTEM.md) · [`docs/readme_headers/`](docs/readme_headers/)
@@ -212,4 +229,4 @@ Pure HTML/CSS/Canvas JS (zero external CDN requests, strict offline CSP headers)
 
 ## Release Notes
 
-Release Notes: This `v1.4.0` release adds the read-only manufacturing, IPC-D-356A LVS, RF-DFM & CAD-vs-CAM equivalence signoff referee (`checks/cam_signoff.py`, CLI `cam-signoff`, `schema --kind cam`, 19th MCP `rf_audit_cam_signoff`) and 18th MCP tool `rf_plan_spurious` (`17 -> 19` read-only MCP tools), fixes Bode-Blaschke steep-rolloff/bandpass causality abstention (`C-1`), strict SPICE `R`/`L`/`C`/`G`/`E` parsing (`C-2`), IEEE Std 1597.1-2008 Clause 5.2 FSV `FDM` divisors (`C-3`), and Cameron `N+2` `M_SS`/`M_LL` diagonal + Froissart doublet pruning (`C-4`), and completes surgical debloating (`C-F1` TDR delegation, `C-F2` unused `_VF_LOCK` removal), keeping 40/40 SymPy audits, 29 metrics, zero CDN, and zero PyPI distribution. Current version: `v1.4.0`.
+Release Notes: This feature-complete final `v1.4.0` release marks `rfauto-contract` as mature and complete (entering bug-fix/compatibility maintenance mode). It adds read-only manufacturing, IPC-D-356A LVS, RF-DFM & CAD-vs-CAM equivalence signoff (`checks/cam_signoff.py`, CLI `cam-signoff`, `schema --kind cam`, 19th MCP `rf_audit_cam_signoff`), 18th MCP tool `rf_plan_spurious`, phased-array active scan/blindness forensics (`array-scan` + optional B11), Platzker/Nyquist NDF internal loop stability (`ndf-stability`, Cauchy winding + GM/PM), and raw X-parameter/Load-Pull large-signal forensics (`large-signal`); optimizes packaging (`Development Status :: 5 - Production/Stable`, full `docs`/`llms.txt`/architecture SVGs in sdist) and documentation for out-of-the-box zip/wheel installation; and fixes Bode-Blaschke truncation abstention (`C-1`), strict SPICE `R`/`L`/`C`/`G`/`E` parsing (`C-2`), IEEE Std 1597.1-2008 Clause 5.2 FSV `FDM` divisors (`C-3`), Cameron `N+2` `M_SS`/`M_LL` + Froissart pruning (`C-4`), upstream `passivity_enforce()` warning hygiene, and surgical debloating (`C-F1`/`C-F2`). Verified with `40/40` SymPy + `40/40` live code cross-checks, `400/400` pytest, `mypy 0/130`, `ruff 0`, `29` metrics, `19` read-only MCP tools, zero CDN, and zero PyPI distribution. Current version: `v1.4.0`.

@@ -143,13 +143,13 @@ Reuse `.github/actions/rfauto-contract-gate/action.yml` in your workflow to run 
 pytest --rf-contract path/to/rf-contract.yaml
 ```
 
-### Optional Read-Only MCP Server (4 Atomic Tools)
+### Optional Read-Only MCP Server (19 Atomic Tools)
 ```bash
 pip install -e ".[mcp]"
 # Or from GitHub tag (never PyPI):
-# pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v0.6.0"
+# pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.4.0"
 ```
-Exposes `rf_check_bounds`, `rf_check_contract`, `rf_audit_sparam`, and `rf_diff_sparams` (all strictly read-only) plus 2 catalog resources (`rfauto-contract://catalog/bounds`, `rfauto-contract://catalog/metrics`).
+Exposes 19 strictly read-only MCP tools (including `rf_check_bounds`, `rf_check_contract`, `rf_audit_sparam`, `rf_diff_sparams`, `rf_calc_link_budget`, `rf_audit_fixture`, `rf_inject_fault`, `rf_analyze_stability`, `rf_verify_batch`, `rf_audit_filter`, `rf_plan_spurious`, and `rf_audit_cam_signoff`) plus 2 catalog resources (`rfauto-contract://catalog/bounds`, `rfauto-contract://catalog/metrics`).
 
 ### Zero-Coupling `rfauto` Host Plugin
 Installing `rfauto-contract` in the same Python environment as `rfauto` automatically registers three pre-instantiated `entry_points`:
