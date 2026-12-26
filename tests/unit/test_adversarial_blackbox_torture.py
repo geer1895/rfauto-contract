@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import zipfile
 from pathlib import Path
 
@@ -784,7 +785,10 @@ def test_p2_regression_suite(tmp_path: Path) -> None:
     assert "dfe_taps" in mcp_server.rf_audit_si_pi_channel.__code__.co_varnames
     assert "mode" in mcp_server.rf_audit_pdn_signoff.__code__.co_varnames
     assert "eps_eff" in mcp_server.rf_audit_fixture.__code__.co_varnames
-    si_help = _RUNNER.invoke(app, ["si-pi", "--help"]).stdout
+    si_help_raw = _RUNNER.invoke(
+        app, ["si-pi", "--help"], env={"NO_COLOR": "1", "TERM": "dumb"}
+    ).stdout
+    si_help = re.sub(r"\x1b\[[0-9;]*m", "", si_help_raw)
     assert "--optimize-eq" in si_help and "--fext" in si_help and "--next" in si_help
 
     # Write a clean file sanity check via write_touchstone so unused import isn't flagged
