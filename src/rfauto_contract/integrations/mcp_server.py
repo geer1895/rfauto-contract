@@ -8,6 +8,7 @@ Installing ``pip install -e ".[mcp]"`` enables ``create_mcp_server()`` and
 from __future__ import annotations
 
 import json
+import zipfile
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal
@@ -195,7 +196,14 @@ def rf_inspect_rfpack(
     """Validate and inspect a neutral .rfpack.zip bundle (SHA-256 + optional contract check)."""
     try:
         loaded = load_rfpack(rfpack_path)
-    except (FileNotFoundError, OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
+    except (
+        FileNotFoundError,
+        zipfile.BadZipFile,
+        OSError,
+        ValueError,
+        KeyError,
+        json.JSONDecodeError,
+    ) as exc:
         return {"error": str(exc), "exit_code": 3, "is_error": True}
 
     payloads: dict[str, Any] = loaded["payloads"]
@@ -244,7 +252,7 @@ def rf_batch_diagnose(
     """Run read-only parallel Touchstone diagnosis across a folder."""
     try:
         res = batch_diagnose_dir(directory, origin=origin, workers=workers, use_cache=use_cache)
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, ValueError) as exc:
         return {"error": str(exc), "exit_code": 3, "is_error": True}
     res["is_error"] = bool(res.get("parse_errors", 0) or res.get("runtime_errors", 0))
     return res
@@ -289,6 +297,8 @@ def rf_audit_si_pi_channel(
     bit_rate_gbps: float = 112.0,
     modulation: Literal["nrz", "pam4"] = "pam4",
     v_swing_v: float = 0.8,
+    ctle_boost_db: float = 0.0,
+    dfe_taps: int = 0,
     min_eye_height_mv: float = 15.0,
     min_eye_width_ui: float = 0.20,
     min_com_db: float = 3.0,
@@ -306,6 +316,8 @@ def rf_audit_si_pi_channel(
             bit_rate_gbps=bit_rate_gbps,
             modulation=modulation,
             v_swing_v=v_swing_v,
+            ctle_boost_db=ctle_boost_db,
+            dfe_taps=dfe_taps,
             min_eye_height_mv=min_eye_height_mv,
             min_eye_width_ui=min_eye_width_ui,
             min_com_db=min_com_db,
@@ -339,6 +351,7 @@ def rf_audit_pdn_signoff(
     vdd_v: float = 1.0,
     delta_i_max_a: float = 10.0,
     ripple_frac: float = 0.05,
+    mode: Literal["auto", "z11", "shunt_thru_z21"] = "auto",
 ) -> dict[str, Any]:
     """Read-only PDN target-impedance & anti-resonance signoff from a 1/2-port Touchstone file."""
     from rfauto_contract.checks.pdn_signoff import (
@@ -352,6 +365,7 @@ def rf_audit_pdn_signoff(
             vdd_v=vdd_v,
             delta_i_max_a=delta_i_max_a,
             ripple_frac=ripple_frac,
+            mode=mode,
         )
     except (TouchstoneLoadError, ValueError) as exc:
         return {"error": str(exc), "exit_code": 3, "is_error": True}
@@ -375,6 +389,7 @@ def rf_audit_fixture(
     mode: Literal["2x-thru", "1x-reflect", "4n", "deembed"] = "2x-thru",
     port: int = 1,
     z_ref_ohm: float = 50.0,
+    eps_eff: float | None = None,
 ) -> dict[str, Any]:
     """Read-only IEEE Std 370 fixture & de-embedding quality forensics (.sNp/.cti/.mdf)."""
     from rfauto_contract.checks.fixture_forensics import (
@@ -393,16 +408,16 @@ def rf_audit_fixture(
         }
     try:
         net = load_touchstone(touchstone_path)
+        if mode_key == "2x-thru":
+            res = check_fixture_2x_thru(net, z_ref_ohm=z_ref_ohm, eps_eff=eps_eff)
+        elif mode_key == "1x-reflect":
+            res = check_fixture_1x_reflect(net, port=port, z_ref_ohm=z_ref_ohm, eps_eff=eps_eff)
+        elif mode_key == "4n":
+            res = check_fixture_4n(net, z_ref_ohm=z_ref_ohm)
+        else:
+            res = check_deembed_quality(net, z_ref_ohm=z_ref_ohm, eps_eff=eps_eff)
     except (TouchstoneLoadError, ValueError, FileNotFoundError) as exc:
         return {"error": str(exc), "exit_code": 3, "is_error": True}
-    if mode_key == "2x-thru":
-        res = check_fixture_2x_thru(net, z_ref_ohm=z_ref_ohm)
-    elif mode_key == "1x-reflect":
-        res = check_fixture_1x_reflect(net, port=port, z_ref_ohm=z_ref_ohm)
-    elif mode_key == "4n":
-        res = check_fixture_4n(net, z_ref_ohm=z_ref_ohm)
-    else:
-        res = check_deembed_quality(net, z_ref_ohm=z_ref_ohm)
     out = res.model_dump(mode="json")
     out["exit_code"] = (
         2
@@ -666,7 +681,7 @@ def create_mcp_server() -> Any:
             "Optional MCP dependency is not installed. "
             'Install it with: pip install -e ".[mcp]" '
             "(or from GitHub Release / "
-            "git+https://github.com/geer1895/rfauto-contract.git@v1.4.1#egg=rfauto-contract[mcp])"
+            "git+https://github.com/geer1895/rfauto-contract.git@v1.4.2#egg=rfauto-contract[mcp])"
         ) from exc
 
     server = FastMCP("rfauto-contract")

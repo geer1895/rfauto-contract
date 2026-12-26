@@ -13,7 +13,9 @@ from rfauto_contract.core.models import CheckResult, ContractSpec
 from rfauto_contract.core.units import (
     db_to_linear_power,
     parse_db,
+    parse_dbc_hz,
     parse_frequency_hz,
+    parse_power_dbm,
     parse_time_s,
 )
 
@@ -131,10 +133,37 @@ class PhaseNoiseLeesonJitterRule:
 
         fm = parse_frequency_hz(config["offset_freq"])
         q_l = float(config["q_loaded"])
-        p_sig = float(config["p_sig_dbm"])
-        nf_db = float(config.get("nf_db", 3.0))
+        p_sig = parse_power_dbm(config["p_sig_dbm"])
+        nf_db = parse_db(config.get("nf_db", 3.0))
+        if nf_db < 0.0:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.HARD_VIOLATION,
+                status=CheckStatus.FAIL,
+                measured=nf_db,
+                limit=0.0,
+                margin=nf_db,
+                units="dB",
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=(
+                    f"HARD_VIOLATION: negative noise figure nf_db={nf_db:g} dB violates "
+                    "Leeson's thermal noise bound (NF >= 0 dB)."
+                ),
+            )
+        if q_l <= 0.0 or f0 <= 0.0 or fm <= 0.0:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.OUT_OF_SCOPE,
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message="Abstained: require f0 > 0, offset_freq > 0, and q_loaded > 0.",
+            )
         pn_floor = compute_leeson_phase_noise_dbc_hz(f0, fm, q_l, p_sig, nf_db=nf_db)
-        target_pn = parse_db(config["target_pn_dbc_hz"])
+        target_pn = parse_dbc_hz(config["target_pn_dbc_hz"])
         margin = target_pn - pn_floor
         passed = margin >= 0.0
         return CheckResult(

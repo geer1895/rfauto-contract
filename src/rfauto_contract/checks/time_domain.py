@@ -130,7 +130,7 @@ def compute_tdr_profiles_batch(
     net: NetworkData,
     *,
     ports: list[int] | None = None,
-    z_ref: float = 50.0,
+    z_ref: float | None = None,
     pad_factor: int = 8,
     taper_frac: float = 0.0,
     method: TdrMethod = "auto",
@@ -138,12 +138,22 @@ def compute_tdr_profiles_batch(
     """Compute TDR profiles for multiple ports using a single batched np.fft.irfft call."""
     if net.n_freqs < 4:
         raise ValueError("TDR requires at least 4 frequency samples.")
+    if z_ref is not None and (not math.isfinite(z_ref) or z_ref <= 0.0):
+        raise ValueError(f"z_ref must be finite and > 0, got {z_ref!r}")
     port_list = list(range(1, net.n_ports + 1)) if ports is None else list(ports)
     for p in port_list:
         if p < 1 or p > net.n_ports:
             raise ValueError(f"port={p} out of range [1, {net.n_ports}]")
     if not port_list:
         return []
+    z0_row = net.z0_matrix()[0]
+    port_z_refs: list[float] = []
+    for p in port_list:
+        if z_ref is not None:
+            port_z_refs.append(float(z_ref))
+        else:
+            zp = float(np.real(z0_row[p - 1]))
+            port_z_refs.append(zp if math.isfinite(zp) and zp > 0.0 else 50.0)
 
     freqs = net.freq_hz
     f_min = float(freqs[0])
@@ -228,7 +238,8 @@ def compute_tdr_profiles_batch(
     time_s = (np.arange(n_fft, dtype=np.float64) - half) * dt
     step_batch = np.cumsum(impulse_batch, axis=1)
     rho_clipped = np.clip(step_batch, -0.98, 0.98)
-    z_batch = z_ref * (1.0 + rho_clipped) / (1.0 - rho_clipped)
+    z_refs_col = np.asarray(port_z_refs, dtype=np.float64)[:, None]
+    z_batch = z_refs_col * (1.0 + rho_clipped) / (1.0 - rho_clipped)
 
     causal_mask = time_s >= 0.0
     precursor_mask = time_s < -2.0 * (1.0 / max(f_max, 1.0))
@@ -278,7 +289,7 @@ def compute_tdr_profile(
     net: NetworkData,
     *,
     port: int = 1,
-    z_ref: float = 50.0,
+    z_ref: float | None = None,
     pad_factor: int = 8,
     taper_frac: float = 0.0,
     method: TdrMethod = "auto",
@@ -298,7 +309,7 @@ def check_tdr_profile(
     net: NetworkData,
     *,
     port: int = 1,
-    z_ref: float = 50.0,
+    z_ref: float | None = None,
     z_min_limit: float | None = None,
     z_max_limit: float | None = None,
     max_precursor_ratio: float = 0.05,
@@ -306,6 +317,12 @@ def check_tdr_profile(
     eps_eff: float | None = None,
 ) -> CheckResult:
     """Audit TDR precursor energy ratio, optional impedance bounds, and mm fault localization."""
+    if z_ref is not None and (not math.isfinite(z_ref) or z_ref <= 0.0):
+        raise ValueError(f"z_ref must be finite and > 0, got {z_ref!r}")
+    if eps_eff is not None and (not math.isfinite(eps_eff) or eps_eff <= 0.0):
+        raise ValueError(f"eps_eff must be finite and > 0, got {eps_eff!r}")
+    if port < 1 or port > net.n_ports:
+        raise ValueError(f"port={port} out of range [1, {net.n_ports}]")
     if not net.is_finite or not net.is_freq_strictly_ascending or net.n_freqs < 8:
         return CheckResult(
             rule_id="checks.tdr",
@@ -315,8 +332,11 @@ def check_tdr_profile(
             message="Abstained: TDR requires >= 8 finite strictly ascending frequency points.",
         )
 
-    prof = compute_tdr_profile(net, port=port, z_ref=z_ref, method=method)
-    loc = localize_tdr_fault(prof, z_ref=z_ref, eps_eff=eps_eff)
+    eff_z_ref = float(z_ref) if z_ref is not None else float(np.real(net.z0_matrix()[0, port - 1]))
+    if not math.isfinite(eff_z_ref) or eff_z_ref <= 0.0:
+        eff_z_ref = 50.0
+    prof = compute_tdr_profile(net, port=port, z_ref=eff_z_ref, method=method)
+    loc = localize_tdr_fault(prof, z_ref=eff_z_ref, eps_eff=eps_eff)
     issues: list[str] = []
     if prof.precursor_energy_ratio > max_precursor_ratio:
         issues.append(
@@ -359,6 +379,7 @@ def check_tdr_profile(
             + (f" Issues: {'; '.join(issues)}." if issues else "")
         ),
         details={
+            "z_ref_ohm": eff_z_ref,
             "z_min_ohm": prof.z_min_ohm,
             "z_max_ohm": prof.z_max_ohm,
             "peak_discontinuity_ps": prof.peak_discontinuity_time_s * 1e12,

@@ -8,7 +8,13 @@ from typing import Any
 
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec
-from rfauto_contract.core.units import parse_db, parse_frequency_hz, parse_length_m
+from rfauto_contract.core.units import (
+    parse_db,
+    parse_frequency_hz,
+    parse_gain_dbi,
+    parse_length_m,
+    parse_power_dbm,
+)
 
 _C0 = 299_792_458.0
 _K_BOLTZMANN = 1.380649e-23
@@ -60,13 +66,27 @@ class LinkBudgetShannonRule:
 
         freq_hz = parse_frequency_hz(config["freq"])
         dist_m = parse_length_m(config["distance"])
-        tx_dbm = float(config["tx_power_dbm"])
-        gt_dbi = float(config.get("tx_gain_dbi", 0.0))
-        gr_dbi = float(config.get("rx_gain_dbi", 0.0))
+        tx_dbm = parse_power_dbm(config["tx_power_dbm"])
+        gt_dbi = parse_gain_dbi(config.get("tx_gain_dbi", 0.0))
+        gr_dbi = parse_gain_dbi(config.get("rx_gain_dbi", 0.0))
         bw_hz = parse_frequency_hz(config["bandwidth"])
-        nf_db = float(config.get("rx_nf_db", 0.0))
+        nf_db = parse_db(config.get("rx_nf_db", 0.0))
         temp_k = float(config.get("temp_k", 290.0))
-        misc_loss_db = float(config.get("misc_loss_db", 0.0))
+        misc_loss_db = parse_db(config.get("misc_loss_db", 0.0))
+        if nf_db < 0.0:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.HARD_VIOLATION,
+                status=CheckStatus.FAIL,
+                measured=nf_db,
+                limit=0.0,
+                margin=nf_db,
+                units="dB",
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=f"HARD_VIOLATION: negative rx_nf_db={nf_db:g} dB (require >= 0 dB).",
+            )
 
         fspl = compute_fspl_db(freq_hz, dist_m)
         rx_dbm = tx_dbm + gt_dbi + gr_dbi - fspl - misc_loss_db

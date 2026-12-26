@@ -102,7 +102,11 @@ def verify_single_network(
         "name": net.name or (net.source_path.name if net.source_path else "network"),
         "n_ports": net.n_ports,
         "n_freqs": net.n_freqs,
-        "ok": rep.exit_code == 0 and rep.overall_status != CheckStatus.FAIL,
+        "ok": (
+            rep.exit_code == 0
+            and rep.overall_status != CheckStatus.FAIL
+            and bool(rep.forensics_clean)
+        ),
         "status": rep.overall_status.value,
         "exit_code": int(rep.exit_code),
         "forensics_clean": bool(rep.forensics_clean),

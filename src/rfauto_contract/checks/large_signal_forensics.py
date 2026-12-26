@@ -876,6 +876,18 @@ def audit_large_signal_file(
     small_signal_tol: float = 0.05,
 ) -> dict[str, Any]:
     """Dispatch and audit a raw .xnp or Load-Pull file strictly read-only."""
+    if not math.isfinite(z0_ohm) or z0_ohm <= 0.0:
+        raise ValueError(f"z0_ohm must be finite and > 0, got {z0_ohm!r}")
+    if rth_k_per_w is not None and (not math.isfinite(rth_k_per_w) or rth_k_per_w <= 0.0):
+        raise ValueError(f"rth_k_per_w must be finite and > 0, got {rth_k_per_w!r}")
+    if not math.isfinite(t_amb_c):
+        raise ValueError(f"t_amb_c must be finite, got {t_amb_c!r}")
+    if tj_max_c is not None and not math.isfinite(tj_max_c):
+        raise ValueError(f"tj_max_c must be finite, got {tj_max_c!r}")
+    if not math.isfinite(energy_tol_w) or energy_tol_w < 0.0:
+        raise ValueError(f"energy_tol_w must be finite and >= 0, got {energy_tol_w!r}")
+    if not math.isfinite(small_signal_tol) or small_signal_tol < 0.0:
+        raise ValueError(f"small_signal_tol must be finite and >= 0, got {small_signal_tol!r}")
     src = Path(path)
     if not src.is_file():
         raise ValueError(f"Large-signal file not found: {src}")

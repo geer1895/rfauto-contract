@@ -8,7 +8,13 @@ from typing import Any
 
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec
-from rfauto_contract.core.units import parse_db, parse_frequency_hz, parse_length_m
+from rfauto_contract.core.units import (
+    parse_db,
+    parse_frequency_hz,
+    parse_gain_dbi,
+    parse_length_m,
+    parse_power_dbm,
+)
 
 _C0 = 299_792_458.0
 _K_BOLTZMANN = 1.380649e-23
@@ -68,14 +74,28 @@ class RadarRangeEquationRule:
 
         freq_hz = parse_frequency_hz(config["freq"])
         rng_m = parse_length_m(config["range"])
-        tx_dbm = float(config["tx_power_dbm"])
-        gt = float(config.get("tx_gain_dbi", 0.0))
-        gr = float(config.get("rx_gain_dbi", gt))
+        tx_dbm = parse_power_dbm(config["tx_power_dbm"])
+        gt = parse_gain_dbi(config.get("tx_gain_dbi", 0.0))
+        gr = parse_gain_dbi(config.get("rx_gain_dbi", gt))
         rcs = float(config["rcs_m2"])
         bw_hz = parse_frequency_hz(config["bandwidth"])
-        nf_db = float(config.get("rx_nf_db", 0.0))
-        losses_db = float(config.get("losses_db", 0.0))
+        nf_db = parse_db(config.get("rx_nf_db", 0.0))
+        losses_db = parse_db(config.get("losses_db", 0.0))
         temp_k = float(config.get("temp_k", 290.0))
+        if nf_db < 0.0:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.HARD_VIOLATION,
+                status=CheckStatus.FAIL,
+                measured=nf_db,
+                limit=0.0,
+                margin=nf_db,
+                units="dB",
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=f"HARD_VIOLATION: negative rx_nf_db={nf_db:g} dB (require >= 0 dB).",
+            )
 
         pr_dbm = compute_radar_rx_power_dbm(
             freq_hz, rng_m, tx_dbm, gt, gr, rcs, losses_db=losses_db

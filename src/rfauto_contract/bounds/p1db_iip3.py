@@ -8,7 +8,7 @@ from typing import Any
 
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec
-from rfauto_contract.core.units import parse_db, parse_dimensionless
+from rfauto_contract.core.units import parse_dimensionless, parse_power_dbm
 
 EXACT_CUBIC_IIP3_MINUS_IP1DB_DB: float = float(
     10.0 * math.log10(1.0 / (1.0 - 10.0 ** (-1.0 / 20.0)))
@@ -55,8 +55,8 @@ class P1dbIip3CubicRule:
                 message=f"Abstained: {reason}",
             )
 
-        ip1db = parse_db(config["ip1db_dbm"])
-        iip3 = parse_db(config["iip3_dbm"])
+        ip1db = parse_power_dbm(config["ip1db_dbm"])
+        iip3 = parse_power_dbm(config["iip3_dbm"])
         tol_db = abs(parse_dimensionless(config.get("tol_db", 1.5)))
         delta_db = iip3 - ip1db
         err_db = abs(delta_db - EXACT_CUBIC_IIP3_MINUS_IP1DB_DB)

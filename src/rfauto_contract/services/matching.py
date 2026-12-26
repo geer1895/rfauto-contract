@@ -146,7 +146,20 @@ def synthesize_l_match(
         }
     if not net.is_finite or net.n_freqs < 1:
         return {"feasible": False, "reason": "Network data contains non-finite values."}
-    p = max(0, min(net.n_ports - 1, port - 1))
+    if port < 1 or port > net.n_ports:
+        return {
+            "feasible": False,
+            "error": f"port={port} out of range [1, {net.n_ports}].",
+            "reason": f"port={port} out of range [1, {net.n_ports}].",
+        }
+    from rfauto_contract.core.renorm import needs_renormalization, renormalize_network
+
+    if needs_renormalization(net.z0_matrix(), z0_ohm):
+        try:
+            net = renormalize_network(net, z_ref=z0_ohm)
+        except ValueError as exc:
+            return {"feasible": False, "reason": f"Renormalization failed: {exc}"}
+    p = port - 1
     s_col = net.s[:, p, p]
     if freq_hz is None:
         # Pick midpoint frequency so the broadband sweep reveals both sides cleanly.

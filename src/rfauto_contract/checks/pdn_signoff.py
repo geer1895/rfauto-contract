@@ -166,6 +166,20 @@ def evaluate_pdn_signoff(
 
         s_eval = renormalize_network(net, z_ref=z0_val).s
 
+    if cfg.mode == "shunt_thru_z21" and net.n_ports < 2:
+        return CheckResult(
+            rule_id="checks.pdn.signoff",
+            category="pdn",
+            tier=VerdictTier.SPEC_ASSERTION,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message=(
+                f"Abstained: explicit mode='shunt_thru_z21' requires a >= 2-port network "
+                f"(got {net.n_ports} port)."
+            ),
+            remediation_hint=(
+                "Provide a 2-port shunt-thru measurement/simulation or set mode='z11' / 'auto'."
+            ),
+        )
     use_shunt = cfg.mode == "shunt_thru_z21" or (cfg.mode == "auto" and net.n_ports >= 2)
     if use_shunt and net.n_ports >= 2:
         s21 = s_eval[:, 1, 0]

@@ -220,6 +220,8 @@ def mutate_l1_tasks(
     out_dir: Path | None = None,
 ) -> list[tuple[str, str]]:
     """Generate `count` physically feasible mutated L1 task cards screened by RF-Bounds."""
+    if count <= 0:
+        raise ValueError(f"count must be >= 1, got {count!r}")
     proto = prototype.strip().lower()
     if proto not in _SUPPORTED:
         raise ValueError(

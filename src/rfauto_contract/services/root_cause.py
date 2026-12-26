@@ -15,6 +15,36 @@ def summarize_root_causes(report: ContractReport) -> list[dict[str, Any]]:
 
     by_id = {r.rule_id: r for r in report.results}
 
+    r_int = by_id.get("checks.forensics.integrity")
+    if r_int is not None and r_int.status == CheckStatus.FAIL:
+        causes.append(
+            {
+                "code": "DATA_INTEGRITY_NON_FINITE",
+                "severity": "high",
+                "summary": "S-parameter data failed integrity check (NaN/Inf or bad frequencies).",
+                "evidence": r_int.message,
+                "next_actions": [
+                    "Re-export clean Touchstone data with strictly ascending unique frequencies "
+                    "and finite complex entries.",
+                ],
+            }
+        )
+
+    r_nf_int = by_id.get("checks.forensics.noise_integrity")
+    if r_nf_int is not None and r_nf_int.status == CheckStatus.FAIL:
+        causes.append(
+            {
+                "code": "NOISE_DATA_CORRUPT",
+                "severity": "high",
+                "summary": "2-port [Noise Data] block violates physical integrity axioms.",
+                "evidence": r_nf_int.message,
+                "next_actions": [
+                    "Re-export [Noise Data] with finite ascending frequencies, Fmin >= 0 dB, "
+                    "|Gamma_opt| < 1, and Rn > 0.",
+                ],
+            }
+        )
+
     r_pas = by_id.get("checks.forensics.passivity")
     detected_active = bool(report.metadata.get("detected_active", False))
     if r_pas is not None and r_pas.status == CheckStatus.FAIL:
@@ -121,6 +151,22 @@ def summarize_root_causes(report: ContractReport) -> list[dict[str, Any]]:
                 "next_actions": [
                     "Ensure single-ended pair references match and Z_D = 4*Z_C.",
                     "Re-export the Touchstone 2.1 file with consistent [Reference] entries.",
+                ],
+            }
+        )
+
+    r_rec = by_id.get("checks.forensics.reciprocity")
+    if r_rec is not None and r_rec.status == CheckStatus.FAIL:
+        causes.append(
+            {
+                "code": "NON_RECIPROCAL_NETWORK",
+                "severity": "warn" if detected_active else "high",
+                "summary": "Network violates reciprocity (S != S^T).",
+                "evidence": r_rec.message,
+                "next_actions": [
+                    "For active amplifiers, isolators, or circulators, set device.reciprocal: "
+                    "false.",
+                    "For passive reciprocal structures, inspect port ordering and mesh symmetry.",
                 ],
             }
         )

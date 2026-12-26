@@ -8,7 +8,7 @@ from typing import Any
 
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec
-from rfauto_contract.core.units import parse_db, parse_dimensionless
+from rfauto_contract.core.units import parse_db, parse_efficiency_ratio
 
 
 def compute_doherty_efficiency(obo_db: float, *, peak_obo_db: float = 6.0206) -> float:
@@ -67,25 +67,20 @@ class DohertyBackoffEfficiencyRule:
 
         obo_db = parse_db(config["obo_db"])
         peak_obo = float(config.get("doherty_peak_obo_db", 6.0206))
-        raw_tgt = parse_dimensionless(config["target_drain_efficiency"])
-        if 1.0 < raw_tgt <= 1.5 or raw_tgt > 100.0 or raw_tgt < 0.0:
+        try:
+            tgt = parse_efficiency_ratio(config["target_drain_efficiency"])
+        except ValueError as exc:
             return CheckResult(
                 rule_id=self.rule_id,
                 category="bound",
                 tier=VerdictTier.HARD_VIOLATION,
                 status=CheckStatus.FAIL,
-                measured=raw_tgt,
                 limit=1.0,
-                margin=1.0 - raw_tgt,
                 units="ratio",
                 assumptions_checked=assumptions,
                 provenance=self.provenance,
-                message=(
-                    f"Invalid target_drain_efficiency={raw_tgt:g}: expected fraction in [0, 1] "
-                    "or percentage in (1.5, 100]."
-                ),
+                message=str(exc),
             )
-        tgt = raw_tgt / 100.0 if raw_tgt > 1.5 else raw_tgt
         eta_doh = compute_doherty_efficiency(obo_db, peak_obo_db=peak_obo)
         eta_b = compute_class_b_backoff_efficiency(obo_db)
         margin = eta_doh - tgt

@@ -144,6 +144,82 @@ def _assemble_matrix(
     raise FallbackToSkrf(f"Unsupported matrix format: {matrix_format!r}")
 
 
+def _looks_like_noise_block(remaining_clean_lines: list[str], prev_freq: float) -> bool:
+    """Distinguish a genuine TS 1.0 2-port noise block from a descending S-param sweep.
+
+    In TS 1.0, noise rows contain 5 tokens ``(f, Fmin, |Gamma_opt|, ang, Rn)`` and start at
+    a restarted frequency ``<= prev_freq``. A descending 2-port S-parameter sweep also has
+    ``f <= prev_freq`` on every row, and when ``(n_freqs - 1) * 9`` is divisible by 5 (e.g.
+    21 points -> 180 tokens) the token-count check alone cannot tell them apart.
+    """
+    if not remaining_clean_lines:
+        return False
+    first_parts = remaining_clean_lines[0].split()
+    if len(first_parts) == 0:
+        return False
+    line_lens: list[int] = []
+    tokens: list[float] = []
+    for ln in remaining_clean_lines:
+        parts = ln.split()
+        if not parts:
+            continue
+        line_lens.append(len(parts))
+        try:
+            tokens.extend(float(p) for p in parts)
+        except ValueError:
+            return False
+    if not tokens:
+        return False
+    n_tok = len(tokens)
+    # A valid 2-port noise block always has token count divisible by 5.
+    if n_tok % 5 != 0:
+        return False
+    # If every remaining line is a 9-token S-param row (or token stream is an exact multiple
+    # of 9 with strictly descending frequencies at stride 9), treat it as S-parameters unless
+    # the lines themselves look like 5-token ascending noise rows.
+    if n_tok % 9 == 0:
+        s_freqs = tokens[0::9]
+        s_all_finite = all(math.isfinite(f) for f in s_freqs)
+        s_descending = (
+            len(s_freqs) >= 1
+            and s_all_finite
+            and s_freqs[0] < prev_freq
+            and all(s_freqs[i] > s_freqs[i + 1] for i in range(len(s_freqs) - 1))
+        )
+        n_freqs = tokens[0::5]
+        n_ascending = (
+            len(n_freqs) >= 2
+            and all(math.isfinite(f) for f in n_freqs)
+            and all(n_freqs[i] < n_freqs[i + 1] for i in range(len(n_freqs) - 1))
+        )
+        all_five_tok_lines = all(ln == 5 for ln in line_lens)
+        if s_descending and not (all_five_tok_lines and n_ascending):
+            return False
+        if len(first_parts) >= 9 and not n_ascending:
+            return False
+    # Check for a trailing noise block after a descending S-param sweep:
+    # if the first line has 9 tokens and the remaining lines match 9-token S-params followed
+    # by 5-token noise, only flip to noise once we actually reach the 5-token section.
+    if len(first_parts) == 9 and n_tok > 9:
+        n_freqs = tokens[0::5]
+        n_ascending = (
+            len(n_freqs) >= 2
+            and all(math.isfinite(f) for f in n_freqs)
+            and all(n_freqs[i] < n_freqs[i + 1] for i in range(len(n_freqs) - 1))
+        )
+        if not n_ascending:
+            try:
+                next_f = float(first_parts[0])
+            except ValueError:
+                return False
+            if math.isfinite(next_f) and next_f < prev_freq:
+                # Look ahead: is the next 9-token record also strictly descending?
+                second_f = tokens[9]
+                if math.isfinite(second_f) and second_f < next_f:
+                    return False
+    return True
+
+
 def _parse_ts1(lines: list[str], path: Path) -> NetworkData:
     n_ports = _infer_n_ports(path)
     freq_scale = 1e9
@@ -158,6 +234,7 @@ def _parse_ts1(lines: list[str], path: Path) -> NetworkData:
     prev_freq = -math.inf
     tok_count = 0
 
+    cleaned_lines: list[str] = []
     for raw_line in lines:
         clean = _strip_comment(raw_line).strip()
         if not clean:
@@ -170,20 +247,31 @@ def _parse_ts1(lines: list[str], path: Path) -> NetworkData:
             freq_scale, _, fmt, z0_val = _parse_option_tokens(clean[1:].split())
             option_seen = True
             continue
+        cleaned_lines.append(clean)
+
+    for idx_ln, clean in enumerate(cleaned_lines):
         if n_ports == 2:
             parts = clean.split()
-            if (
-                not in_noise
-                and tok_count > 0
-                and tok_count % record_len == 0
-                and float(parts[0]) <= prev_freq
-            ):
-                in_noise = True
+            if not in_noise and tok_count > 0 and tok_count % record_len == 0:
+                try:
+                    cur_f = float(parts[0])
+                except ValueError:
+                    cur_f = math.nan
+                if (
+                    math.isfinite(cur_f)
+                    and math.isfinite(prev_freq)
+                    and cur_f <= prev_freq
+                    and _looks_like_noise_block(cleaned_lines[idx_ln:], prev_freq)
+                ):
+                    in_noise = True
             if in_noise:
                 noise_chunks.append(clean)
             else:
                 if tok_count % record_len == 0:
-                    prev_freq = float(parts[0])
+                    try:
+                        prev_freq = float(parts[0])
+                    except ValueError:
+                        prev_freq = math.nan
                 tok_count += len(parts)
                 data_chunks.append(clean)
         else:

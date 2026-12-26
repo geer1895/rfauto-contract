@@ -208,6 +208,75 @@ def parse_db(raw: str | float | int) -> float:
     raise ValueError(f"Unsupported dB unit {unit!r} in {raw!r}")
 
 
+def parse_power_dbm(raw: str | float | int) -> float:
+    """Parse an absolute power level in dBm (e.g. '10 dBm', '-90 dBm', 30)."""
+    val, unit = _split_value_unit(raw)
+    if not unit or unit.lower() == "dbm":
+        return val
+    raise ValueError(f"Unsupported power unit {unit!r} in {raw!r} (expected dBm)")
+
+
+def parse_gain_dbi(raw: str | float | int) -> float:
+    """Parse an antenna gain in dBi (accepts bare number, 'dBi', or 'dB'; rejects 'dBm')."""
+    val, unit = _split_value_unit(raw)
+    if not unit or unit.lower() in ("dbi", "db"):
+        return val
+    raise ValueError(f"Unsupported gain unit {unit!r} in {raw!r} (expected dBi or dB)")
+
+
+def parse_dbc_hz(raw: str | float | int) -> float:
+    """Parse a phase-noise spectral density in dBc/Hz (e.g. '-120 dBc/Hz', -120)."""
+    if isinstance(raw, str):
+        cleaned = raw.strip()
+        if cleaned.lower().endswith("dbc/hz"):
+            num_part = cleaned[:-6].strip()
+            val, unit = _split_value_unit(num_part)
+            if not unit:
+                return val
+            raise ValueError(f"Unsupported phase-noise unit in {raw!r} (expected dBc/Hz)")
+        if cleaned.lower().endswith("dbc"):
+            num_part = cleaned[:-3].strip()
+            val, unit = _split_value_unit(num_part)
+            if not unit:
+                return val
+            raise ValueError(f"Unsupported phase-noise unit in {raw!r} (expected dBc/Hz)")
+    val, unit = _split_value_unit(raw)
+    if not unit or unit.lower() == "db":
+        return val
+    raise ValueError(f"Unsupported phase-noise unit {unit!r} in {raw!r} (expected dBc/Hz)")
+
+
+def parse_percent_points(raw: str | float | int) -> float:
+    """Parse a percentage-point field (e.g. ``target_evm_pct``): 5 and '5%' both return 5.0."""
+    val, unit = _split_value_unit(raw)
+    if not unit or unit == "%":
+        return val
+    raise ValueError(f"Unsupported percent unit {unit!r} in {raw!r}")
+
+
+def parse_efficiency_ratio(raw: str | float | int) -> float:
+    """Parse an efficiency into ratio [0, 1] consistently across PA rules.
+
+    - Strings with ``%``: divided by 100 and strictly bounded to [0, 1].
+    - Bare scalars in [0, 1]: returned as fraction.
+    - Bare scalars in (2, 100]: treated as percentage and divided by 100.
+    - Bare scalars < 0, in (1, 2] (ambiguous / super-unity), or > 100: raise ValueError.
+    """
+    val, unit = _split_value_unit(raw)
+    if unit == "%":
+        ratio = val / 100.0
+        if not (0.0 <= ratio <= 1.0):
+            raise ValueError(f"Efficiency {raw!r} out of physical range [0%, 100%].")
+        return ratio
+    if unit:
+        raise ValueError(f"Unsupported efficiency unit {unit!r} in {raw!r}")
+    if val < 0.0 or val > 100.0 or (1.0 < val <= 2.0):
+        raise ValueError(
+            f"Invalid efficiency {val:g}: expected fraction in [0, 1] or percentage in (2, 100]."
+        )
+    return val / 100.0 if val > 2.0 else val
+
+
 def parse_dimensionless(raw: str | float | int) -> float:
     """Parse a dimensionless scalar or percentage (e.g. '0.85', '85%')."""
     val, unit = _split_value_unit(raw)

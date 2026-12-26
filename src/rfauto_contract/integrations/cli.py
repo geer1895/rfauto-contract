@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib
 import json
+import math
 import os
 import tempfile
 import zipfile
@@ -166,6 +167,12 @@ def _emit_report(
     formats = [f.strip().lower() for f in fmt_str.split(",") if f.strip()]
     if not formats:
         formats = ["cli"]
+    if out_dir is None and len(formats) > 1:
+        typer.echo(
+            f"Multiple formats ({','.join(formats)}) require --out-dir to avoid dropping outputs.",
+            err=True,
+        )
+        raise typer.Exit(code=3)
 
     for fmt in formats:
         entry = _REPORTERS.get(fmt)
@@ -407,6 +414,9 @@ def diff(
         max_mag_diff_db=max_delta_db,
         max_complex_rel_err=max_rel_err,
     )
+    if markdown and as_json:
+        typer.echo("Pass only one of --markdown or --json.", err=True)
+        raise typer.Exit(code=3)
     if markdown and not as_json:
         typer.echo(render_diff_markdown(summary))
     else:
@@ -462,31 +472,70 @@ def inspect(
         typer.echo(f"Input error: {exc}", err=True)
         raise typer.Exit(code=3) from exc
 
-    f_lo_ghz = float(net.freq_hz[0] / 1e9)
-    f_hi_ghz = float(net.freq_hz[-1] / 1e9)
+    from rfauto_contract.core.renorm import needs_renormalization, renormalize_network
+    from rfauto_contract.reporters.charts import _safe_float
+
+    f_finite = net.freq_hz[np.isfinite(net.freq_hz)]
+    if f_finite.size >= 1:
+        f_lo_ghz = float(np.min(f_finite) / 1e9)
+        f_hi_ghz = float(np.max(f_finite) / 1e9)
+    else:
+        f_lo_ghz, f_hi_ghz = 0.0, 0.0
     s11_db = 20.0 * np.log10(np.maximum(np.abs(net.s[:, 0, 0]), 1e-15))
+    s11_fin = s11_db[np.isfinite(s11_db)]
     info = {
         "file": str(net.source_path),
         "n_ports": net.n_ports,
         "n_freqs": net.n_freqs,
-        "f_min_ghz": round(f_lo_ghz, 4),
-        "f_max_ghz": round(f_hi_ghz, 4),
-        "s11_max_db": round(float(np.max(s11_db)), 2),
-        "s11_min_db": round(float(np.min(s11_db)), 2),
-        "z0_real_ohm": [round(float(z.real), 3) for z in net.z0_matrix()[0]],
+        "f_min_ghz": _safe_float(f_lo_ghz, 6),
+        "f_max_ghz": _safe_float(f_hi_ghz, 6),
+        "s11_max_db": _safe_float(float(np.max(s11_fin)), 2) if s11_fin.size else None,
+        "s11_min_db": _safe_float(float(np.min(s11_fin)), 2) if s11_fin.size else None,
+        "z0_real_ohm": [_safe_float(float(z.real), 3) for z in net.z0_matrix()[0]],
     }
     if net.n_ports >= 2:
         s21_db = 20.0 * np.log10(np.maximum(np.abs(net.s[:, 1, 0]), 1e-15))
-        info["s21_max_db"] = round(float(np.max(s21_db)), 2)
-        info["s21_min_db"] = round(float(np.min(s21_db)), 2)
+        s21_fin = s21_db[np.isfinite(s21_db)]
+        info["s21_max_db"] = _safe_float(float(np.max(s21_fin)), 2) if s21_fin.size else None
+        info["s21_min_db"] = _safe_float(float(np.min(s21_fin)), 2) if s21_fin.size else None
 
     if not init_contract:
-        typer.echo(json.dumps(info, indent=2))
+        typer.echo(json.dumps(info, indent=2, allow_nan=False))
         return
 
     if output.exists() and not force:
         typer.echo(f"Refusing to overwrite existing file: {output} (pass --force).", err=True)
         raise typer.Exit(code=3)
+    if not net.is_finite:
+        typer.echo(
+            "Cannot bootstrap contract from non-finite S-parameters (run 'diagnose' first).",
+            err=True,
+        )
+        raise typer.Exit(code=3)
+
+    # Match ContractRunner's 50 Ohm renormalization so healthy R!=50 or TS 2.1 files pass.
+    eval_net = net
+    if needs_renormalization(net.z0_matrix(), 50.0):
+        try:
+            eval_net = renormalize_network(net, z_ref=50.0)
+        except ValueError as exc:
+            typer.echo(f"Renormalization error during --init: {exc}", err=True)
+            raise typer.Exit(code=3) from exc
+
+    eval_s11_db = 20.0 * np.log10(np.maximum(np.abs(eval_net.s[:, 0, 0]), 1e-15))
+    if not np.all(np.isfinite(eval_s11_db)):
+        typer.echo(
+            "Cannot bootstrap contract: renormalized S11 contains non-finite values.",
+            err=True,
+        )
+        raise typer.Exit(code=3)
+
+    f_band_lo = f_lo_ghz
+    f_band_hi = f_hi_ghz if f_hi_ghz > f_lo_ghz else (f_lo_ghz * 1.0001 if f_lo_ghz > 0 else 1e-6)
+    band_strs = [f"{f_band_lo:.10g} GHz", f"{f_band_hi:.10g} GHz"]
+    if band_strs[0] == band_strs[1]:
+        f_band_hi = f_band_lo + max(abs(f_band_lo) * 1e-6, 1e-6)
+        band_strs[1] = f"{f_band_hi:.10g} GHz"
 
     try:
         rel_sp = os.path.relpath(sparam.resolve(), output.resolve().parent).replace("\\", "/")
@@ -498,24 +547,25 @@ def inspect(
             "metric": "s_db",
             "port_out": 1,
             "port_in": 1,
-            "band": [f"{f_lo_ghz:.4g} GHz", f"{f_hi_ghz:.4g} GHz"],
+            "band": band_strs,
             "op": "<=",
-            "limit": f"{float(np.max(s11_db)) + 1.0:.2f} dB",
+            "limit": f"{float(np.max(eval_s11_db)) + 1.0:.2f} dB",
         }
     ]
-    if net.n_ports >= 2:
-        s21_min = float(np.min(20.0 * np.log10(np.maximum(np.abs(net.s[:, 1, 0]), 1e-15))))
-        specs.append(
-            {
-                "id": "insertion_loss",
-                "metric": "s_db",
-                "port_out": 2,
-                "port_in": 1,
-                "band": [f"{f_lo_ghz:.4g} GHz", f"{f_hi_ghz:.4g} GHz"],
-                "op": ">=",
-                "limit": f"{s21_min - 1.0:.2f} dB",
-            }
-        )
+    if eval_net.n_ports >= 2:
+        eval_s21_db = 20.0 * np.log10(np.maximum(np.abs(eval_net.s[:, 1, 0]), 1e-15))
+        if np.all(np.isfinite(eval_s21_db)):
+            specs.append(
+                {
+                    "id": "insertion_loss",
+                    "metric": "s_db",
+                    "port_out": 2,
+                    "port_in": 1,
+                    "band": band_strs,
+                    "op": ">=",
+                    "limit": f"{float(np.min(eval_s21_db)) - 1.0:.2f} dB",
+                }
+            )
     doc = {
         "schema_version": "0.1",
         "name": f"Contract for {sparam.stem}",
@@ -661,7 +711,9 @@ def diff_reports_cmd(
     try:
         base_doc = json.loads(read_text_auto(base_json))
         head_doc = json.loads(read_text_auto(head_json))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        if not isinstance(base_doc, dict) or not isinstance(head_doc, dict):
+            raise ValueError("Both report JSON files must contain top-level JSON objects.")
+    except (OSError, UnicodeDecodeError, ValueError, json.JSONDecodeError) as exc:
         typer.echo(f"Report input error: {exc}", err=True)
         raise typer.Exit(code=3) from exc
     summary = diff_reports(base_doc, head_doc)
@@ -887,6 +939,17 @@ def rfpack_inspect(
                 encoding="utf-8",
             )
             typer.echo(f"Wrote RFPack HTML report to {html_out}", err=True)
+    except (
+        TouchstoneLoadError,
+        ContractLoadError,
+        zipfile.BadZipFile,
+        OSError,
+        ValueError,
+        KeyError,
+        json.JSONDecodeError,
+    ) as exc:
+        typer.echo(f"RFPack error: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
     finally:
         tmp_ts.unlink(missing_ok=True)
 
@@ -1156,7 +1219,7 @@ def batch_diagnose_cmd(
         res = batch_diagnose_dir(
             directory, origin=origin, workers=workers, use_cache=not no_cache
         )
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, ValueError) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=3) from exc
     if out is not None:
@@ -1249,6 +1312,18 @@ def si_pi_cmd(
     min_erl_db: Annotated[
         float | None, typer.Option("--min-erl-db", help="Optional minimum ERL (dB).")
     ] = None,
+    optimize_eq: Annotated[
+        bool,
+        typer.Option("--optimize-eq", help="Enable deterministic CTLE/FFE/DFE EQ optimization."),
+    ] = False,
+    fext: Annotated[
+        list[Path] | None,
+        typer.Option("--fext", help="Optional FEXT aggressor Touchstone path (repeatable)."),
+    ] = None,
+    next_aggressor: Annotated[
+        list[Path] | None,
+        typer.Option("--next", help="Optional NEXT aggressor Touchstone path (repeatable)."),
+    ] = None,
     out: Annotated[
         Path | None, typer.Option("--out", help="Optional si_pi_com JSON output path.")
     ] = None,
@@ -1258,7 +1333,7 @@ def si_pi_cmd(
     from typing import Literal, cast
 
     from rfauto_contract.checks.si_pi_channel import SiPiChannelSpec, evaluate_si_pi_channel
-    from rfauto_contract.core.enums import CheckStatus
+    from rfauto_contract.core.enums import CheckStatus, VerdictTier
 
     mod_low = modulation.strip().lower()
     if mod_low not in ("nrz", "pam4"):
@@ -1275,8 +1350,14 @@ def si_pi_cmd(
             min_eye_width_ui=min_eye_width_ui,
             min_com_db=min_com_db,
             min_erl_db=min_erl_db,
+            optimize_eq=optimize_eq,
         )
-        res = evaluate_si_pi_channel(channel, spec)
+        res = evaluate_si_pi_channel(
+            channel,
+            spec,
+            fext_aggressors=list(fext) if fext else None,
+            next_aggressors=list(next_aggressor) if next_aggressor else None,
+        )
     except Exception as exc:
         typer.echo(f"SI/PI error: {exc}", err=True)
         raise typer.Exit(code=3) from exc
@@ -1290,7 +1371,7 @@ def si_pi_cmd(
     else:
         typer.echo(f"{res.status.value}: {res.message}")
     if res.status == CheckStatus.FAIL:
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=2 if res.tier == VerdictTier.HARD_VIOLATION else 1)
 
 
 @app.command("pdn")
@@ -1490,6 +1571,8 @@ def stability_cmd(
 
     try:
         net = load_touchstone(sparam)
+        if (band_low is None) != (band_high is None):
+            raise ValueError("Specify both --band-low and --band-high, or neither.")
         band_hz = (
             parse_band_hz((band_low, band_high))
             if (band_low is not None and band_high is not None)
@@ -1532,8 +1615,9 @@ def tdr_cmd(
         typer.Option("--eps-eff", help="Effective permittivity for mm distance localization."),
     ] = None,
     z_ref_ohm: Annotated[
-        float, typer.Option("--z-ref", help="Reference impedance in Ohm.")
-    ] = 50.0,
+        float | None,
+        typer.Option("--z-ref", help="Reference impedance in Ohm (defaults to port Z0)."),
+    ] = None,
     method: Annotated[
         str, typer.Option("--method", help="auto | hermitian_irfft | causal_deconv_tdr.")
     ] = "auto",
@@ -1698,18 +1782,21 @@ def vna_12term_cmd(
         raise typer.Exit(code=3)
 
     freqs_raw = doc.get("freqs_hz")
-    freqs_arr = np.asarray(freqs_raw, dtype=np.float64) if freqs_raw is not None else None
     trl_phase = doc.get("trl_line_phase_deg")
-
-    res = check_vna_12term_error_box(
-        error_terms,
-        freqs_hz=freqs_arr,
-        max_directivity_db=max_directivity_db,
-        max_isolation_db=max_isolation_db,
-        max_tracking_ripple_db=max_tracking_ripple_db,
-        trl_line_phase_deg=trl_phase,
-        trl_singularity_margin_deg=trl_margin_deg,
-    )
+    try:
+        freqs_arr = np.asarray(freqs_raw, dtype=np.float64) if freqs_raw is not None else None
+        res = check_vna_12term_error_box(
+            error_terms,
+            freqs_hz=freqs_arr,
+            max_directivity_db=max_directivity_db,
+            max_isolation_db=max_isolation_db,
+            max_tracking_ripple_db=max_tracking_ripple_db,
+            trl_line_phase_deg=trl_phase,
+            trl_singularity_margin_deg=trl_margin_deg,
+        )
+    except (TypeError, ValueError) as exc:
+        typer.echo(f"VNA 12-term error box input error: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
     if as_json:
         typer.echo(json.dumps(res.model_dump(mode="json"), indent=2, allow_nan=False))
     else:
@@ -1806,16 +1893,29 @@ def array_scan_cmd(
         )
         if not isinstance(raw_pos, list):
             raise ValueError("positions must be a JSON list of [x_m, y_m] pairs.")
-        if theta_step_deg <= 0.0 or theta_max_deg < 0.0:
-            raise ValueError("theta_step_deg must be > 0 and theta_max_deg must be >= 0.")
+        if (
+            not math.isfinite(theta_step_deg)
+            or not math.isfinite(theta_max_deg)
+            or theta_step_deg <= 0.0
+            or theta_max_deg < 0.0
+            or theta_max_deg > 180.0
+        ):
+            raise ValueError(
+                "theta_step_deg must be finite and > 0; theta_max_deg must be finite in [0, 180]."
+            )
+        if not math.isfinite(blindness_gamma) or not math.isfinite(z_ref_ohm):
+            raise ValueError("blindness_gamma and z_ref_ohm must be finite.")
+        if max_active_gamma is not None and not math.isfinite(max_active_gamma):
+            raise ValueError("max_active_gamma must be finite.")
         phis = [float(tok.strip()) for tok in phi_deg.split(",") if tok.strip()]
-        if not phis:
-            raise ValueError("phi_deg must contain at least one azimuth angle.")
-        thetas: list[float] = []
-        cur = 0.0
-        while cur <= theta_max_deg + 1e-9:
-            thetas.append(round(cur, 6))
-            cur += theta_step_deg
+        if not phis or not all(math.isfinite(p) for p in phis):
+            raise ValueError("phi_deg must contain at least one finite azimuth angle.")
+        n_steps = int(math.floor((theta_max_deg + 1e-9) / theta_step_deg)) + 1
+        if n_steps > 10_000:
+            raise ValueError(
+                f"Scan grid has {n_steps} theta points (> 10000 limit); increase --theta-step-deg."
+            )
+        thetas = [round(i * theta_step_deg, 6) for i in range(n_steps)]
         angles = [(th, ph) for ph in phis for th in thetas]
         res = compute_phased_array_active_scan(
             net,

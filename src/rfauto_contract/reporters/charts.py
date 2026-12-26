@@ -50,7 +50,11 @@ def render_mask_svg(
     c_fail = "var(--fail)" if use_css_tokens else "#dc2626"
 
     f_ghz = nominal.freq_hz / 1e9
-    f_min, f_max = float(f_ghz[0]), float(f_ghz[-1])
+    f_fin = f_ghz[np.isfinite(f_ghz)]
+    if f_fin.size >= 1:
+        f_min, f_max = float(np.min(f_fin)), float(np.max(f_fin))
+    else:
+        f_min, f_max = 0.0, 1.0
     f_span = max(f_max - f_min, 1e-6)
     db_min, db_max = -60.0, 5.0
 
@@ -109,8 +113,12 @@ def render_mask_svg(
         pts = " ".join(
             f"{_x(float(fg)):.1f},{_y(float(db)):.1f}"
             for fg, db in zip(f_ghz, mag_db, strict=False)
+            if math.isfinite(float(fg)) and math.isfinite(float(db))
         )
-        elems.append(f'<polyline fill="none" stroke="{color}" stroke-width="1.8" points="{pts}"/>')
+        if pts:
+            elems.append(
+                f'<polyline fill="none" stroke="{color}" stroke-width="1.8" points="{pts}"/>'
+            )
 
     elems.append(
         f'<text x="{pad_l}" y="{height - 10}" font-size="10" fill="{c_text}">'
@@ -169,19 +177,22 @@ def render_smith_svg(
     pts_list: list[str] = []
     for g in nominal.s[:, 0, 0]:
         gm = complex(g)
+        if not (math.isfinite(gm.real) and math.isfinite(gm.imag)):
+            continue
         if abs(gm) > 1.05:
             gm = gm / abs(gm) * 1.05
         px, py = _px(gm)
         pts_list.append(f"{px:.1f},{py:.1f}")
-    elems.append(
-        f'<polyline fill="none" stroke="{c_s11}" stroke-width="1.8" '
-        f'points="{" ".join(pts_list)}"/>'
-    )
+    if pts_list:
+        elems.append(
+            f'<polyline fill="none" stroke="{c_s11}" stroke-width="1.8" '
+            f'points="{" ".join(pts_list)}"/>'
+        )
     if nominal.noise is not None:
         g_pts = []
         for g in nominal.noise.gamma_opt:
             gm = complex(g)
-            if abs(gm) <= 1.0:
+            if math.isfinite(gm.real) and math.isfinite(gm.imag) and abs(gm) <= 1.0:
                 px, py = _px(gm)
                 g_pts.append(f"{px:.1f},{py:.1f}")
         if g_pts:
@@ -279,15 +290,15 @@ def extract_interactive_chart_data(
     """Emit compact JSON-serializable series for interactive Bode/Smith/TDR hover charts."""
     n = nominal.n_freqs
     idx = np.linspace(0, n - 1, min(n, max_points), dtype=int) if n > max_points else np.arange(n)
-    f_ghz = [round(float(x / 1e9), 5) for x in nominal.freq_hz[idx]]
+    f_ghz = [_safe_float(x / 1e9, 5) for x in nominal.freq_hz[idx]]
     s11_arr = nominal.s[idx, 0, 0]
-    s11_db = [round(float(20.0 * np.log10(max(abs(c), 1e-15))), 3) for c in s11_arr]
-    s11_re = [round(float(c.real), 4) for c in s11_arr]
-    s11_im = [round(float(c.imag), 4) for c in s11_arr]
+    s11_db = [_safe_float(20.0 * np.log10(max(abs(c), 1e-15)), 3) for c in s11_arr]
+    s11_re = [_safe_float(c.real, 4) for c in s11_arr]
+    s11_im = [_safe_float(c.imag, 4) for c in s11_arr]
 
     series: dict[str, Any] = {
         "n_ports": nominal.n_ports,
-        "z_ref": z_ref,
+        "z_ref": _safe_float(z_ref, 4),
         "freq_ghz": f_ghz,
         "s11_db": s11_db,
         "s11_re": s11_re,
@@ -295,7 +306,7 @@ def extract_interactive_chart_data(
     }
     if nominal.n_ports >= 2:
         s21_arr = nominal.s[idx, 1, 0]
-        series["s21_db"] = [round(float(20.0 * np.log10(max(abs(c), 1e-15))), 3) for c in s21_arr]
+        series["s21_db"] = [_safe_float(20.0 * np.log10(max(abs(c), 1e-15)), 3) for c in s21_arr]
 
     # Rich per-pair traces for arbitrary S_ij switching (mag, phase, group delay, VSWR).
     n_p = nominal.n_ports
@@ -318,25 +329,29 @@ def extract_interactive_chart_data(
         label = f"S{i + 1}{j + 1}"
         col = nominal.s[idx, i, j]
         mag = np.maximum(np.abs(col), 1e-15)
-        phase_rad = np.unwrap(np.angle(col))
-        if f_sub.size >= 2:
-            gd_ns = -np.gradient(phase_rad, 2.0 * np.pi * f_sub) * 1e9
-            gd_vals = [
-                round(float(np.clip(g, -200.0, 200.0)), 3) if np.isfinite(g) else 0.0 for g in gd_ns
+        if np.all(np.isfinite(col)) and np.all(np.isfinite(f_sub)) and f_sub.size >= 2:
+            phase_rad = np.unwrap(np.angle(col))
+            with np.errstate(divide="ignore", invalid="ignore"):
+                gd_ns = -np.gradient(phase_rad, 2.0 * np.pi * f_sub) * 1e9
+            gd_vals: list[float | None] = [
+                _safe_float(float(np.clip(g, -200.0, 200.0)), 3) if np.isfinite(g) else 0.0
+                for g in gd_ns
             ]
         else:
-            gd_vals = [0.0 for _ in range(f_sub.size)]
+            gd_vals = [0.0 if np.isfinite(c) else None for c in col]
         entry: dict[str, Any] = {
-            "mag_db": [round(float(20.0 * np.log10(m)), 3) for m in mag],
-            "phase_deg": [round(float(np.rad2deg(np.angle(c))), 2) for c in col],
+            "mag_db": [_safe_float(20.0 * np.log10(m), 3) for m in mag],
+            "phase_deg": [_safe_float(np.rad2deg(np.angle(c)), 2) for c in col],
             "gd_ns": gd_vals,
-            "re": [round(float(c.real), 4) for c in col],
-            "im": [round(float(c.imag), 4) for c in col],
+            "re": [_safe_float(c.real, 4) for c in col],
+            "im": [_safe_float(c.imag, 4) for c in col],
         }
         if i == j:
             g_abs = np.minimum(np.abs(col), 0.995)
             vswr = (1.0 + g_abs) / (1.0 - g_abs)
-            entry["vswr"] = [round(float(min(v, 50.0)), 3) for v in vswr]
+            entry["vswr"] = [
+                _safe_float(min(float(v), 50.0), 3) if np.isfinite(v) else None for v in vswr
+            ]
         pairs_map[label] = entry
     series["pairs"] = pairs_map
     series["pair_names"] = list(pairs_map.keys())
@@ -489,7 +504,7 @@ def extract_interactive_chart_data(
             m_cells.append(row)
         series["matrix_grid"] = {
             "n_ports": n_p,
-            "freq_ghz": [round(float(x / 1e9), 4) for x in nominal.freq_hz[m_idx]],
+            "freq_ghz": [_safe_float(x / 1e9, 4) for x in nominal.freq_hz[m_idx]],
             "cells": m_cells,
         }
 
@@ -523,6 +538,6 @@ def extract_interactive_chart_data(
         if tv.size > 200:
             sel = np.linspace(0, tv.size - 1, 200, dtype=int)
             tv, zv = tv[sel], zv[sel]
-        series["tdr_ps"] = [round(float(x), 2) for x in tv]
-        series["tdr_z_ohm"] = [round(float(x), 2) for x in zv]
+        series["tdr_ps"] = [_safe_float(x, 2) for x in tv]
+        series["tdr_z_ohm"] = [_safe_float(x, 2) for x in zv]
     return series

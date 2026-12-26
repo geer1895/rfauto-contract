@@ -8,7 +8,7 @@ from typing import Any
 
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec
-from rfauto_contract.core.units import parse_db, parse_dimensionless
+from rfauto_contract.core.units import parse_db, parse_dimensionless, parse_percent_points
 
 
 def compute_evm_floor_pct(snr_db: float, *, rms_phase_noise_deg: float = 0.0) -> float:
@@ -33,7 +33,7 @@ class EvmSnrPhaseNoiseRule:
         for key in ("snr_db", "target_evm_pct"):
             if config.get(key) is None:
                 return False, [], f"Missing required {key!r}."
-        if parse_dimensionless(config["target_evm_pct"]) <= 0.0:
+        if parse_percent_points(config["target_evm_pct"]) <= 0.0:
             return False, [], "target_evm_pct must be strictly positive."
         return True, ["uncorrelated_awgn_and_gaussian_phase_noise == True"], ""
 
@@ -52,7 +52,7 @@ class EvmSnrPhaseNoiseRule:
 
         snr_db = parse_db(config["snr_db"])
         pn_deg = parse_dimensionless(config.get("rms_phase_noise_deg", 0.0))
-        target_evm = parse_dimensionless(config["target_evm_pct"])
+        target_evm = parse_percent_points(config["target_evm_pct"])
         floor_evm = compute_evm_floor_pct(snr_db, rms_phase_noise_deg=pn_deg)
         margin = target_evm - floor_evm
         passed = margin >= 0.0

@@ -29,6 +29,8 @@ def _compute_cascade_waterfall(stages: list[dict[str, Any]], temp_k: float) -> d
     cum_inv_iip3 = 0.0
     rows: list[dict[str, Any]] = []
     for idx, raw in enumerate(stages):
+        if not isinstance(raw, dict):
+            raise ValueError(f"Stage {idx + 1} must be a JSON object, got {type(raw).__name__}.")
         name = str(raw.get("name") or f"Stage {idx + 1}")
         g_db = float(raw.get("gain_db", 0.0))
         nf_db = float(raw.get("nf_db", 0.0))

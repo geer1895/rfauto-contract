@@ -149,10 +149,13 @@ def serve_workbench(
     datasets_dir: str | Path = Path("datasets/real_world"),
 ) -> None:
     """Start the local Web Workbench and block until interrupted."""
+    from rfauto_contract import __version__
+
     srv = create_workbench_server(host=host, port=port, datasets_dir=datasets_dir)
     actual_port = srv.server_address[1]
     print(
-        f"rfauto · Contract v1.1.0 (Loop Bench · Bench Dark / Lab Paper) at http://{host}:{actual_port}"
+        f"rfauto · Contract v{__version__} (Loop Bench · Bench Dark / Lab Paper) "
+        f"at http://{host}:{actual_port}"
     )
     try:
         srv.serve_forever()

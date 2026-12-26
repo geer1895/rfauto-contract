@@ -10,9 +10,9 @@ from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec
 from rfauto_contract.core.units import (
     parse_angle_deg,
-    parse_db,
     parse_dimensionless,
     parse_frequency_hz,
+    parse_gain_dbi,
     parse_length_m,
 )
 
@@ -116,8 +116,38 @@ class ApertureArrayRule:
                 if config.get("radiation_efficiency") is not None
                 else 1.0
             )
+            if eff > 1.0:
+                return CheckResult(
+                    rule_id=self.rule_id,
+                    category="bound",
+                    tier=VerdictTier.HARD_VIOLATION,
+                    status=CheckStatus.FAIL,
+                    measured=eff,
+                    limit=1.0,
+                    margin=1.0 - eff,
+                    units="ratio",
+                    assumptions_checked=assumptions,
+                    provenance=self.provenance,
+                    message=(
+                        f"HARD_VIOLATION: radiation_efficiency={eff:g} > 1.0 violates "
+                        "passive energy conservation."
+                    ),
+                )
+            if eff <= 0.0 or area <= 0.0 or freq <= 0.0:
+                return CheckResult(
+                    rule_id=self.rule_id,
+                    category="bound",
+                    tier=VerdictTier.CONDITIONAL_BOUND,
+                    status=CheckStatus.OUT_OF_SCOPE,
+                    assumptions_checked=assumptions,
+                    provenance=self.provenance,
+                    message=(
+                        "Abstained: require aperture_area_m2 > 0, freq > 0, and "
+                        "0 < radiation_efficiency <= 1.0."
+                    ),
+                )
             scan = parse_angle_deg(config.get("scan_angle_deg", 0.0))
-            target_dbi = parse_db(config["target_gain_dbi"])
+            target_dbi = parse_gain_dbi(config["target_gain_dbi"])
             g_max_dbi = compute_max_aperture_gain_dbi(
                 area, freq, efficiency=eff, scan_angle_deg=scan
             )

@@ -8,7 +8,12 @@ from typing import Any
 
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec
-from rfauto_contract.core.units import parse_db, parse_dimensionless, parse_frequency_hz
+from rfauto_contract.core.units import (
+    parse_db,
+    parse_dimensionless,
+    parse_frequency_hz,
+    parse_power_dbm,
+)
 
 _K_B = 1.380649e-23
 
@@ -63,7 +68,24 @@ class ThermalMdsSensitivityRule:
         nf_db = parse_db(config["nf_db"])
         snr_min_db = parse_db(config.get("snr_min_db", 0.0))
         temp_k = parse_dimensionless(config.get("temp_k", 290.0))
-        target_dbm = parse_db(config["target_sensitivity_dbm"])
+        target_dbm = parse_power_dbm(config["target_sensitivity_dbm"])
+        if nf_db < 0.0:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.HARD_VIOLATION,
+                status=CheckStatus.FAIL,
+                measured=nf_db,
+                limit=0.0,
+                margin=nf_db,
+                units="dB",
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=(
+                    f"HARD_VIOLATION: negative noise figure nf_db={nf_db:g} dB violates "
+                    "the thermodynamic thermal noise floor (F >= 1, NF >= 0 dB)."
+                ),
+            )
         if bw_hz <= 0.0 or temp_k <= 0.0:
             return CheckResult(
                 rule_id=self.rule_id,

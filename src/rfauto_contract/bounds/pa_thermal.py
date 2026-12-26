@@ -7,7 +7,12 @@ from typing import Any
 
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec
-from rfauto_contract.core.units import parse_db, parse_dimensionless
+from rfauto_contract.core.units import (
+    parse_db,
+    parse_dimensionless,
+    parse_efficiency_ratio,
+    parse_power_dbm,
+)
 
 
 def compute_pa_junction_temp_c(
@@ -67,26 +72,21 @@ class PaThermalJunctionRule:
         if config.get("p_out_w") is not None:
             p_out_w = parse_dimensionless(config["p_out_w"])
         else:
-            p_out_w = 10.0 ** ((parse_db(config["p_out_dbm"]) - 30.0) / 10.0)
-        raw_pae = parse_dimensionless(config["pae"])
-        if 1.0 < raw_pae <= 1.5 or raw_pae > 100.0:
+            p_out_w = 10.0 ** ((parse_power_dbm(config["p_out_dbm"]) - 30.0) / 10.0)
+        try:
+            pae = parse_efficiency_ratio(config["pae"])
+        except ValueError as exc:
             return CheckResult(
                 rule_id=self.rule_id,
                 category="bound",
                 tier=VerdictTier.HARD_VIOLATION,
                 status=CheckStatus.FAIL,
-                measured=raw_pae,
                 limit=1.0,
-                margin=1.0 - raw_pae,
                 units="ratio",
                 assumptions_checked=assumptions,
                 provenance=self.provenance,
-                message=(
-                    f"Invalid pae={raw_pae:g}: expected fraction in (0, 1] or percentage "
-                    "in (1.5, 100]."
-                ),
+                message=str(exc),
             )
-        pae = raw_pae / 100.0 if raw_pae > 1.5 else raw_pae
         r_th = parse_dimensionless(config["r_th_c_per_w"])
         t_amb = parse_dimensionless(config["t_ambient_c"])
         t_j_max = parse_dimensionless(config["t_j_max_c"])

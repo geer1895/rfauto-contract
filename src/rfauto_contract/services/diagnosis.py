@@ -69,6 +69,19 @@ def _noise_integrity_result(net: NetworkData, issues: list[str]) -> CheckResult:
     )
 
 
+_VALID_ORIGINS = frozenset({"em_simulation", "vna_measurement"})
+
+
+def _validate_origin(origin: str) -> str:
+    val = str(origin).strip()
+    if val not in _VALID_ORIGINS:
+        raise ValueError(
+            f"Unsupported artifact origin {origin!r}; expected one of: "
+            f"{', '.join(sorted(_VALID_ORIGINS))}."
+        )
+    return val
+
+
 def diagnose_network(
     net: NetworkData,
     *,
@@ -84,6 +97,7 @@ def diagnose_network(
     into integrity, passivity, and reciprocity so zero/NaN placeholders for unmeasured
     S_ij never contaminate measured entries (no renormalization across the mask).
     """
+    origin = _validate_origin(origin)
     r_int = check_integrity(net, measured_mask=measured_mask)
     r_pas = check_passivity(net, artifact_origin=origin, measured_mask=measured_mask)
     is_active = False
@@ -165,16 +179,19 @@ def diagnose_network(
     per_port_tdr: list[dict[str, Any]] = []
     worst_tdr = None
     if net.is_finite and net.is_freq_strictly_ascending and net.n_freqs >= 8:
-        z_ref_nom = float(np.real(net.z0_matrix()[0, 0]))
-        if not np.isfinite(z_ref_nom) or z_ref_nom <= 0.0:
-            z_ref_nom = 50.0
-        profiles = compute_tdr_profiles_batch(net, z_ref=z_ref_nom)
-        for p_idx, prof in enumerate(profiles, start=1):
-            loc = localize_tdr_fault(prof, z_ref=z_ref_nom, eps_eff=eps_eff)
+        z0_row = net.z0_matrix()[0]
+        port_z_refs: list[float] = []
+        for p_idx in range(net.n_ports):
+            zr = float(np.real(z0_row[p_idx]))
+            port_z_refs.append(zr if np.isfinite(zr) and zr > 0.0 else 50.0)
+        for p_idx, z_ref_p in enumerate(port_z_refs, start=1):
+            prof = compute_tdr_profiles_batch(net, ports=[p_idx], z_ref=z_ref_p)[0]
+            loc = localize_tdr_fault(prof, z_ref=z_ref_p, eps_eff=eps_eff)
             p_status = CheckStatus.WARN if prof.precursor_energy_ratio > 0.05 else CheckStatus.PASS
             per_port_tdr.append(
                 {
                     "port": p_idx,
+                    "z_ref_ohm": z_ref_p,
                     "status": p_status.value,
                     "z_min_ohm": prof.z_min_ohm,
                     "z_max_ohm": prof.z_max_ohm,
@@ -184,7 +201,7 @@ def diagnose_network(
                 }
             )
             if worst_tdr is None or prof.precursor_energy_ratio > float(worst_tdr.measured or 0.0):
-                worst_tdr = check_tdr_profile(net, port=p_idx, z_ref=z_ref_nom, eps_eff=eps_eff)
+                worst_tdr = check_tdr_profile(net, port=p_idx, z_ref=z_ref_p, eps_eff=eps_eff)
     else:
         worst_tdr = check_tdr_profile(net, port=1, eps_eff=eps_eff)
     if worst_tdr is not None:
@@ -204,20 +221,33 @@ def diagnose_network(
             "max_msg_db": float(np.nanmax(msg_vals)) if np.any(np.isfinite(msg_vals)) else 0.0,
             "max_mason_u_db": float(np.nanmax(u_vals)) if np.any(np.isfinite(u_vals)) else 0.0,
         }
-        if net.noise is not None:
+        if net.noise is not None and not noise_issues:
             nfmin_arr = np.asarray(net.noise.nfmin_db, dtype=np.float64)
             if np.any(np.isfinite(nfmin_arr)):
                 active_summary["nfmin_min_db"] = float(np.nanmin(nfmin_arr))
                 active_summary["nfmin_max_db"] = float(np.nanmax(nfmin_arr))
 
     label = name or (net.source_path.name if net.source_path else net.name or "network")
-    overall = (
-        CheckStatus.WARN
-        if any(r.status in (CheckStatus.WARN, CheckStatus.FAIL) for r in results)
-        else CheckStatus.PASS
+    # Corrupt data integrity or corrupt noise blocks fail hard (exit_code=2), while
+    # active-device passivity / non-reciprocal X-Ray findings remain WARN/exit_code=0
+    # with forensics_clean=False so triage of amplifiers/isolators stays non-fatal.
+    corrupt_fail = any(
+        r.status == CheckStatus.FAIL
+        and r.rule_id in ("checks.forensics.integrity", "checks.forensics.noise_integrity")
+        for r in results
     )
-    f_min = float(net.freq_hz[0] / 1e9) if np.isfinite(net.freq_hz[0]) else 0.0
-    f_max = float(net.freq_hz[-1] / 1e9) if np.isfinite(net.freq_hz[-1]) else 0.0
+    if corrupt_fail:
+        overall = CheckStatus.FAIL
+        exit_code = 2
+    elif any(r.status in (CheckStatus.WARN, CheckStatus.FAIL) for r in results):
+        overall = CheckStatus.WARN
+        exit_code = 0
+    else:
+        overall = CheckStatus.PASS
+        exit_code = 0
+    finite_f = net.freq_hz[np.isfinite(net.freq_hz)]
+    f_min = float(np.min(finite_f) / 1e9) if finite_f.size else 0.0
+    f_max = float(np.max(finite_f) / 1e9) if finite_f.size else 0.0
     stability_report: dict[str, Any] | None = None
     if include_stability and net.is_finite:
         from rfauto_contract.bounds.stability_circles import compute_stability_analysis
@@ -247,7 +277,7 @@ def diagnose_network(
     report = ContractReport(
         contract_name=f"X-Ray: {label}",
         overall_status=overall,
-        exit_code=0,
+        exit_code=exit_code,
         forensics_clean=all(r.status != CheckStatus.FAIL for r in results),
         results=results,
         metadata=metadata,
@@ -265,6 +295,7 @@ def diagnose_file(
     cache: ResultCache | None = None,
 ) -> ContractReport:
     """Load a Touchstone file and run cached or fresh X-Ray diagnosis."""
+    origin = _validate_origin(origin)
     target = Path(path).resolve()
     cache_key: str | None = None
     if cache is not None:

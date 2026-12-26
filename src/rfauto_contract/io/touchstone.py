@@ -150,11 +150,20 @@ def load_touchstone(path: str | Path) -> NetworkData:
 
         return load_citifile(file_path)
     if suffix == ".mdf":
+        import warnings
+
         from rfauto_contract.io.mdif import load_mdif
 
         ds = load_mdif(file_path)
         if not ds.blocks:
             raise TouchstoneLoadError(f"MDIF file contains zero blocks: {file_path}")
+        if len(ds.blocks) > 1:
+            warnings.warn(
+                f"MDIF file {file_path.name} contains {len(ds.blocks)} sweep blocks; "
+                "load_touchstone returned block 0 only. Use load_mdif() to inspect all blocks.",
+                UserWarning,
+                stacklevel=2,
+            )
         return ds.blocks[0].network
 
     # Dispatch Touchstone 2.1 / mixed-mode headers directly to touchstone21 parser.

@@ -129,23 +129,38 @@ def diff_networks(
                 }
             )
 
-    f_lo = max(float(base.freq_hz[0]), float(candidate.freq_hz[0]))
-    f_hi = min(float(base.freq_hz[-1]), float(candidate.freq_hz[-1]))
+    from rfauto_contract.core.renorm import renormalize_network
+
     mean_mag_diff_db = None
-    if f_lo < f_hi and base.n_ports == candidate.n_ports and base.is_finite and candidate.is_finite:
-        common = base.freq_hz[(base.freq_hz >= f_lo) & (base.freq_hz <= f_hi)]
-        if common.size >= 2:
-            mask_b = (base.freq_hz >= f_lo) & (base.freq_hz <= f_hi)
-            m1 = 20.0 * np.log10(np.maximum(np.abs(base.s[mask_b]), 1e-15))
-            m2 = np.empty_like(m1)
-            for p_out in range(base.n_ports):
-                for p_in in range(base.n_ports):
-                    c_re = np.interp(common, candidate.freq_hz, candidate.s[:, p_out, p_in].real)
-                    c_im = np.interp(common, candidate.freq_hz, candidate.s[:, p_out, p_in].imag)
-                    m2[:, p_out, p_in] = 20.0 * np.log10(
-                        np.maximum(np.abs(c_re + 1j * c_im), 1e-15)
-                    )
-            mean_mag_diff_db = float(np.mean(np.abs(m1 - m2)))
+    if (
+        base.n_ports == candidate.n_ports
+        and base.is_finite
+        and candidate.is_finite
+        and base.is_freq_strictly_ascending
+        and candidate.is_freq_strictly_ascending
+    ):
+        base_ren = renormalize_network(base, z_ref=50.0)
+        cand_ren = renormalize_network(candidate, z_ref=50.0)
+        f_lo = max(float(base_ren.freq_hz[0]), float(cand_ren.freq_hz[0]))
+        f_hi = min(float(base_ren.freq_hz[-1]), float(cand_ren.freq_hz[-1]))
+        if f_lo < f_hi:
+            common = base_ren.freq_hz[(base_ren.freq_hz >= f_lo) & (base_ren.freq_hz <= f_hi)]
+            if common.size >= 2:
+                mask_b = (base_ren.freq_hz >= f_lo) & (base_ren.freq_hz <= f_hi)
+                m1 = 20.0 * np.log10(np.maximum(np.abs(base_ren.s[mask_b]), 1e-15))
+                m2 = np.empty_like(m1)
+                for p_out in range(base_ren.n_ports):
+                    for p_in in range(base_ren.n_ports):
+                        c_re = np.interp(
+                            common, cand_ren.freq_hz, cand_ren.s[:, p_out, p_in].real
+                        )
+                        c_im = np.interp(
+                            common, cand_ren.freq_hz, cand_ren.s[:, p_out, p_in].imag
+                        )
+                        m2[:, p_out, p_in] = 20.0 * np.log10(
+                            np.maximum(np.abs(c_re + 1j * c_im), 1e-15)
+                        )
+                mean_mag_diff_db = float(np.mean(np.abs(m1 - m2)))
 
     max_db_val = arb.details.get("max_mag_diff_db")
     max_rel_val = arb.details.get("max_complex_rel_err")
@@ -167,6 +182,8 @@ def diff_networks(
     any_regression = bool(contract_regressed or threshold_exceeded)
     if any_regression:
         diff_status = "REGRESSED"
+    elif arb.status == CheckStatus.OUT_OF_SCOPE:
+        diff_status = "OUT_OF_SCOPE"
     elif diverged and not has_contract:
         diff_status = "DIVERGED_NO_CONTRACT"
     elif diverged:

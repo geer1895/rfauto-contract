@@ -101,10 +101,9 @@ def parse_citifile_text(
                 f"CITIFILE block S[{r_idx},{c_idx}] has {len(rows)} rows, expected {n_freqs}."
             )
         for k, (a, b) in enumerate(rows):
-            val = _pair_to_complex(a, b, fmt)
-            if not (math.isfinite(val.real) and math.isfinite(val.imag)):
-                raise TouchstoneLoadError(f"Non-finite value in CITIFILE S[{r_idx},{c_idx}][{k}].")
-            s_mat[k, r_idx - 1, c_idx - 1] = val
+            # Non-finite S-parameters are preserved read-only so checks.forensics.integrity
+            # reports HARD_VIOLATION (matching touchstone_fast.py).
+            s_mat[k, r_idx - 1, c_idx - 1] = _pair_to_complex(a, b, fmt)
 
     return NetworkData(
         freq_hz=np.asarray(freqs_list, dtype=np.float64),

@@ -358,9 +358,22 @@ def score_runs_dir(
     for json_file in sorted(root.rglob("*.json")):
         payload = json.loads(read_text_auto(json_file))
         if isinstance(payload, list):
-            records.extend(item for item in payload if isinstance(item, dict))
+            if not payload:
+                raise ValueError(f"Run file {json_file.name} contains an empty JSON array.")
+            for idx, item in enumerate(payload):
+                if not isinstance(item, dict):
+                    raise ValueError(
+                        f"Run record {json_file.name}[{idx}] must be a JSON object, "
+                        f"got {type(item).__name__}."
+                    )
+                records.append(item)
         elif isinstance(payload, dict):
             records.append(payload)
+        else:
+            raise ValueError(
+                f"Run file {json_file.name} must contain a JSON object or array of objects, "
+                f"got {type(payload).__name__}."
+            )
     return score_runs(
         records,
         k_values=k_values,

@@ -8,7 +8,7 @@ from typing import Any
 
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec
-from rfauto_contract.core.units import db_to_linear_power, parse_db, parse_dimensionless
+from rfauto_contract.core.units import db_to_linear_power, parse_db, parse_efficiency_ratio
 
 
 def compute_pa_drain_efficiency_ceiling(
@@ -109,12 +109,27 @@ class PaEfficiencyRule:
                 )
             g_lin = db_to_linear_power(parse_db(config["large_signal_gain_db"]))
             limit = max(0.0, eta_max * (1.0 - 1.0 / g_lin))
-            measured = parse_dimensionless(config["target_pae"])
+            raw_eff = config["target_pae"]
             metric_name = "PAE"
         else:
             limit = eta_max
-            measured = parse_dimensionless(config["target_drain_efficiency"])
+            raw_eff = config["target_drain_efficiency"]
             metric_name = "drain_efficiency"
+
+        try:
+            measured = parse_efficiency_ratio(raw_eff)
+        except ValueError as exc:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.HARD_VIOLATION,
+                status=CheckStatus.FAIL,
+                limit=1.0,
+                units="ratio",
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=str(exc),
+            )
 
         margin = limit - measured
         passed = margin >= 0.0

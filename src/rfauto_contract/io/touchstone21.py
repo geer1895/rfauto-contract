@@ -281,12 +281,8 @@ def parse_touchstone_v21_text(
 
     if matrix_format == "FULL":
         s_mat = cplx.reshape(n_freqs, n_ports, n_ports)
-        if not bool(np.all(np.isfinite(s_mat))):
-            bad_pos = np.argwhere(~np.isfinite(s_mat))[0]
-            raise TouchstoneLoadError(
-                f"Non-finite S-parameter at row {int(bad_pos[0])}, "
-                f"({int(bad_pos[1]) + 1},{int(bad_pos[2]) + 1})."
-            )
+        # Non-finite S-parameters are preserved read-only so checks.forensics.integrity
+        # reports HARD_VIOLATION (matching touchstone_fast.py).
         if n_ports == 2 and two_port_order == "21_12":
             s_out = s_mat.copy()
             s_out[:, 0, 1] = s_mat[:, 1, 0]

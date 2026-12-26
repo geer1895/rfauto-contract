@@ -79,6 +79,12 @@ def batch_diagnose_dir(
         raise ValueError(
             f"Unsupported executor {executor!r}; expected one of: process, thread, auto."
         )
+    origin_val = origin.strip()
+    if origin_val not in ("auto", "em_simulation", "vna_measurement"):
+        raise ValueError(
+            f"Unsupported origin {origin!r}; expected one of: auto, em_simulation, vna_measurement."
+        )
+    origin = origin_val
 
     t0 = time.perf_counter()
     files = discover_touchstone_files(root_dir)

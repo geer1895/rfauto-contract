@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import dataclasses
 import tempfile
 import zipfile
 from pathlib import Path
@@ -17,7 +18,7 @@ from rfauto_contract.engine.runner import ContractRunner
 from rfauto_contract.io.contract_loader import ContractLoadError, load_contract_from_text
 from rfauto_contract.io.rfpack import load_rfpack
 from rfauto_contract.io.touchstone import TouchstoneLoadError, load_touchstone
-from rfauto_contract.reporters.charts import extract_interactive_chart_data
+from rfauto_contract.reporters.charts import _safe_float, extract_interactive_chart_data
 from rfauto_contract.services.datasets import DatasetCatalogService
 from rfauto_contract.web.routes.common import json_resp, load_net_from_payload
 
@@ -135,8 +136,14 @@ def handle_post_contract_route(
             loaded = load_contract_from_text(yml, source_name="batch.yaml")
         except ContractLoadError as exc:
             return json_resp(422, {"error": str(exc)})
-        ds_names = [str(x) for x in (payload.get("datasets") or [])][:40]
-        uploads = list(payload.get("uploads") or [])[:40]
+        raw_ds = payload.get("datasets")
+        raw_up = payload.get("uploads")
+        if raw_ds is not None and not isinstance(raw_ds, list):
+            return json_resp(400, {"error": "'datasets' must be a list."})
+        if raw_up is not None and not isinstance(raw_up, list):
+            return json_resp(400, {"error": "'uploads' must be a list."})
+        ds_names = [str(x) for x in (raw_ds or [])][:40]
+        uploads = list(raw_up or [])[:40]
         nets = []
         for nm in ds_names:
             try:
@@ -149,7 +156,10 @@ def handle_post_contract_route(
             try:
                 n_obj = load_net_from_payload(item, ds_svc)
                 if n_obj is not None:
-                    n_obj.name = Path(str(item.get("filename") or "corner.s2p")).name
+                    n_obj = dataclasses.replace(
+                        n_obj,
+                        name=Path(str(item.get("filename") or "corner.s2p")).name,
+                    )
                     nets.append(n_obj)
             except (ValueError, TouchstoneLoadError) as exc:
                 return json_resp(422, {"error": str(exc)})
@@ -163,14 +173,14 @@ def handle_post_contract_route(
             lbl = net.source_path.name if net.source_path is not None else (net.name or "corner")
             n_f = net.n_freqs
             idx = np.linspace(0, n_f - 1, min(n_f, 120), dtype=int)
-            fg = [round(float(net.freq_hz[i] / 1e9), 4) for i in idx]
+            fg = [_safe_float(net.freq_hz[i] / 1e9, 4) for i in idx]
             s11_d = [
-                round(float(20.0 * np.log10(max(abs(complex(net.s[i, 0, 0])), 1e-12))), 2)
+                _safe_float(20.0 * np.log10(max(abs(complex(net.s[i, 0, 0])), 1e-12)), 2)
                 for i in idx
             ]
             s21_d = (
                 [
-                    round(float(20.0 * np.log10(max(abs(complex(net.s[i, 1, 0])), 1e-12))), 2)
+                    _safe_float(20.0 * np.log10(max(abs(complex(net.s[i, 1, 0])), 1e-12)), 2)
                     for i in idx
                 ]
                 if net.n_ports >= 2
@@ -182,7 +192,7 @@ def handle_post_contract_route(
                 {
                     "corner": lbl,
                     "passed": bool(st.get("passed", True)),
-                    "worst_margin": round(float(wm), 3) if wm is not None else None,
+                    "worst_margin": _safe_float(wm, 3) if wm is not None else None,
                     "freq_ghz": fg,
                     "s11_db": s11_d,
                     "s21_db": s21_d,

@@ -196,26 +196,36 @@ def handle_post_inspect_route(
         except TouchstoneLoadError as exc:
             return json_resp(422, {"error": str(exc)})
         if fmt == "yaml":
+            import re
+
             import yaml
 
-            f_lo = float(net.freq_hz[0]) / 1e9
-            f_hi = float(net.freq_hz[-1]) / 1e9
+            raw_base = net.name or "rfauto"
+            stem = re.sub(r"\.(s\d+p|ts|cti|mdf)$", "", raw_base, flags=re.IGNORECASE) or "rfauto"
+            f_finite = net.freq_hz[np.isfinite(net.freq_hz)]
+            if f_finite.size >= 1:
+                f_lo = float(np.min(f_finite)) / 1e9
+                f_hi = float(np.max(f_finite)) / 1e9
+            else:
+                f_lo, f_hi = 1.0, 2.0
+            if f_hi <= f_lo:
+                f_hi = f_lo * 1.0001 if f_lo > 0.0 else 1e-6
             starter = {
                 "schema_version": "0.1",
-                "name": f"Bootstrapped: {net.name or 'device'}",
+                "name": f"Bootstrapped: {stem}",
                 "device": {
                     "passive": True,
                     "reciprocal": net.n_ports >= 2,
                     "num_ports": net.n_ports,
                 },
-                "artifacts": {"nominal": f"./{net.name or 'device'}.s{net.n_ports}p"},
+                "artifacts": {"nominal": f"./{stem}.s{net.n_ports}p"},
                 "specs": [
                     {
                         "id": "s11_match",
                         "metric": "s_db",
                         "port_out": 1,
                         "port_in": 1,
-                        "band": [f"{f_lo:.4g} GHz", f"{f_hi:.4g} GHz"],
+                        "band": [f"{f_lo:.10g} GHz", f"{f_hi:.10g} GHz"],
                         "op": "<=",
                         "limit": "-10 dB",
                     }
@@ -231,7 +241,7 @@ def handle_post_inspect_route(
                 200,
                 {
                     "format": "yaml",
-                    "filename": f"{net.name or 'rfauto'}.rfauto-contract.yaml",
+                    "filename": f"{stem}.rfauto-contract.yaml",
                     "content": yaml.safe_dump(starter, sort_keys=False),
                 },
             )

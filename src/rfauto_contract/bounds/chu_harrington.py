@@ -207,6 +207,16 @@ class ChuHarringtonRule:
             target_fbw = parse_dimensionless(config["target_fbw"])
         else:
             target_fbw = parse_frequency_hz(config["target_bandwidth"]) / f0
+        if target_fbw <= 0.0:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.OUT_OF_SCOPE,
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=f"Abstained: target fractional bandwidth must be > 0, got {target_fbw:g}.",
+            )
 
         ka = (2.0 * math.pi * f0 / SPEED_OF_LIGHT_M_S) * radius_m
         q_chu = compute_chu_q(ka, dual_mode=dual_mode)
