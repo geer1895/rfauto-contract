@@ -20,6 +20,10 @@
   <img alt="Zero-Solver · Zero-LLM" src="https://img.shields.io/badge/Zero--Solver-Zero--LLM-475569?style=flat-square" />
 </p>
 
+<p align="center">
+  <strong>Technical Paper:</strong> <a href="docs/TECHNICAL_OVERVIEW.md">Paper-Style Illustrated Monograph (EN)</a> · <a href="docs/TECHNICAL_OVERVIEW_zh.md">论文式图文技术白皮书 (中文)</a> · <a href="AGENTS.md">AGENTS.md</a>
+</p>
+
 ## What Is This in 30 Seconds?
 
 Think of **`rfauto-contract`** as **`pytest` plus a physical health checkup for RF/microwave files** (Touchstone `.sNp` / `.ts` exports from HFSS, ADS, CST, `rfauto-helm`, or a lab VNA):
@@ -46,7 +50,7 @@ Think of **`rfauto-contract`** as **`pytest` plus a physical health checkup for 
 - Need **offline RF project memory** → install `rfauto-kb`.
 - Need **open-source EM sweep acceleration** → install `rfauto-helm`.
 
-> 🤖 **Using an AI coding agent?** Hand this repository straight to Claude Code, Codex CLI, Cursor, Gemini CLI, or Antigravity and point it to [`AGENTS.md`](AGENTS.md) (plus [`llms.txt`](llms.txt)) — a short rapid-start handbook with exact CLI commands, exit codes, Python recipes, and safety rules. Deep progressive skill docs live at [`skills/rfauto-contract/SKILL.md`](skills/rfauto-contract/SKILL.md) (with an optional **17-tool** read-only MCP server).
+> 🤖 **Using an AI coding agent?** Hand this repository straight to Claude Code, Codex CLI, Cursor, Gemini CLI, or Antigravity and point it to [`AGENTS.md`](AGENTS.md) (plus [`llms.txt`](llms.txt)) — a short rapid-start handbook with exact CLI commands, exit codes, Python recipes, and safety rules. Deep progressive skill docs live at [`skills/rfauto-contract/SKILL.md`](skills/rfauto-contract/SKILL.md) (with an optional **19-tool** read-only MCP server).
 
 ---
 

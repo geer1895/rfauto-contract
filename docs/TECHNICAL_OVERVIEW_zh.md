@@ -1,4 +1,10 @@
-# `rfauto-contract` 核心架构与技术细节概览（`v1.4.0`）
+# `rfauto-contract`：零求解器射频物理极限预审、只读 S 参数法医取证与 CAM 签收技术白皮书
+
+**版本：** `1.4.0` · **协议：** Apache-2.0 · **技术栈：** Python 3.11+（`NumPy` / `SciPy` / `Pydantic v2` / 可选 `FastMCP` 与 `SymPy`） · **英文版：** [TECHNICAL_OVERVIEW.md](TECHNICAL_OVERVIEW.md)
+
+## 摘要
+
+`rfauto-contract` 定位为射频/微波工程中只读、零求解器、零大模型的物理验收法典。它不产生电磁场，而是在仿真投入算力前用 40 条经 SymPy 符号证明且**全部 40/40 与生产源码数值双向互证**的物理极限拦截不可达指标；在仿真或实测后无损审查 Touchstone（`.sNp` / `.ts` 2.1）、CITIfile（`.cti`）与 MDIF（`.mdf`）文件；通过 IEEE Std 1597.1 FSV 仲裁多求解器分歧；并对板级制造包执行只读签收（`IPC-D-356A` LVS、几何 XOR/Hausdorff、背钻残桩与 CAD-vs-CAM 漂移）。引擎围绕确定性退出码（`0/1/2/3`）与诚实弃权原则（前提缺失即返 `OUT_OF_SCOPE`）设计，提供 `19` 项只读 MCP 工具与零 CDN 双语工作台。本文简要阐述其方法论、实测指标以及**成功设计与失败/证伪复盘**。
 
 <p align="center">
   <picture>
@@ -7,40 +13,100 @@
     <img alt="rfauto-contract 物理契约验收架构" src="../assets/contract-architecture-zh-light.svg" width="100%" />
   </picture>
 </p>
-
-本文简明介绍 **`rfauto-contract`（`v1.4.0`）如何在不调用任何电磁求解器、也不依赖大模型的前提下，完成射频物理极限预审、`.sNp`/`.cti`/`.mdf` 法医取证、IEEE 370 夹具核验与 `.rfpack.zip` 证据包验收**。全部 40 条规则的前提与 SymPy 证明矩阵（B1–B40）见 [`FIDELITY.md`](FIDELITY.md)，精确数学定义见 [`MATHEMATICAL_SPEC.md`](MATHEMATICAL_SPEC.md)。
+<p align="center"><em>图 1. <code>rfauto-contract</code>（v1.4.0）架构图：涵盖严格 Pydantic 契约与事前物理极限、零 <code>skrf</code> 快速读取、只读法医取证引擎与确定性退出码/<code>.rfpack.zip</code> 报告。</em></p>
 
 ---
 
-## 1. 严格输入校验与零 `skrf` 快速加载
+## 1. 问题定义与动机
 
-- **契约校验**：YAML 规格文件由 **Pydantic v2** 严格校验（`extra="forbid"` 禁止未知键），配合显式 SI 物理单位解析（`Hz/kHz/MHz/GHz`、`dB`、`ns/ps`、`Ohm`、`mm/um/mil`）及可选 SHA-256 防篡改锁（`rfauto-contract lock`）。
-- **统一网络加载器（`io/touchstone.py`）**：常见 Touchstone 1.0/2.0 文件走纯 NumPy 快速读取（`io/touchstone_fast.py`，热路径零 `skrf` 导入），并**透明路由 `.cti`（CITIfile）、`.mdf`（MDIF）与 Touchstone 2.1 `[Mixed-Mode Order]`** 文件至纯 NumPy 解析器（`io/citifile.py`、`io/mdif.py`、`io/touchstone21.py`）。
+自动化射频设计与 AI 智能体闭环通常在四个环节发生静默失效：
 
-## 2. 事前物理极限预审（40 条规则，SymPy 40/40 已证，3 级分层）
+1. **追逐违背物理极限的指标**：向仿真器提交违反能量守恒、无耗互易三端口不可能定理、Bode-Fano 匹配带宽或 Chu-Harrington 天线 Q 极限的目标，白白消耗数小时算力。
+2. **盲信存在隐性缺陷的 `.sNp`**：未收敛网格、频点间隙非无源凸起、去嵌相位错误或噪声阻抗变换错误往往肉眼难辨，却会导致瞬态电路仿真发散。
+3. **静默篡改与虚假通过**：事后“无源强制”掩盖了建模漏洞；物理定理前提缺失时强行返回 `PASS` 会制造危险的虚假安全感。
+4. **版图出图后的加工偏差**：单位缩放（`25.4×`）、镜像手性翻转（`det = -1`）、跨层短路或背钻残桩会让 CAD 仿真达标的设计在实板阶段直接报废。
 
-在投入仿真算力之前，`rfauto-contract bounds` 会评估 **40 条经 SymPy 符号核验的物理极限**（`30 core_rf` + `10 rf_system`，B1–B40），配套 **27 条实时 Pareto 权衡曲线**与 **29 项声明式插件指标**：
+---
 
-- **数据驱动与解析分工**：其中 **6 条直接读取 `.sNp` 网络数据**（`B3 nevanlinna_pick`、`B5 active_two_port`、`B8 foster_reactance`、`B11 mimo_tarc_ecc`、`B13 noise_circles_match`、`B14 stability_circles`），**34 条为解析型事前估算计算器**。
-- **Tier 1（物理公理）**：无源能量守恒、互易前提、Foster 无耗电抗正斜率定理（B8）、无耗互易三端口不可能定理（B1）→ `HARD_VIOLATION`（**退出码 `2`**）。
-- **Tier 2（条件理论界）**：Bode-Fano、Nevanlinna-Pick、Chu-Harrington 电小天线、Friis 级联噪声、有源二端口稳定性（`K`/`μ`/`MAG`/`MSG`/Mason `U`）、波导/微带截止、Doherty 与功放热结温、系统动态范围等。
-- **Tier 3（参考告警）**：Cohn 有限 $Q_u$ 窄带滤波器插损理想参考与工程裕度提示。
+## 2. 系统架构与核心方法
 
-核心原则是**前提缺失时诚实弃权**：未声明地平面模式或无源线性网络假设时，一律返回 **`OUT_OF_SCOPE`**，绝不制造假通过或假失败。
+全部校验严格遵循只读契约（图 2）。YAML 规格文件由 Pydantic v2 严格校验（`extra="forbid"`），支持显式 SI 单位解析与可选 SHA-256 防篡改锁（`rfauto-contract lock`）。
 
-## 3. 事后取证、夹具核验、SI/PI、PDN 与多求解器仲裁
+```mermaid
+flowchart LR
+  SPEC["YAML 规格 / 链路预算 / CAM 清单"] --> PRE["事前预审：40 条 SymPy 极限与 Chebyshev 可行域"]
+  NET["只读 .sNp / TS 2.1 / .cti / .mdf / .d356"] --> LOAD["零 skrf 快读 + 50 Ohm 重归一 (保留 NoiseData)"]
+  LOAD --> FOR["无源 SVD + 哈密顿束 + 噪声公理 + FDR/Bode-Blaschke"]
+  FOR --> ADV["T-10 滤波器取证 + IEEE 370 / TRL / 12 项误差 + 2K 混模"]
+  ADV --> ARB["cam-signoff + Clause 5.2 FSV 仲裁 + .rfpack.zip SHA-256"]
+  PRE --> EXIT["确定性退出码：0 通过/弃权 | 1 未达标 | 2 硬违例 | 3 语法错误"]
+  ARB --> EXIT
+```
+<p align="center"><em>图 2. 从事前物理极限与多格式只读加载，经物理法医、计量/CAM 签收直至确定性退出码的完整验证流水线。</em></p>
 
-- **S 参数取证（`diagnose`）**：闭式向量化 2×2 `sigma_max` 无源快径、**哈密顿束虚轴特征值网格间无源检验**、功率波重归一化 N 端口检验、Pospieszalski/Rothe-Dahlke 噪声 PSD 与 Bosma 被动噪声一致性、严守 **`#314` `measured_mask`** 掩膜纪律的互易检查、向量化 **Triverio 滤波色散（FDR）+ Bode-Blaschke 过剩相位诊断**、去时延 **AAA** 欠采样探测（不再静默截断 `|r_fine| > 1.2`）及批处理全端口 `causal_deconv_tdr`。
-- **滤波器只读取证（`filter-audit` / `rf_audit_filter`）**：AAA 极零点提取、Cohn (1959) 空载 `Q_u` 估算及严格遵循 T-10 条件门控的 Cameron (2003) `N+2` 横向耦合矩阵（通带 `RL < 8 dB` 或条件数/拟合失败一律诚实返回 `OUT_OF_SCOPE`，零高斯-牛顿优化）。
-- **IEEE Std 370 夹具取证（`fixture` / `vna-12term` / `trl-kit` / `rf_audit_fixture`）**：只读审查 `2x-thru`（2P 单端与 4P 差分）、`1x-reflect`、`4n`、`deembed`、`trl-kit` 三标准奇点及 12 项误差盒，区分夹具不对称或过/欠去嵌与真实器件缺陷。
-- **双求解器与共识仲裁（`diff`）**：IEEE 1597.1 FSV（`ADM`/`FDM`/`GDM`）、$K\ge 3$ 共识仲裁与端口参考面时延偏移剥离（`suggested_deembed_delay_ps`）。
-- **级联预算与可行域多胞体**：`budget` 支持混合 `.sNp`/`.rfpack.zip` 级联增益/NF/IIP3/SFDR/EVM/ADC 评估、解析裕度弹性与内联零 CDN 龙卷风灵敏度图；`feasibility` 基于 `scipy.optimize.linprog` 求解 4 条耦合经典极限（`bode_fano_canonical`、`chu_harrington`、`cohn_filter_loss`、`friis_noise`）的最大内接 Chebyshev 球。
-- **SI/PI 与 PDN 签核**：面向 `.s2p`/`.s4p`/`.subckt` 的只读瞬态眼图与**简化解析 COM/ERL 近似**（非完整标准认证仿真器），支持多干扰源 FEXT/NEXT 串扰（`checks/si_pi_channel.py`）；直接基于真实 1/2 端口 Touchstone 网络的 **PDN** 目标阻抗与反谐振峰核验（`checks/pdn_signoff.py`）。
-- **不确定度与工艺角**：GUM（JCGM 100/101/102）复数蒙特卡洛、EURAMET cg-12 VNA 预算、OTA 暗室预算、`Cpk` 与单侧 95% Clopper-Pearson `LCB95`。
+### 2.1 事前物理极限预审（40/40 SymPy 与源码双向互证）
+- **三级判定语义**：Tier-1 公理（无源性、互易性、Foster 电抗正斜率、无耗三端口不可能定理）触发 `HARD_VIOLATION`（退出码 `2`）；Tier-2 条件界（Bode-Fano、Nevanlinna-Pick、Chu-Harrington、Friis、稳定圆、波导/微带截止、功放热结温/Doherty）返回 `FAIL`（`1`）或在前提缺失时诚实返回 `OUT_OF_SCOPE`（`0`）；Tier-3 Cohn 窄带提示返回 `WARN`（`0`）。
+- **数据驱动与解析分工**：`6` 条直接消费 `.sNp`（`B3`、`B5`、`B8`、`B11`、`B13`、`B14`），`34` 条为解析事前估算器，配套 `27` 条实时 Pareto 曲线与基于 `scipy.optimize.linprog` 的最大内接 Chebyshev 可行域球（`feasibility`）。
+- **双向核验（`bounds/sympy_audit.py`）**：全部 `40/40` 规则同时完成 SymPy 符号校验与生产 Python 函数数值互证，根治常数与分段误差（如 `4.343` vs `10/ln(10)` 及同轴 TE11 贝塞尔导数根）。
 
-## 4. 中立 `.rfpack.zip`、19 工具 MCP 与离线 Loop Bench（`v1.4.0`）
+### 2.2 S 参数取证、因果性、噪声与 2K 端口混模稳定
+- **网格间哈密顿无源性与 9 类故障注入**：除向量化逐点 `sigma_max` SVD 外，哈密顿束虚轴特征值扫描可检出藏在采样频点*之间*的非无源凸起；内置确定性 `9` 类物理故障注入器（`inject-fault`，含 `intergrid_non_passive`）用于回归压测。
+- **噪声与混模完整性**：通过 Pospieszalski/Rothe-Dahlke PSD 与 Bosma 被动噪声公理核验 `[Noise Data]`；`core/renorm.py` 重归一化时完整保留并经 Möbius 变换更新 `Gamma_opt`；稳定度分析（`K`、`B1`、`mu1`、`mu2`、`mu_DD`、`mu_CC`、`MAG`/`MSG`、Mason `U`）推广至 `2K` 端口（`4/8/12+` 端口）。
+- **因果性与滤波器取证**：向量化 Triverio-FDR 与 Bode-Blaschke 过剩相位诊断可识别非因果提前，同时在陡峭带通/低通截断处诚实弃权；`filter-audit` 提取 AAA 极零点与 Cohn `Q_u`，严格按 T-10 门控（通带 `RL >= 8 dB`、条件数/RMSE 门槛、零高斯-牛顿拟合）执行 Cameron `N+2` 横向耦合矩阵（含 `M_SS`/`M_LL` 与 Froissart 剪枝）。
 
-- **统一退出码**：`0` 通过 / `WARN` / `OUT_OF_SCOPE`，`1` 指标或良率未达标 / Tier-2 违例，**`2` Tier-1 硬公理违例 / 篡改锁失配**，`3` Schema / IO 错误。
-- **`.rfpack.zip` 证据包验收**：`ContractRunner.run_rfpack()` 与 `rfpack-inspect` 保持 `manifest.schema_version = "1.0"`，校验 SHA-256 指纹与全部 v1/v2/扩展求解器载荷（`mesh_quality`、`farfield`、`thermal_drift`、`calibration_profile`、`poynting_audit`、`hb_receipt`、`load_pull_receipt`、`layout_ports`、`accuracy_certificate`、`kb_provenance` 等）及 PAE/能量守恒/SOA 热力学检查，并通过 `SingleFileHtmlReporter` 输出零 CDN 独立 HTML 报告。
-- **19 工具只读 MCP 与 Loop Bench 工作台**：懒导入 `FastMCP` 暴露 **19 个原子只读工具 + 2 个目录资源**（仅 GitHub `@v1.4.0`，永久零 PyPI）；零 CDN 双语 **`Bench Dark` / `Lab Paper`** 工作台满足 **WCAG 2.1 AA** 对比度、skip-link、`:focus-visible` 与 ARIA 角色，配套 GitHub Action [`action.yml`](../action.yml)（详见 [`GITHUB_ACTION.md`](GITHUB_ACTION.md)）。
-- **严格只读承诺**：绝不修改原始 `.sNp` / `.cti` / `.mdf` / `.subckt` / `.rfpack.zip` 文件，也**绝不做静默无源强制**来掩盖错误仿真或校准故障。
+### 2.3 计量夹具、制造签收与系统级工具
+- **IEEE Std 370 / TRL / 12 项误差盒**：只读诊断 `2x-thru`（2P/4P）、`1x-reflect`、`4n`、`trl-kit` 与 `vna-12term`，将夹具不对称或去嵌失误与器件本身缺陷区分开来。
+- **CAM 与 IPC-D-356A 签收（`cam-signoff`）**：检验几何 XOR/Hausdorff、单位缩放与镜像手性（`det = -1` 触发退出码 `2`）、标准 80 列 `IPC-D-356A` 开短路 LVS（支持空引脚 `VIA` 与 `N/C` 隔离）、背钻残桩谐振、蚀刻/粗糙度阻抗角点、缝合地孔间距及 CAD-vs-CAM `.sNp` 仲裁。
+- **系统计算器与中性交换包**：提供级联链路 `budget`、区间混频 `spurious` 规划、PDN 目标阻抗签核、简化解析 SI/PI 眼图/COM/ERL 近似，以及 `.rfpack.zip`（`manifest.schema_version = "1.0"`）SHA-256 与嵌套热力学载荷审计。
+
+### 2.4 退出码与处置动作速查表
+
+| 退出码 | 判定语义 | 典型触发原因 | 推荐处置动作 |
+| :--- | :--- | :--- | :--- |
+| **`0`** | `PASS` / `WARN` / `OUT_OF_SCOPE` | 指标达标、提示告警或定理前提缺失 | 逐项核对 `status`；绝不把 `OUT_OF_SCOPE` 当作已证通过 |
+| **`1`** | `FAIL` | 掩模未达标、良率不足或 Tier-2 条件界违例 | 阅读 `root_causes`、`worst_freq_hz`、裕度 `margin` 与修复建议 |
+| **`2`** | `HARD_VIOLATION` | Tier-1 公理违例、防篡改锁失配、CAM 镜像/缩放错误 | 立即停止优化；修正物理模型、网格或版图导出缺陷 |
+| **`3`** | Schema / IO / 语法错误 | YAML 语法错误、缺失单位、未知键或非法 SPICE 语法 | 修正输入文件格式后重新执行验证 |
+
+---
+
+## 3. 量化验证与基准测试
+
+| 验证项目 | 实测结果 | 说明 |
+| :--- | :--- | :--- |
+| 事前物理极限审计（`sympy_audit.py`） | 符号 **`40/40`** 且源码实测 **`40/40`** | `30 core_rf + 10 rf_system`（`6` 数据驱动 + `34` 解析） |
+| 内置裁判自检（`self-test`） | **`6/6 PASS`** | 正反物理控制样本，零外部求解器依赖 |
+| Touchstone 回归语料库 | **`2,581`** 份分层文件 | 纯 NumPy 零 `skrf` 热路径（`touchstone_fast.py`） |
+| 物理故障注入检出率（`inject-fault`） | **`9/9`** 全部检出 | 覆盖 `intergrid_non_passive` 与 `mixed_mode_ref_mismatch` |
+| 向量化 `.s16p` 诊断耗时 | **`0.0438 s`**（提速 **`8.19×`**） | 批处理 SVD、TDR 与 2K 端口混模稳定 |
+| 自动化测试、类型与静态检查 | **`390/390 pytest`**, `mypy 0/129`, `ruff 0` | 含 `19` 项只读 MCP 工具与 `29` 项声明式指标 |
+| 有源 vs 无源归因 | 精确区分 `ACTIVE_DEVICE_GAIN_EXPECTED` | 严禁把未收敛 2 端口无源网格误判为有源器件 |
+
+---
+
+## 4. 经验总结：成功路线与失败/证伪复盘
+
+### 4.1 已验证的成功经验
+1. **诚实弃权（`OUT_OF_SCOPE`）优于强行判定**：强制检查地平面模式、无源线性假设与通带 RL，显著消除真实硬件数据上的误报。
+2. **SymPy 符号与源码双向互证**：把 `live_impl_checked_count` 从 `2/40` 补满至 `40/40` 后，当场揪出 6 处单靠文档推导漏掉的常数与分支偏差（`B7`、`B13`、`B15`、`B21`、`B30`、`B39`）。
+3. **只读故障注入作为回归真值**：确定性 `9` 类故障确保每次重构后网格间非无源、噪声错算与混模失配仍能被可靠捕获。
+4. **批处理向量化**：用批矩阵运算替代逐频点 Python 循环，令 `.s16p` 诊断提速 `8.19×` 且数值完全一致。
+
+### 4.2 失败与被证伪路线复盘
+
+| 失败 / 证伪 / 弃用做法 | 实测失效现象 | 最终替代方案 |
+| :--- | :--- | :--- |
+| 仅做逐频点 `sigma_max` 无源检测 | 漏检藏在离散采样频点之间的窄带非无源凸起 | 哈密顿束虚轴特征值扫描 + 第 9 类故障回归 |
+| 无条件 Bode-Blaschke 过剩相位报警 | 将因果 5 阶 Butterworth 低通（+20 ps）误判为非因果提前 | 陡峭滚降/直流缺口截断保护并诚实弃权 |
+| 非线性高斯-牛顿 `N+2` 滤波器拟合（`T-10`） | 在失配（`RL < 8 dB`）或噪声下凭空编造非唯一耦合矩阵 | 解析横向综合，严格受 RL、条件数与 RMSE 门控 |
+| 重归一丢弃 `NoiseData` 与带外平拉外推 | 端口 `Z0` 变换丢失噪声表，非 50 Ω 时 `nf_50ohm_db` 失真 | 完整保留并 Möbius 变换 `Gamma_opt` + 有限性/定义域检查 |
+| 静默无源强制与仅限 2 端口混模 | 掩盖糟糕的 EM 网格；误判 4/8/12 端口差分网络 | 严格只读 `exit_code == 2` + 泛化 2K 端口混模分析 |
+| 静默吞掉不支持的 SPICE 受控源 | 对异常 `.subckt` 返回误导性 S 参数 | 严格续行解析并在非法语法时 fail-closed 返回 `exit_code == 3` |
+
+---
+
+## 5. 适用范围、退出码契约与深度文档索引
+
+- **退出码契约**：`0`（`PASS` / `WARN` / `OUT_OF_SCOPE`，需逐项查看 `status`）、`1`（指标/良率/Tier-2 未达标）、`2`（Tier-1 硬公理违例/防篡改锁失配/CAM 镜像或缩放失效）、`3`（Schema/IO/语法错误）。
+- **诚实边界**：SI/PI `COM`/`ERL` 为简化解析近似（非完整 IEEE 802.3 认证仿真器）；源数据文件绝不原地修改；零大模型运行期依赖、零反向 `import rfauto`。
+- **延伸阅读**：[`FIDELITY.md`](FIDELITY.md)（B1–B40 假设与盲点） · [`MATHEMATICAL_SPEC.md`](MATHEMATICAL_SPEC.md) · [`TUTORIAL_zh.md`](TUTORIAL_zh.md) · [`GITHUB_ACTION.md`](GITHUB_ACTION.md) · [`DOCS_SPEC.md`](DOCS_SPEC.md)。

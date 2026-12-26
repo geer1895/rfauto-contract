@@ -1,46 +1,112 @@
-# `rfauto-contract` Technical Overview (`v1.4.0`)
+# `rfauto-contract`: Zero-Solver RF Physical Bounds, Read-Only S-Parameter Forensics, and CAD-to-CAM Signoff
+
+**Version:** `1.4.0` · **License:** Apache-2.0 · **Stack:** Python 3.11+ (`NumPy` / `SciPy` / `Pydantic v2` / optional `FastMCP` & `SymPy`) · **Companion:** [简体中文版](TECHNICAL_OVERVIEW_zh.md)
+
+## Abstract
+
+`rfauto-contract` serves as a read-only, zero-solver, zero-LLM physical verification plane for RF/microwave engineering. Rather than generating electromagnetic fields, it prevents wasted simulation budgets before launch using 40 SymPy-verified physical bounds (all 40 cross-checked against live Python code), audits Touchstone (`.sNp`, `.ts` 2.1), CITIfile (`.cti`), and MDIF (`.mdf`) networks without mutating source files, arbitrates multi-solver disagreements via IEEE Std 1597.1 FSV, and signs off board-level manufacturing packages (`IPC-D-356A` LVS, geometry XOR/Hausdorff, backdrill stubs, and CAD-vs-CAM `.sNp` drift). Built around strict exit codes (`0/1/2/3`) and honest abstention (`OUT_OF_SCOPE` whenever theorem preconditions are absent), `rfauto-contract` pairs `19` read-only MCP tools with a zero-CDN bilingual workbench.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/contract-architecture-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="../assets/contract-architecture-light.svg" />
-    <img alt="rfauto-contract verification architecture" src="../assets/contract-architecture-light.svg" width="100%" />
+    <img alt="rfauto-contract physical contract verification architecture" src="../assets/contract-architecture-light.svg" width="100%" />
   </picture>
 </p>
-
-This guide explains **how `rfauto-contract` (`v1.4.0`) verifies RF/microwave designs, Touchstone `.sNp` / CITIfile `.cti` / MDIF `.mdf` files, and neutral `.rfpack.zip` bundles without running any EM solver or LLM**. For the full B1–B40 SymPy proof matrix and honest blind spots, see [`FIDELITY.md`](FIDELITY.md); for exact formulas, see [`MATHEMATICAL_SPEC.md`](MATHEMATICAL_SPEC.md).
+<p align="center"><em>Fig. 1. Verification architecture of <code>rfauto-contract</code> (v1.4.0): strict Pydantic schema &amp; pre-flight physical bounds, zero-<code>skrf</code> fast network ingestion, read-only forensic analyzers, and deterministic exit-code/<code>.rfpack.zip</code> reporting.</em></p>
 
 ---
 
-## 1. Strict Input Parsing & Zero-`skrf` Fast Path
+## 1. Problem Statement & Motivation
 
-- **Contract validation**: YAML specifications are validated strictly by **Pydantic v2** (`extra="forbid"`) with explicit SI unit parsing (`Hz/kHz/MHz/GHz`, `dB`, `ns/ps`, `Ohm`, `mm/um/mil`) and optional SHA-256 tamper-locking (`rfauto-contract lock`).
-- **Unified network loader (`io/touchstone.py`)**: loads Touchstone 1.0/2.0 `.sNp` / `.ts` via a zero-`skrf` NumPy fast path (`io/touchstone_fast.py`), **and transparently dispatches `.cti` (CITIfile), `.mdf` (MDIF), and Touchstone 2.1 `[Mixed-Mode Order]`** files to pure-NumPy parsers (`io/citifile.py`, `io/mdif.py`, `io/touchstone21.py`).
+Automated RF workflows and AI coding agents fail quietly in four predictable ways:
 
-## 2. Pre-Flight Physics Bounds (40 Rules, 40/40 SymPy-Proven, 3 Tiers)
+1. **Chasing physically impossible specs**: Submitting optimization targets that violate energy conservation, lossless reciprocal 3-port impossibility, Bode-Fano matching bandwidth, or Chu-Harrington antenna Q limits wastes hours of EM compute.
+2. **Trusting corrupted `.sNp` files**: Unconverged meshes, inter-grid passivity bumps, improper VNA de-embedding, or bad noise-figure renormalization can pass visual inspection yet blow up transient circuit simulators.
+3. **Silent tampering & false confidence**: Post-hoc "passivity enforcement" hides simulation bugs instead of surfacing them; reporting `PASS` when a theorem precondition is missing creates dangerous false assurance.
+4. **Post-layout fabrication drift**: Unit-scale errors (`25.4x`), mirror chirality flips (`det = -1`), cross-layer shorts, or backdrill stubs break real hardware even when the original CAD simulation passed.
 
-Before spending hours running an EM simulation, `rfauto-contract bounds` evaluates **40 SymPy-verified theoretical limits** (`30 core_rf` + `10 rf_system`, B1–B40) plus **27 live Pareto trade-off curves** and **29 declarative plugin metrics**:
+---
 
-- **Data-driven vs. analytical split**: **6 rules consume `.sNp` network data directly** (`B3 nevanlinna_pick`, `B5 active_two_port`, `B8 foster_reactance`, `B11 mimo_tarc_ecc`, `B13 noise_circles_match`, `B14 stability_circles`), while **34 rules are analytical pre-flight calculators** operating on explicit physical parameters.
-- **Tier 1 (Axioms)**: energy conservation / passivity, reciprocity preconditions, Foster reactance positive slope (B8), lossless 3-port impossibility (B1) → `HARD_VIOLATION` (**exit `2`**).
-- **Tier 2 (Conditional bounds)**: Bode-Fano matching, Nevanlinna-Pick discrete load feasibility, Chu-Harrington antenna limits, Friis cascaded noise lower bounds, active two-port stability (`K`, `μ`, `MAG/MSG`, Mason `U`), dispersion/waveguide cutoffs, Doherty/PA thermal, and system dynamic range bounds.
-- **Tier 3 (Reference warnings)**: Cohn finite-$Q_u$ narrowband filter insertion-loss guide and engineering margin advisories.
+## 2. System Architecture & Core Methods
 
-Crucially, **missing physical preconditions never become fake passes or fake failures**: missing assumptions honestly return **`OUT_OF_SCOPE`**.
+All checks follow a strict read-only contract (Fig. 2). YAML contracts are validated via Pydantic v2 (`extra="forbid"`), explicit SI unit parsing, and optional SHA-256 tamper locks (`rfauto-contract lock`).
 
-## 3. Post-Solve Forensics, Fixture Audit, SI/PI, PDN & Arbitration
+```mermaid
+flowchart LR
+  SPEC["YAML Spec / Budget / CAM Manifest"] --> PRE["Pre-Flight: 40 SymPy Bounds & Chebyshev Feasibility"]
+  NET["Read-Only .sNp / TS 2.1 / .cti / .mdf / .d356"] --> LOAD["Zero-skrf Fast Loader + 50 Ohm Renorm (Keeps NoiseData)"]
+  LOAD --> FOR["Passivity SVD + Hamiltonian Pencil + Noise + FDR/Bode-Blaschke"]
+  FOR --> ADV["T-10 Filter Audit + IEEE 370 / TRL / 12-Term + 2K Mixed-Mode"]
+  ADV --> ARB["cam-signoff + Clause 5.2 FSV Diff + .rfpack.zip SHA-256"]
+  PRE --> EXIT["Deterministic Exit: 0 PASS/OOS | 1 FAIL | 2 HARD_VIOLATION | 3 IO"]
+  ARB --> EXIT
+```
+<p align="center"><em>Fig. 2. Read-only verification pipeline from pre-flight theoretical bounds and fast multi-format ingestion through physical forensics, metrology/CAM signoff, and deterministic exit codes.</em></p>
 
-- **Physical forensics (`diagnose`)**: vectorized closed-form 2×2 `sigma_max` passivity fast path, **inter-grid Boyd-Balakrishnan Hamiltonian pencil passivity check**, power-wave renormalized N-port checks, Pospieszalski/Rothe-Dahlke PSD + Bosma passive-noise consistency, reciprocity with **`#314` `measured_mask`** discipline, vectorized **Triverio filtering dispersion relation (FDR)** + Bode-Blaschke excess-phase diagnostics, **de-delayed AAA** undersampling detection (no `|r_fine| > 1.2` clipping), and batched all-port `causal_deconv_tdr`.
-- **Filter forensics (`filter-audit` / `rf_audit_filter`)**: read-only AAA pole/zero extraction, Cohn (1959) unloaded `Q_u` estimate, and T-10 conditioning-gated Cameron (2003) `N+2` transversal coupling matrix (strict `OUT_OF_SCOPE` abstention when passband `RL < 8 dB` or conditioning/fit fails; zero Gauss-Newton optimization).
-- **IEEE Std 370 fixture forensics (`fixture` / `vna-12term` / `trl-kit` / `rf_audit_fixture`)**: read-only `2x-thru` (2P SE & 4P diff), `1x-reflect`, `4n`, `deembed`, `trl-kit`, and 12-term error-box auditing distinguishing fixture asymmetry or over-/under-de-embedding from DUT defects.
-- **Dual-solver & consensus arbitration (`diff`)**: IEEE Std 1597.1 FSV (`ADM`/`FDM`/`GDM`), $K \ge 3$ consensus arbitration, and port reference-plane offset isolation (`suggested_deembed_delay_ps`).
-- **System budget & feasibility polytope**: `budget` cascades mixed `.sNp`/`.rfpack.zip` stages with IEEE `NoiseData`, analytic margin elasticity, and inline SVG Tornado chart; `feasibility` solves max inscribed Chebyshev balls with `scipy.optimize.linprog` across 4 coupled canonical bounds (`bode_fano_canonical`, `chu_harrington`, `cohn_filter_loss`, `friis_noise`).
-- **SI/PI & PDN signoff**: read-only transient eye-diagram & **simplified analytical COM/ERL approximations** (not a full standards-certified COM/ERL simulator) for `.s2p`/`.s4p`/`.subckt` with optional multi-aggressor FEXT/NEXT crosstalk (`checks/si_pi_channel.py`); **PDN** target-impedance & anti-resonance signoff directly from real 1/2-port Touchstone networks (`checks/pdn_signoff.py`).
-- **Uncertainty & corners**: GUM (JCGM 100/101/102) complex MC, EURAMET cg-12 VNA budget, OTA chamber budget, `Cpk`, and exact one-sided 95% Clopper-Pearson `LCB95`.
+### 2.1 Pre-Flight Physical Bounds (40/40 SymPy + Live Numerical Cross-Checks)
+- **Three-tier verdict model**: Tier-1 axioms (passivity, reciprocity, Foster positive reactance slope, lossless 3-port impossibility) trigger `HARD_VIOLATION` (`exit_code = 2`); Tier-2 conditional bounds (Bode-Fano, Nevanlinna-Pick, Chu-Harrington, Friis, stability circles, waveguide/microstrip cutoffs, PA thermal/Doherty) return `FAIL` (`1`) or `OUT_OF_SCOPE` (`0`) when assumptions are missing; Tier-3 Cohn narrowband cues return `WARN` (`0`).
+- **Data-driven vs analytical split**: `6` bounds directly consume `.sNp` matrices (`B3`, `B5`, `B8`, `B11`, `B13`, `B14`); `34` operate as analytical pre-flight calculators backed by `27` live Pareto tradeoff curves and `scipy.optimize.linprog` Chebyshev feasibility balls (`feasibility`).
+- **Bidirectional proof audit (`bounds/sympy_audit.py`)**: All `40/40` bounds carry both symbolic SymPy verification and live numerical cross-checks against the exact production Python functions (catching subtle constant and branch drift such as `4.343` vs `10/ln(10)` or Bessel derivative roots for coaxial TE11).
 
-## 4. Neutral `.rfpack.zip` Bundles, 19-Tool MCP & Offline Loop Bench (`v1.4.0`)
+### 2.2 S-Parameter Forensics, Causality, Noise & Mixed-Mode Stability
+- **Inter-grid Hamiltonian passivity & 9-fault injector**: Alongside vectorized pointwise `sigma_max` SVD, a Hamiltonian pencil eigenvalue check detects passivity crossings hiding *between* discrete frequency samples. A deterministic `9`-fault physics injector (`inject-fault`, incl. `intergrid_non_passive`) generates ground-truth stress tests.
+- **Noise & mixed-mode integrity**: Pospieszalski/Rothe-Dahlke PSD and Bosma passive-noise axioms validate `[Noise Data]`. Port renormalization (`core/renorm.py`) preserves and Möbius-transforms `Gamma_opt` instead of dropping noise tables. Mixed-mode stability (`K`, `B1`, `mu1`, `mu2`, `mu_DD`, `mu_CC`, `MAG`/`MSG`, Mason `U`) generalizes cleanly to 2K-port networks (`4/8/12+` ports).
+- **Causality & filter forensics**: Vectorized Triverio-FDR and Bode-Blaschke excess-phase checks diagnose non-causal advances while honestly abstaining on steep band-truncated causal filters. `filter-audit` extracts AAA poles/zeros and Cohn `Q_u`, gating Cameron `N+2` transversal synthesis (with `M_SS`/`M_LL` and Froissart pruning) strictly under the T-10 rule (`RL >= 8 dB`, conditioning/RMSE gates, zero Gauss-Newton optimization).
 
-- **Exit codes**: `0` pass / `WARN` / `OUT_OF_SCOPE`, `1` spec/yield fail or Tier-2 conditional breach, **`2` Tier-1 hard axiom violation or tamper-lock mismatch**, `3` schema/I/O error.
-- **Neutral `.rfpack.zip` verification**: `ContractRunner.run_rfpack()` and `rfpack-inspect` keep `manifest.schema_version = "1.0"`, validate SHA-256 digests and all v1/v2/extended solver payloads (`mesh_quality`, `farfield`, `thermal_drift`, `calibration_profile`, `poynting_audit`, `hb_receipt`, `load_pull_receipt`, `layout_ports`, `accuracy_certificate`, `kb_provenance`, etc.) with thermodynamic PAE/energy-balance/SOA checks, and render standalone zero-CDN HTML reports via `SingleFileHtmlReporter`.
-- **19-tool read-only MCP & Loop Bench Web Workbench**: optional lazy-imported `FastMCP` server exposing **19 atomic read-only tools + 2 catalog resources** (GitHub-only `@v1.4.0`, zero PyPI); zero-CDN bilingual **`Bench Dark` / `Lab Paper`** Web Workbench meeting **WCAG 2.1 AA** contrast, skip-link, `:focus-visible`, and ARIA roles, plus the composite GitHub Action [`action.yml`](../action.yml) (see [`GITHUB_ACTION.md`](GITHUB_ACTION.md)).
-- **Read-only guarantees**: never modifies source `.sNp` / `.cti` / `.mdf` / `.subckt` / `.rfpack.zip` files and **never performs silent passivity enforcement**.
+### 2.3 Metrology, Manufacturing Signoff & System Calculators
+- **Fixture & VNA metrology**: Read-only IEEE Std 370 (`2x-thru` 2P/4P, `1x-reflect`, `4n`), 3-standard `trl-kit` singularity audits, and `vna-12term` error-box checks separate fixture artifacts from DUT defects.
+- **CAM & IPC-D-356A signoff (`cam-signoff`)**: Validates geometric XOR/Hausdorff, unit-scale/mirror chirality (`det = -1` -> `exit_code = 2`), standard 80-column `IPC-D-356A` open/short LVS (including blank-pin `VIA` records and `N/C` isolation), backdrill stub resonances, etch/roughness impedance corners, stitching-via pitch, and CAD-vs-CAM `.sNp` FSV arbitration.
+- **System helpers & neutral interchange**: Cascaded RF link `budget`, interval-arithmetic mixer `spurious` planning, PDN target-impedance signoff, simplified analytical SI/PI eye/COM/ERL checks, and `.rfpack.zip` (`manifest.schema_version = "1.0"`) SHA-256 thermodynamic/provenance validation (supporting nested `hb_receipt`/`load_pull_receipt`/`poynting_audit`/`farfield`).
+
+### 2.4 Exit-Code & Agent Remediation Matrix
+
+| Exit Code | Verdict Semantics | Typical Trigger | Recommended Action |
+| :--- | :--- | :--- | :--- |
+| **`0`** | `PASS` / `WARN` / `OUT_OF_SCOPE` | Bounds & masks satisfied, or theorem precondition absent | Inspect per-rule `status`; never treat `OUT_OF_SCOPE` as a proven pass |
+| **`1`** | `FAIL` | Spec mask miss, yield miss, or Tier-2 conditional bound violation | Read `root_causes`, `worst_freq_hz`, signed `margin`, and `remediation_hint` |
+| **`2`** | `HARD_VIOLATION` | Tier-1 axiom breach, tamper-lock mismatch, mirror flip, or scale error | Halt optimization immediately; fix the physical model or CAM defect |
+| **`3`** | Schema / I/O / Parse Error | Invalid YAML, missing explicit units, unknown key, or bad SPICE syntax | Fix the input file format before re-running verification |
+
+---
+
+## 3. Quantitative Validation & Benchmarks
+
+| Verification Metric | Verified Result | Notes |
+| :--- | :--- | :--- |
+| Pre-flight physical bounds (`sympy_audit.py`) | **`40/40`** symbolic & **`40/40`** live impl | `30 core_rf + 10 rf_system` (`6` `.sNp` + `34` analytical) |
+| Built-in referee self-test (`self-test`) | **`6/6 PASS`** | Positive/negative physics controls, zero external solver |
+| Touchstone regression corpus | **`2,581`** tiered files | Fast zero-`skrf` loader (`touchstone_fast.py`) |
+| Physics fault injector (`inject-fault`) | **`9/9`** faults detected by `diagnose` | Includes `intergrid_non_passive` & `mixed_mode_ref_mismatch` |
+| Vectorized `.s16p` diagnosis latency | **`0.0438 s`** (`8.19x` speedup) | Batched SVD, TDR & 2K-port mixed-mode stability |
+| Test suite, types & lint | **`390/390 pytest`**, `mypy 0/129`, `ruff 0` | Plus `19` read-only MCP tools & `29` plugin metrics |
+| Active vs passive blame accuracy | `ACTIVE_DEVICE_GAIN_EXPECTED` vs `PASSIVITY_UNCONVERGED_MESH` | Never mislabels unconverged 2-port passive meshes as active |
+
+---
+
+## 4. Empirical Lessons: What Worked & Negative Results
+
+### 4.1 What Worked
+1. **Honest abstention (`OUT_OF_SCOPE`) over guesswork**: Requiring explicit assumptions (ground plane mode, passive LTI matching, passband RL) prevents spurious `PASS`/`FAIL` verdicts on real hardware sweeps.
+2. **Bidirectional SymPy-to-code auditing**: Upgrading `live_impl_checked_count` from `2/40` to `40/40` immediately exposed six subtle formula discrepancies (`B7`, `B13`, `B15`, `B21`, `B30`, `B39`) that pure symbolic doc proofs alone had missed.
+3. **Read-only fault injection as regression oracle**: Having a deterministic `9`-fault generator proved crucial for verifying that diagnostics catch subtle inter-grid non-passivity and noise/mixed-mode defects.
+4. **Vectorized batch paths**: Replacing per-frequency Python loops with batched NumPy/SciPy routines accelerated `.s16p` verification by `8.19x` with identical results.
+
+### 4.2 Negative Results & Falsified Paths
+
+| Falsified / Retired Approach | Observed Failure Mode | Adopted Replacement |
+| :--- | :--- | :--- |
+| Pointwise-only passivity SVD | Missed narrow inter-grid passivity violations between discrete frequency samples | Hamiltonian pencil imaginary-axis eigenvalue sweep + 9th fault test |
+| Unconditional Bode-Blaschke phase flagging | Falsely flagged causal 5-pole Butterworth LPFs (+20 ps line) as non-causal phase advances | Steep-rolloff / DC-gap truncation guard -> honest abstention |
+| Nonlinear Gauss-Newton `N+2` filter fitting (`T-10`) | Hallucinated non-unique coupling matrices on mismatched (`RL < 8 dB`) or noisy filters | Analytic transversal synthesis gated by RL, condition number & RMSE |
+| Silently dropping `NoiseData` / flat out-of-band noise clamping | Lost noise tables on `Z0` renorm and invented bogus `nf_50ohm_db` when `Z0 != 50` | Full `NoiseData` propagation + Möbius `Gamma_opt` transform + finite/domain checks |
+| Silent passivity enforcement & 2-port-only mixed mode | Masked bad EM meshes; mis-handled 4/8/12-port differential networks | Strict read-only `exit_code == 2` + generalized 2K-port mixed-mode checks |
+| Silently ignoring unsupported SPICE controlled sources | Returned misleading S-parameters for malformed `.subckt` files | Strict continuation handling + fail-closed `exit_code == 3` on invalid syntax |
+
+---
+
+## 5. Scope, Exit-Code Contract & Deep-Spec Pointers
+
+- **Deterministic exit codes**: `0` (`PASS` / `WARN` / `OUT_OF_SCOPE` — inspect per-rule `status`), `1` (`FAIL` spec/yield/Tier-2), `2` (`HARD_VIOLATION` Tier-1 / tamper-lock / mirror/scale CAM failure), `3` (schema/I/O/parse error).
+- **Honest scope limits**: SI/PI `COM`/`ERL` is a simplified analytical approximation rather than a full IEEE 802.3 certification simulator; source files (`.sNp`, `.cti`, `.mdf`, `.d356`, `.rfpack.zip`) are never modified; zero LLM runtime dependency and zero reverse `import rfauto`.
+- **Deep references**: [`FIDELITY.md`](FIDELITY.md) (B1–B40 assumptions & blind spots) · [`MATHEMATICAL_SPEC.md`](MATHEMATICAL_SPEC.md) · [`TUTORIAL.md`](TUTORIAL.md) · [`GITHUB_ACTION.md`](GITHUB_ACTION.md) · [`DOCS_SPEC.md`](DOCS_SPEC.md).

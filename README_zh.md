@@ -20,6 +20,10 @@
   <img alt="Zero-Solver · Zero-LLM" src="https://img.shields.io/badge/Zero--Solver-Zero--LLM-475569?style=flat-square" />
 </p>
 
+<p align="center">
+  <strong>技术白皮书：</strong> <a href="docs/TECHNICAL_OVERVIEW_zh.md">论文式图文技术白皮书（架构 · 实测 · 成功与证伪复盘）</a> · <a href="docs/TECHNICAL_OVERVIEW.md">Technical Monograph (EN)</a> · <a href="AGENTS.md">AGENTS.md</a>
+</p>
+
 ## 30 秒看懂：它是干什么的？
 
 可以把 **`rfauto-contract`** 理解成**面向射频/微波文件的「`pytest` + 物理体检医生」**。把 HFSS、ADS、CST、`rfauto-helm` 或矢量网络分析仪（VNA）导出的 Touchstone（`.sNp` / `.ts`）文件交给它：
@@ -46,7 +50,7 @@
 - 想管 **本地离线历史工程资产与设计先验** → 安装 `rfauto-kb`。
 - 想用 **开源高速频域电磁扫频引擎** → 安装 `rfauto-helm`。
 
-> 🤖 **用 AI Coding Agent 操作本仓库？** 下载后直接把仓库交给 Claude Code、Codex CLI、Cursor、Gemini CLI 或 Antigravity，让它先读 [`AGENTS.md`](AGENTS.md)（另附 [`llms.txt`](llms.txt)）—— 里面整理好了高频命令速查表、退出码含义、Python 调用模板和 5 条安全红线。更完整的技能说明见 [`skills/rfauto-contract/SKILL.md`](skills/rfauto-contract/SKILL.md)（另提供可选 **17 工具**只读 MCP Server）。
+> 🤖 **用 AI Coding Agent 操作本仓库？** 下载后直接把仓库交给 Claude Code、Codex CLI、Cursor、Gemini CLI 或 Antigravity，让它先读 [`AGENTS.md`](AGENTS.md)（另附 [`llms.txt`](llms.txt)）—— 里面整理好了高频命令速查表、退出码含义、Python 调用模板和 5 条安全红线。更完整的技能说明见 [`skills/rfauto-contract/SKILL.md`](skills/rfauto-contract/SKILL.md)（另提供可选 **19 工具**只读 MCP Server）。
 
 ---
 
