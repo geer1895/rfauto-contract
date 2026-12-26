@@ -1,0 +1,902 @@
+"""Read-only large-signal forensics for raw X-parameter (.xnp) and Load-Pull datasets.
+
+Checks thermodynamic energy conservation, PAE/drain-efficiency consistency, passive Smith
+region boundaries, small-signal X^(S) vs .s2p correspondence, low-drive conjugate X^(T)
+leakage, and optional thermal junction SOA without mutating source files.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import math
+import re
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from rfauto_contract.core.renorm import renormalize_network
+from rfauto_contract.io.touchstone import TouchstoneLoadError, load_touchstone
+
+_FREQ_SCALES = {
+    "HZ": 1.0,
+    "KHZ": 1e3,
+    "MHZ": 1e6,
+    "GHZ": 1e9,
+}
+
+_X_S_RE = re.compile(r"^xs(\d)(\d)_(re|im)$")
+_X_T_RE = re.compile(r"^xt(\d)(\d)_(re|im)$")
+
+
+def _finite_or_none(val: float | None, digits: int = 8) -> float | None:
+    if val is None or not math.isfinite(val):
+        return None
+    return round(float(val), digits)
+
+
+def _dbm_to_w(dbm: float) -> float:
+    return float(10.0 ** ((dbm - 30.0) / 10.0))
+
+
+def _w_to_dbm(watts: float) -> float | None:
+    if watts <= 0.0 or not math.isfinite(watts):
+        return None
+    return 10.0 * math.log10(watts) + 30.0
+
+
+def _norm_key(raw: str) -> str:
+    s = raw.strip().lower()
+    s = s.replace("%", "pct")
+    s = re.sub(r"[^a-z0-9]+", "_", s)
+    return s.strip("_")
+
+
+def _parse_float(raw: Any, label: str) -> float:
+    try:
+        return float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Non-numeric value for {label}: {raw!r}") from exc
+
+
+def _parse_complex_pair(obj: Any) -> complex:
+    if isinstance(obj, complex):
+        return obj
+    if isinstance(obj, dict):
+        if "re" in obj and "im" in obj:
+            return complex(_parse_float(obj["re"], "re"), _parse_float(obj["im"], "im"))
+        if "mag" in obj and "phase_deg" in obj:
+            mag = _parse_float(obj["mag"], "mag")
+            ang = math.radians(_parse_float(obj["phase_deg"], "phase_deg"))
+            return complex(mag * math.cos(ang), mag * math.sin(ang))
+    if isinstance(obj, (list, tuple)) and len(obj) == 2:
+        return complex(_parse_float(obj[0], "complex[0]"), _parse_float(obj[1], "complex[1]"))
+    if isinstance(obj, (int, float)):
+        return complex(float(obj), 0.0)
+    raise ValueError(f"Unsupported complex representation: {obj!r}")
+
+
+def _parse_matrix(raw: Any, label: str) -> list[list[complex]]:
+    if not isinstance(raw, list) or not raw:
+        raise ValueError(f"{label} must be a non-empty 2D list.")
+    n = len(raw)
+    mat: list[list[complex]] = []
+    for r_idx, row in enumerate(raw):
+        if not isinstance(row, list) or len(row) != n:
+            raise ValueError(f"{label} row {r_idx} must have length {n}.")
+        mat.append([_parse_complex_pair(cell) for cell in row])
+    return mat
+
+
+def parse_xnp_file(path: str | Path) -> dict[str, Any]:
+    """Parse a raw .xnp dataset (JSON schema or tabular/option-line text) read-only."""
+    src = Path(path)
+    if not src.is_file():
+        raise ValueError(f"X-parameter file not found: {src}")
+    text = src.read_text(encoding="utf-8", errors="replace")
+    stripped = text.strip()
+    if not stripped:
+        raise ValueError(f"X-parameter file is empty: {src}")
+
+    if stripped.startswith("{"):
+        try:
+            doc = json.loads(stripped)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Invalid JSON in X-parameter file {src}: {exc}") from exc
+        if not isinstance(doc, dict):
+            raise ValueError("JSON .xnp root must be an object.")
+        z0 = _parse_float(doc.get("z0_ohm", 50.0), "z0_ohm")
+        raw_pts = doc.get("points")
+        if not isinstance(raw_pts, list) or not raw_pts:
+            raise ValueError("JSON .xnp must contain a non-empty 'points' array.")
+        points: list[dict[str, Any]] = []
+        for idx, pt in enumerate(raw_pts):
+            if not isinstance(pt, dict):
+                raise ValueError(f".xnp point {idx} must be an object.")
+            if "freq_hz" in pt:
+                f_hz = _parse_float(pt["freq_hz"], f"points[{idx}].freq_hz")
+            elif "freq_ghz" in pt:
+                f_hz = _parse_float(pt["freq_ghz"], f"points[{idx}].freq_ghz") * 1e9
+            else:
+                raise ValueError(f".xnp point {idx} missing freq_hz / freq_ghz.")
+            pin_dbm = (
+                _parse_float(pt["pin_dbm"], f"points[{idx}].pin_dbm")
+                if pt.get("pin_dbm") is not None
+                else None
+            )
+            if "x_s" not in pt:
+                raise ValueError(f".xnp point {idx} missing 'x_s' matrix.")
+            x_s = _parse_matrix(pt["x_s"], f"points[{idx}].x_s")
+            x_t = (
+                _parse_matrix(pt["x_t"], f"points[{idx}].x_t")
+                if pt.get("x_t") is not None
+                else None
+            )
+            if x_t is not None and len(x_t) != len(x_s):
+                raise ValueError(f".xnp point {idx} x_t shape must match x_s shape.")
+            rec: dict[str, Any] = {
+                "freq_hz": f_hz,
+                "pin_dbm": pin_dbm,
+                "x_s": x_s,
+                "x_t": x_t,
+            }
+            for opt_k in ("pout_dbm", "pdc_w", "pdiss_w", "pae_pct", "drain_eff_pct", "imd3_dbc"):
+                if pt.get(opt_k) is not None:
+                    rec[opt_k] = _parse_float(pt[opt_k], f"points[{idx}].{opt_k}")
+            points.append(rec)
+        return {
+            "format": "xnp_json",
+            "source_path": str(src),
+            "z0_ohm": z0,
+            "points": points,
+        }
+
+    # Text tabular .xnp parser with optional # <UNIT> ... R <Z0> line.
+    f_scale = 1.0
+    z0_val = 50.0
+    header_cols: list[str] | None = None
+    data_rows: list[list[float]] = []
+
+    for lineno, raw_line in enumerate(text.splitlines(), start=1):
+        line = raw_line.split("!", 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith("#"):
+            toks = line[1:].upper().split()
+            i = 0
+            while i < len(toks):
+                tok = toks[i]
+                if tok in _FREQ_SCALES:
+                    f_scale = _FREQ_SCALES[tok]
+                elif tok == "R" and i + 1 < len(toks):
+                    z0_val = _parse_float(toks[i + 1], f"line {lineno} R")
+                    i += 1
+                i += 1
+            continue
+        if header_cols is None:
+            cand = line.replace(",", " ").replace("\t", " ").split()
+            if any(ch.isalpha() for ch in cand[0]):
+                header_cols = [_norm_key(c) for c in cand]
+                continue
+            raise ValueError(
+                f"Text .xnp line {lineno}: expected column header before numeric rows."
+            )
+        vals_raw = line.replace(",", " ").replace("\t", " ").split()
+        if len(vals_raw) != len(header_cols):
+            raise ValueError(
+                f"Text .xnp line {lineno}: got {len(vals_raw)} columns, "
+                f"expected {len(header_cols)}."
+            )
+        data_rows.append([_parse_float(v, f"line {lineno}") for v in vals_raw])
+
+    if not header_cols or not data_rows:
+        raise ValueError(f"Text .xnp file contains no tabular data rows: {src}")
+
+    idx_map = {name: i for i, name in enumerate(header_cols)}
+    freq_col = None
+    local_f_scale = f_scale
+    for cand_name, sc in (
+        ("freq_hz", 1.0),
+        ("f_hz", 1.0),
+        ("freq_ghz", 1e9),
+        ("f_ghz", 1e9),
+        ("freq_mhz", 1e6),
+        ("freq", f_scale),
+        ("frequency", f_scale),
+    ):
+        if cand_name in idx_map:
+            freq_col = idx_map[cand_name]
+            local_f_scale = sc
+            break
+    if freq_col is None:
+        raise ValueError("Text .xnp missing frequency column (freq_hz / freq_ghz / freq).")
+
+    xs_coords: dict[tuple[int, int, str], int] = {}
+    xt_coords: dict[tuple[int, int, str], int] = {}
+    for name, ci in idx_map.items():
+        ms = _X_S_RE.match(name)
+        if ms:
+            xs_coords[(int(ms.group(1)) - 1, int(ms.group(2)) - 1, ms.group(3))] = ci
+        mt = _X_T_RE.match(name)
+        if mt:
+            xt_coords[(int(mt.group(1)) - 1, int(mt.group(2)) - 1, mt.group(3))] = ci
+    if not xs_coords:
+        raise ValueError("Text .xnp missing X_S columns (e.g. xs11_re, xs11_im, ...).")
+
+    n_ports = max(max(r, c) for r, c, _ in xs_coords) + 1
+    points = []
+    for row in data_rows:
+        x_s = [
+            [
+                complex(
+                    row[xs_coords[(r, c, "re")]] if (r, c, "re") in xs_coords else 0.0,
+                    row[xs_coords[(r, c, "im")]] if (r, c, "im") in xs_coords else 0.0,
+                )
+                for c in range(n_ports)
+            ]
+            for r in range(n_ports)
+        ]
+        x_t = None
+        if xt_coords:
+            x_t = [
+                [
+                    complex(
+                        row[xt_coords[(r, c, "re")]] if (r, c, "re") in xt_coords else 0.0,
+                        row[xt_coords[(r, c, "im")]] if (r, c, "im") in xt_coords else 0.0,
+                    )
+                    for c in range(n_ports)
+                ]
+                for r in range(n_ports)
+            ]
+        rec = {
+            "freq_hz": row[freq_col] * local_f_scale,
+            "pin_dbm": row[idx_map["pin_dbm"]] if "pin_dbm" in idx_map else None,
+            "x_s": x_s,
+            "x_t": x_t,
+        }
+        for opt_k in ("pout_dbm", "pdc_w", "pdiss_w", "pae_pct", "drain_eff_pct", "imd3_dbc"):
+            if opt_k in idx_map:
+                rec[opt_k] = row[idx_map[opt_k]]
+        points.append(rec)
+
+    return {
+        "format": "xnp_text",
+        "source_path": str(src),
+        "z0_ohm": z0_val,
+        "points": points,
+    }
+
+
+def _extract_lp_state(
+    raw_map: dict[str, Any],
+    z0_ohm: float,
+    f_scale: float,
+    idx: int,
+) -> dict[str, Any]:
+    norm = {_norm_key(str(k)): v for k, v in raw_map.items()}
+    state: dict[str, Any] = {}
+
+    if "freq_hz" in norm and norm["freq_hz"] is not None:
+        state["freq_hz"] = _parse_float(norm["freq_hz"], f"state[{idx}].freq_hz")
+    elif "freq_ghz" in norm and norm["freq_ghz"] is not None:
+        state["freq_hz"] = _parse_float(norm["freq_ghz"], f"state[{idx}].freq_ghz") * 1e9
+    elif "freq_mhz" in norm and norm["freq_mhz"] is not None:
+        state["freq_hz"] = _parse_float(norm["freq_mhz"], f"state[{idx}].freq_mhz") * 1e6
+    elif "freq" in norm and norm["freq"] is not None:
+        state["freq_hz"] = _parse_float(norm["freq"], f"state[{idx}].freq") * f_scale
+    else:
+        state["freq_hz"] = None
+
+    # Load termination: Gamma_L directly or Z_L -> Gamma_L.
+    gamma_l: complex | None = None
+    re_k = next((k for k in ("gamma_l_re", "re_gamma_l", "gammal_re") if k in norm), None)
+    im_k = next((k for k in ("gamma_l_im", "im_gamma_l", "gammal_im") if k in norm), None)
+    if re_k is not None and im_k is not None:
+        gamma_l = complex(
+            _parse_float(norm[re_k], f"state[{idx}].{re_k}"),
+            _parse_float(norm[im_k], f"state[{idx}].{im_k}"),
+        )
+    elif "gamma_l_mag" in norm and any(
+        k in norm for k in ("gamma_l_phase_deg", "gamma_l_ang", "gamma_l_ang_deg")
+    ):
+        ang_k = next(
+            k for k in ("gamma_l_phase_deg", "gamma_l_ang", "gamma_l_ang_deg") if k in norm
+        )
+        mag = _parse_float(norm["gamma_l_mag"], f"state[{idx}].gamma_l_mag")
+        ang = math.radians(_parse_float(norm[ang_k], f"state[{idx}].{ang_k}"))
+        gamma_l = complex(mag * math.cos(ang), mag * math.sin(ang))
+    elif "gamma_l" in norm and norm["gamma_l"] is not None:
+        gamma_l = _parse_complex_pair(norm["gamma_l"])
+    elif any(k in norm for k in ("zl_re", "r_l", "rl")) and any(
+        k in norm for k in ("zl_im", "x_l", "xl")
+    ):
+        rk = next(k for k in ("zl_re", "r_l", "rl") if k in norm)
+        xk = next(k for k in ("zl_im", "x_l", "xl") if k in norm)
+        z_l = complex(
+            _parse_float(norm[rk], f"state[{idx}].{rk}"),
+            _parse_float(norm[xk], f"state[{idx}].{xk}"),
+        )
+        denom = z_l + z0_ohm
+        gamma_l = (
+            complex(float("inf"), 0.0) if abs(denom) < 1e-15 else (z_l - z0_ohm) / denom
+        )
+    if gamma_l is None:
+        raise ValueError(f"Load-Pull state[{idx}] missing Gamma_L or Z_L specification.")
+    state["gamma_l"] = gamma_l
+
+    if "pin_w" in norm and norm["pin_w"] is not None:
+        state["pin_w"] = _parse_float(norm["pin_w"], f"state[{idx}].pin_w")
+        state["pin_dbm"] = _w_to_dbm(state["pin_w"])
+    elif "pin_dbm" in norm and norm["pin_dbm"] is not None:
+        state["pin_dbm"] = _parse_float(norm["pin_dbm"], f"state[{idx}].pin_dbm")
+        state["pin_w"] = _dbm_to_w(state["pin_dbm"])
+    else:
+        state["pin_w"] = None
+        state["pin_dbm"] = None
+
+    if "pout_w" in norm and norm["pout_w"] is not None:
+        state["pout_w"] = _parse_float(norm["pout_w"], f"state[{idx}].pout_w")
+        state["pout_dbm"] = _w_to_dbm(state["pout_w"])
+    elif "pout_dbm" in norm and norm["pout_dbm"] is not None:
+        state["pout_dbm"] = _parse_float(norm["pout_dbm"], f"state[{idx}].pout_dbm")
+        state["pout_w"] = _dbm_to_w(state["pout_dbm"])
+    else:
+        state["pout_w"] = None
+        state["pout_dbm"] = None
+
+    if "pdc_w" in norm and norm["pdc_w"] is not None:
+        state["pdc_w"] = _parse_float(norm["pdc_w"], f"state[{idx}].pdc_w")
+    elif "pdc_mw" in norm and norm["pdc_mw"] is not None:
+        state["pdc_w"] = _parse_float(norm["pdc_mw"], f"state[{idx}].pdc_mw") * 1e-3
+    elif "vdc" in norm and "idc" in norm:
+        state["pdc_w"] = _parse_float(norm["vdc"], f"state[{idx}].vdc") * _parse_float(
+            norm["idc"], f"state[{idx}].idc"
+        )
+    else:
+        state["pdc_w"] = None
+
+    if "pdiss_w" in norm and norm["pdiss_w"] is not None:
+        state["pdiss_w"] = _parse_float(norm["pdiss_w"], f"state[{idx}].pdiss_w")
+    elif (
+        state["pdc_w"] is not None
+        and state["pin_w"] is not None
+        and state["pout_w"] is not None
+    ):
+        state["pdiss_w"] = state["pdc_w"] + state["pin_w"] - state["pout_w"]
+    else:
+        state["pdiss_w"] = None
+
+    if "pae_pct" in norm and norm["pae_pct"] is not None:
+        state["pae_pct"] = _parse_float(norm["pae_pct"], f"state[{idx}].pae_pct")
+    elif "pae_frac" in norm and norm["pae_frac"] is not None:
+        state["pae_pct"] = _parse_float(norm["pae_frac"], f"state[{idx}].pae_frac") * 100.0
+    elif "pae" in norm and norm["pae"] is not None:
+        state["pae_pct"] = _parse_float(norm["pae"], f"state[{idx}].pae")
+    else:
+        state["pae_pct"] = None
+
+    if "drain_eff_pct" in norm and norm["drain_eff_pct"] is not None:
+        state["drain_eff_pct"] = _parse_float(
+            norm["drain_eff_pct"], f"state[{idx}].drain_eff_pct"
+        )
+    elif "de_pct" in norm and norm["de_pct"] is not None:
+        state["drain_eff_pct"] = _parse_float(norm["de_pct"], f"state[{idx}].de_pct")
+    else:
+        state["drain_eff_pct"] = None
+
+    if "gain_db" in norm and norm["gain_db"] is not None:
+        state["gain_db"] = _parse_float(norm["gain_db"], f"state[{idx}].gain_db")
+    elif state["pout_dbm"] is not None and state["pin_dbm"] is not None:
+        state["gain_db"] = state["pout_dbm"] - state["pin_dbm"]
+    else:
+        state["gain_db"] = None
+
+    if "imd3_dbc" in norm and norm["imd3_dbc"] is not None:
+        state["imd3_dbc"] = _parse_float(norm["imd3_dbc"], f"state[{idx}].imd3_dbc")
+    else:
+        state["imd3_dbc"] = None
+
+    if state["pout_w"] is None and state["pae_pct"] is None and state["gain_db"] is None:
+        raise ValueError(
+            f"Load-Pull state[{idx}] missing power/efficiency columns (pout/pae/gain)."
+        )
+    return state
+
+
+def parse_load_pull_file(path: str | Path, *, z0_ohm: float = 50.0) -> dict[str, Any]:
+    """Parse a raw Load-Pull dataset (.json, .csv, .tsv, .lp, .txt) read-only."""
+    src = Path(path)
+    if not src.is_file():
+        raise ValueError(f"Load-Pull file not found: {src}")
+    text = src.read_text(encoding="utf-8", errors="replace")
+    stripped = text.strip()
+    if not stripped:
+        raise ValueError(f"Load-Pull file is empty: {src}")
+
+    if stripped.startswith("{") or stripped.startswith("["):
+        try:
+            doc = json.loads(stripped)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Invalid JSON in Load-Pull file {src}: {exc}") from exc
+        if isinstance(doc, list):
+            raw_states = doc
+            local_z0 = z0_ohm
+        elif isinstance(doc, dict):
+            local_z0 = _parse_float(doc.get("z0_ohm", z0_ohm), "z0_ohm")
+            states_val = doc.get("states")
+            if not isinstance(states_val, list):
+                raise ValueError("JSON Load-Pull object must contain a 'states' list.")
+            raw_states = states_val
+        else:
+            raise ValueError("JSON Load-Pull root must be a list or object.")
+        if not raw_states:
+            raise ValueError("Load-Pull dataset contains zero states.")
+        states = [
+            _extract_lp_state(s, local_z0, 1.0, i)
+            for i, s in enumerate(raw_states)
+            if isinstance(s, dict)
+        ]
+        if len(states) != len(raw_states):
+            raise ValueError("Every entry in Load-Pull 'states' must be an object.")
+        return {
+            "format": "load_pull_json",
+            "source_path": str(src),
+            "z0_ohm": local_z0,
+            "states": states,
+        }
+
+    # Text CSV / TSV / whitespace-delimited .lp
+    f_scale = 1.0
+    local_z0 = z0_ohm
+    body_lines: list[str] = []
+    for raw_line in text.splitlines():
+        clean = raw_line.split("!", 1)[0].strip()
+        if not clean:
+            continue
+        if clean.startswith("#"):
+            toks = clean[1:].upper().split()
+            i = 0
+            while i < len(toks):
+                tok = toks[i]
+                if tok in _FREQ_SCALES:
+                    f_scale = _FREQ_SCALES[tok]
+                elif tok == "R" and i + 1 < len(toks):
+                    local_z0 = _parse_float(toks[i + 1], "option line R")
+                    i += 1
+                i += 1
+            continue
+        body_lines.append(clean)
+
+    if len(body_lines) < 2:
+        raise ValueError(f"Load-Pull table requires a header and >= 1 data row: {src}")
+
+    header_line = body_lines[0]
+    if "," in header_line:
+        reader = csv.DictReader(body_lines)
+        rows = list(reader)
+        if not rows or not reader.fieldnames:
+            raise ValueError(f"Load-Pull CSV has no data rows: {src}")
+        states = []
+        for idx, row in enumerate(rows):
+            if None in row:
+                raise ValueError(f"Load-Pull CSV row {idx + 1} has extra columns.")
+            states.append(_extract_lp_state(dict(row), local_z0, f_scale, idx))
+    elif "\t" in header_line:
+        reader = csv.DictReader(body_lines, delimiter="\t")
+        rows = list(reader)
+        if not rows or not reader.fieldnames:
+            raise ValueError(f"Load-Pull TSV has no data rows: {src}")
+        states = []
+        for idx, row in enumerate(rows):
+            if None in row:
+                raise ValueError(f"Load-Pull TSV row {idx + 1} has extra columns.")
+            states.append(_extract_lp_state(dict(row), local_z0, f_scale, idx))
+    else:
+        hdr = header_line.split()
+        states = []
+        for idx, data_line in enumerate(body_lines[1:]):
+            parts = data_line.split()
+            if len(parts) != len(hdr):
+                raise ValueError(
+                    f"Load-Pull row {idx + 1}: got {len(parts)} columns, expected {len(hdr)}."
+                )
+            states.append(
+                _extract_lp_state(dict(zip(hdr, parts, strict=True)), local_z0, f_scale, idx)
+            )
+
+    return {
+        "format": "load_pull_table",
+        "source_path": str(src),
+        "z0_ohm": local_z0,
+        "states": states,
+    }
+
+
+def _check_power_point(
+    rec: dict[str, Any],
+    idx: int,
+    energy_tol_w: float,
+    hard_violations: list[str],
+) -> None:
+    p_in = rec.get("pin_w")
+    if p_in is None and rec.get("pin_dbm") is not None:
+        p_in = _dbm_to_w(float(rec["pin_dbm"]))
+    p_out = rec.get("pout_w")
+    if p_out is None and rec.get("pout_dbm") is not None:
+        p_out = _dbm_to_w(float(rec["pout_dbm"]))
+    p_dc = rec.get("pdc_w")
+    p_diss = rec.get("pdiss_w")
+    if p_diss is None and p_dc is not None and p_in is not None and p_out is not None:
+        p_diss = p_dc + p_in - p_out
+    pae = rec.get("pae_pct")
+    de = rec.get("drain_eff_pct")
+
+    for name, val in (
+        ("pin_w", p_in),
+        ("pout_w", p_out),
+        ("pdc_w", p_dc),
+        ("pdiss_w", p_diss),
+        ("pae_pct", pae),
+        ("drain_eff_pct", de),
+    ):
+        if val is not None and not math.isfinite(float(val)):
+            hard_violations.append(f"state[{idx}]: non-finite {name}")
+            return
+
+    if (
+        p_in is not None
+        and p_out is not None
+        and p_dc is not None
+        and p_out > p_in + p_dc + energy_tol_w
+    ):
+        hard_violations.append(
+            f"state[{idx}]: energy conservation violation "
+            f"(Pout={p_out:.4g} W > Pin+Pdc={p_in + p_dc:.4g} W)"
+        )
+    if p_diss is not None and p_diss < -energy_tol_w:
+        hard_violations.append(
+            f"state[{idx}]: negative dissipation (Pdiss={p_diss:.4g} W < 0)"
+        )
+    if pae is not None and pae > 100.1:
+        hard_violations.append(f"state[{idx}]: impossible PAE={pae:.2f}% (> 100.1%)")
+    if pae is not None and de is not None and pae > de + 0.2:
+        hard_violations.append(
+            f"state[{idx}]: PAE={pae:.2f}% exceeds drain efficiency DE={de:.2f}%"
+        )
+    if (
+        pae is not None
+        and p_in is not None
+        and p_out is not None
+        and p_dc is not None
+        and p_dc > energy_tol_w
+    ):
+        pae_phys = 100.0 * (p_out - p_in) / p_dc
+        if abs(pae - pae_phys) > 1.5:
+            hard_violations.append(
+                f"state[{idx}]: reported PAE={pae:.2f}% contradicts physical "
+                f"100*(Pout-Pin)/Pdc={pae_phys:.2f}%"
+            )
+
+
+def _audit_xnp(
+    parsed: dict[str, Any],
+    *,
+    small_signal_s2p: str | Path | None,
+    z0_ohm: float,
+    rth_k_per_w: float | None,
+    t_amb_c: float,
+    tj_max_c: float | None,
+    energy_tol_w: float,
+    small_signal_tol: float,
+) -> dict[str, Any]:
+    points: list[dict[str, Any]] = parsed["points"]
+    hard_violations: list[str] = []
+    tier2_failures: list[str] = []
+    max_pdiss_w: float | None = None
+
+    for idx, pt in enumerate(points):
+        f_hz = float(pt["freq_hz"])
+        if not math.isfinite(f_hz) or f_hz < 0.0:
+            hard_violations.append(f"point[{idx}]: invalid freq_hz={f_hz!r}")
+        if pt.get("pin_dbm") is not None and not math.isfinite(float(pt["pin_dbm"])):
+            hard_violations.append(f"point[{idx}]: non-finite pin_dbm")
+        xs = np.asarray(pt["x_s"], dtype=np.complex128)
+        if not np.all(np.isfinite(xs)):
+            hard_violations.append(f"point[{idx}]: non-finite X^(S) matrix")
+        if pt.get("x_t") is not None:
+            xt = np.asarray(pt["x_t"], dtype=np.complex128)
+            if not np.all(np.isfinite(xt)):
+                hard_violations.append(f"point[{idx}]: non-finite X^(T) matrix")
+        _check_power_point(pt, idx, energy_tol_w, hard_violations)
+        pdiss = pt.get("pdiss_w")
+        if pdiss is None and pt.get("pdc_w") is not None and pt.get("pout_dbm") is not None:
+            pin_w = _dbm_to_w(float(pt["pin_dbm"])) if pt.get("pin_dbm") is not None else 0.0
+            pdiss = float(pt["pdc_w"]) + pin_w - _dbm_to_w(float(pt["pout_dbm"]))
+        if pdiss is not None and math.isfinite(float(pdiss)):
+            max_pdiss_w = (
+                float(pdiss) if max_pdiss_w is None else max(max_pdiss_w, float(pdiss))
+            )
+
+    # Identify lowest-drive operating points for X^(T)/X^(S) & .s2p correspondence.
+    has_pin = all(
+        pt.get("pin_dbm") is not None and math.isfinite(float(pt["pin_dbm"]))
+        for pt in points
+    )
+    if has_pin:
+        min_pin = min(float(pt["pin_dbm"]) for pt in points)
+        low_pts = [pt for pt in points if abs(float(pt["pin_dbm"]) - min_pin) <= 1e-6]
+    else:
+        min_pin = None
+        low_pts = points
+
+    max_xt_ratio: float | None = None
+    for pt in low_pts:
+        if pt.get("x_t") is None:
+            continue
+        xs = np.asarray(pt["x_s"], dtype=np.complex128)
+        xt = np.asarray(pt["x_t"], dtype=np.complex128)
+        if not (np.all(np.isfinite(xs)) and np.all(np.isfinite(xt))):
+            continue
+        xs_norm = max(float(np.linalg.norm(xs)), 1e-12)
+        ratio = float(np.linalg.norm(xt)) / xs_norm
+        max_xt_ratio = ratio if max_xt_ratio is None else max(max_xt_ratio, ratio)
+    if max_xt_ratio is not None and max_xt_ratio > 0.15:
+        tier2_failures.append(
+            f"low-drive conjugate term |X^(T)|/|X^(S)|={max_xt_ratio:.4f} > 0.15"
+        )
+
+    s2p_max_err: float | None = None
+    if small_signal_s2p is not None:
+        try:
+            ref_net = load_touchstone(Path(small_signal_s2p))
+            ref_ren = renormalize_network(ref_net, z_ref=z0_ohm)
+        except (TouchstoneLoadError, OSError, ValueError) as exc:
+            raise ValueError(f"Failed to load small_signal_s2p: {exc}") from exc
+        if not ref_ren.is_finite:
+            raise ValueError("Reference small_signal_s2p contains non-finite S-parameters.")
+        ref_f = ref_ren.freq_hz
+        ref_s = ref_ren.s
+        max_err = 0.0
+        compared = 0
+        for pt in low_pts:
+            xs = np.asarray(pt["x_s"], dtype=np.complex128)
+            if xs.shape != (ref_ren.n_ports, ref_ren.n_ports):
+                raise ValueError(
+                    f"X^(S) shape {xs.shape} does not match reference .s2p "
+                    f"({ref_ren.n_ports}, {ref_ren.n_ports})."
+                )
+            f_hz = float(pt["freq_hz"])
+            if not math.isfinite(f_hz):
+                continue
+            if f_hz < float(ref_f[0]) - 1e-6 or f_hz > float(ref_f[-1]) + 1e-6:
+                continue
+            # Linear real/imag interpolation on reference S(f).
+            s_ref_pt = np.empty_like(xs)
+            for r in range(ref_ren.n_ports):
+                for c in range(ref_ren.n_ports):
+                    s_ref_pt[r, c] = complex(
+                        float(np.interp(f_hz, ref_f, ref_s[:, r, c].real)),
+                        float(np.interp(f_hz, ref_f, ref_s[:, r, c].imag)),
+                    )
+            err = float(np.max(np.abs(xs - s_ref_pt)))
+            max_err = max(max_err, err)
+            compared += 1
+        if compared == 0:
+            tier2_failures.append(
+                "no overlapping frequencies between low-drive .xnp points and small_signal_s2p"
+            )
+        else:
+            s2p_max_err = max_err
+            if s2p_max_err > small_signal_tol:
+                tier2_failures.append(
+                    f"low-drive X^(S) vs .s2p max |Delta S|={s2p_max_err:.5f} > "
+                    f"{small_signal_tol:.5f}"
+                )
+
+    tj_est_c: float | None = None
+    if rth_k_per_w is not None and max_pdiss_w is not None:
+        tj_est_c = t_amb_c + rth_k_per_w * max_pdiss_w
+        if tj_max_c is not None and tj_est_c > tj_max_c:
+            tier2_failures.append(
+                f"thermal SOA exceeded: Tj_est={tj_est_c:.2f} C > Tj_max={tj_max_c:.2f} C"
+            )
+
+    opt_pae = _max_opt(points, "pae_pct")
+    opt_pout = _max_opt(points, "pout_dbm")
+    opt_imd3 = _min_opt(points, "imd3_dbc")
+    gains = [
+        float(pt["pout_dbm"]) - float(pt["pin_dbm"])
+        for pt in points
+        if pt.get("pout_dbm") is not None
+        and pt.get("pin_dbm") is not None
+        and math.isfinite(float(pt["pout_dbm"]))
+        and math.isfinite(float(pt["pin_dbm"]))
+    ]
+    opt_gain = max(gains) if gains else None
+
+    if hard_violations:
+        status = "HARD_VIOLATION"
+        exit_code = 2
+    elif tier2_failures:
+        status = "FAIL"
+        exit_code = 1
+    else:
+        status = "PASS"
+        exit_code = 0
+
+    return {
+        "source_format": parsed["format"],
+        "source_path": parsed["source_path"],
+        "status": status,
+        "exit_code": exit_code,
+        "n_states": len(points),
+        "lowest_drive_dbm": _finite_or_none(min_pin, 4),
+        "small_signal_max_delta_s": _finite_or_none(s2p_max_err, 6),
+        "low_drive_xt_over_xs": _finite_or_none(max_xt_ratio, 6),
+        "opt_pae": _finite_or_none(opt_pae, 4),
+        "opt_pout_dbm": _finite_or_none(opt_pout, 4),
+        "opt_gain_db": _finite_or_none(opt_gain, 4),
+        "opt_imd3_dbc": _finite_or_none(opt_imd3, 4),
+        "thermal_summary": {
+            "max_pdiss_w": _finite_or_none(max_pdiss_w, 6),
+            "rth_k_per_w": _finite_or_none(rth_k_per_w, 4),
+            "t_amb_c": _finite_or_none(t_amb_c, 2),
+            "tj_max_c": _finite_or_none(tj_max_c, 2),
+            "tj_est_c": _finite_or_none(tj_est_c, 2),
+        },
+        "hard_violations": hard_violations,
+        "tier2_failures": tier2_failures,
+        "passivity_enforced_silently": False,
+    }
+
+
+def _max_opt(items: list[dict[str, Any]], key: str) -> float | None:
+    vals = [
+        float(it[key])
+        for it in items
+        if it.get(key) is not None and math.isfinite(float(it[key]))
+    ]
+    return max(vals) if vals else None
+
+
+def _min_opt(items: list[dict[str, Any]], key: str) -> float | None:
+    vals = [
+        float(it[key])
+        for it in items
+        if it.get(key) is not None and math.isfinite(float(it[key]))
+    ]
+    return min(vals) if vals else None
+
+
+def _audit_load_pull(
+    parsed: dict[str, Any],
+    *,
+    rth_k_per_w: float | None,
+    t_amb_c: float,
+    tj_max_c: float | None,
+    energy_tol_w: float,
+) -> dict[str, Any]:
+    states: list[dict[str, Any]] = parsed["states"]
+    hard_violations: list[str] = []
+    tier2_failures: list[str] = []
+    max_gamma_mag = 0.0
+    max_pdiss_w: float | None = None
+
+    for idx, st in enumerate(states):
+        g = complex(st["gamma_l"])
+        if not (math.isfinite(g.real) and math.isfinite(g.imag)):
+            hard_violations.append(f"state[{idx}]: non-finite Gamma_L")
+        else:
+            gm = abs(g)
+            max_gamma_mag = max(max_gamma_mag, gm)
+            if gm > 1.0 + 1e-4:
+                hard_violations.append(
+                    f"state[{idx}]: non-passive load termination |Gamma_L|={gm:.6f} > 1.0"
+                )
+        for fk in ("freq_hz", "pin_dbm", "pout_dbm", "gain_db", "imd3_dbc"):
+            fv = st.get(fk)
+            if fv is not None and not math.isfinite(float(fv)):
+                hard_violations.append(f"state[{idx}]: non-finite {fk}")
+        _check_power_point(st, idx, energy_tol_w, hard_violations)
+        pdiss = st.get("pdiss_w")
+        if pdiss is not None and math.isfinite(float(pdiss)):
+            max_pdiss_w = (
+                float(pdiss) if max_pdiss_w is None else max(max_pdiss_w, float(pdiss))
+            )
+
+    tj_est_c: float | None = None
+    if rth_k_per_w is not None and max_pdiss_w is not None:
+        tj_est_c = t_amb_c + rth_k_per_w * max_pdiss_w
+        if tj_max_c is not None and tj_est_c > tj_max_c:
+            tier2_failures.append(
+                f"thermal SOA exceeded: Tj_est={tj_est_c:.2f} C > Tj_max={tj_max_c:.2f} C"
+            )
+
+    if hard_violations:
+        status = "HARD_VIOLATION"
+        exit_code = 2
+    elif tier2_failures:
+        status = "FAIL"
+        exit_code = 1
+    else:
+        status = "PASS"
+        exit_code = 0
+
+    return {
+        "source_format": parsed["format"],
+        "source_path": parsed["source_path"],
+        "status": status,
+        "exit_code": exit_code,
+        "n_states": len(states),
+        "max_gamma_l_mag": _finite_or_none(max_gamma_mag, 6),
+        "opt_pae": _finite_or_none(_max_opt(states, "pae_pct"), 4),
+        "opt_pout_dbm": _finite_or_none(_max_opt(states, "pout_dbm"), 4),
+        "opt_gain_db": _finite_or_none(_max_opt(states, "gain_db"), 4),
+        "opt_imd3_dbc": _finite_or_none(_min_opt(states, "imd3_dbc"), 4),
+        "thermal_summary": {
+            "max_pdiss_w": _finite_or_none(max_pdiss_w, 6),
+            "rth_k_per_w": _finite_or_none(rth_k_per_w, 4),
+            "t_amb_c": _finite_or_none(t_amb_c, 2),
+            "tj_max_c": _finite_or_none(tj_max_c, 2),
+            "tj_est_c": _finite_or_none(tj_est_c, 2),
+        },
+        "hard_violations": hard_violations,
+        "tier2_failures": tier2_failures,
+        "passivity_enforced_silently": False,
+    }
+
+
+def audit_large_signal_file(
+    path: str | Path,
+    *,
+    small_signal_s2p: str | Path | None = None,
+    z0_ohm: float = 50.0,
+    rth_k_per_w: float | None = None,
+    t_amb_c: float = 25.0,
+    tj_max_c: float | None = None,
+    energy_tol_w: float = 1e-4,
+    small_signal_tol: float = 0.05,
+) -> dict[str, Any]:
+    """Dispatch and audit a raw .xnp or Load-Pull file strictly read-only."""
+    src = Path(path)
+    if not src.is_file():
+        raise ValueError(f"Large-signal file not found: {src}")
+    suffix = src.suffix.lower()
+    if suffix == ".xnp":
+        parsed = parse_xnp_file(src)
+        return _audit_xnp(
+            parsed,
+            small_signal_s2p=small_signal_s2p,
+            z0_ohm=z0_ohm,
+            rth_k_per_w=rth_k_per_w,
+            t_amb_c=t_amb_c,
+            tj_max_c=tj_max_c,
+            energy_tol_w=energy_tol_w,
+            small_signal_tol=small_signal_tol,
+        )
+    if suffix == ".json":
+        try:
+            doc = json.loads(src.read_text(encoding="utf-8", errors="replace"))
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Invalid JSON in {src}: {exc}") from exc
+        if isinstance(doc, dict) and "points" in doc and "states" not in doc:
+            parsed = parse_xnp_file(src)
+            return _audit_xnp(
+                parsed,
+                small_signal_s2p=small_signal_s2p,
+                z0_ohm=z0_ohm,
+                rth_k_per_w=rth_k_per_w,
+                t_amb_c=t_amb_c,
+                tj_max_c=tj_max_c,
+                energy_tol_w=energy_tol_w,
+                small_signal_tol=small_signal_tol,
+            )
+    parsed = parse_load_pull_file(src, z0_ohm=z0_ohm)
+    return _audit_load_pull(
+        parsed,
+        rth_k_per_w=rth_k_per_w,
+        t_amb_c=t_amb_c,
+        tj_max_c=tj_max_c,
+        energy_tol_w=energy_tol_w,
+    )

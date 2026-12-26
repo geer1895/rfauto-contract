@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -61,9 +62,11 @@ def compute_b1_factor(s: npt.NDArray[np.complex128]) -> npt.NDArray[np.float64]:
     return np.asarray(b1.real, dtype=np.float64)
 
 
-def _finite_float(val: float | complex) -> float | None:
+def _finite_float(val: float | complex | None, digits: int = 8) -> float | None:
+    if val is None:
+        return None
     fv = float(np.real(val))
-    return round(fv, 8) if math.isfinite(fv) else None
+    return round(fv, digits) if math.isfinite(fv) else None
 
 
 def _complex_pair(val: complex) -> list[float] | None:
@@ -554,3 +557,244 @@ class StabilityCirclesRule:
                 "origin_50ohm_unstable": origin_unstable,
             },
         )
+
+
+def compute_ndf_loop_stability(
+    freqs_hz: npt.NDArray[np.float64] | Sequence[float],
+    *,
+    return_ratios: npt.NDArray[np.complex128] | Sequence[Any] | None = None,
+    loop_matrices: npt.NDArray[np.complex128] | Sequence[Any] | None = None,
+    ndf: npt.NDArray[np.complex128] | Sequence[complex] | None = None,
+    min_ndf_dist: float | None = None,
+    min_gain_margin_db: float | None = None,
+    min_phase_margin_deg: float | None = None,
+    max_phase_step_deg: float = 120.0,
+    strict_asymptote: bool = False,
+) -> dict[str, Any]:
+    """Read-only Platzker/Nyquist Normalized Determinant Function (NDF) loop stability audit.
+
+    Evaluates exact Cauchy winding via wrapped adjacent phase deltas
+    ``arg(NDF[i+1] * conj(NDF[i]))`` (zero branch-cut artifacts), enforces an
+    undersampling ``OUT_OF_SCOPE`` guard when per-step phase exceeds
+    ``max_phase_step_deg``, and reports negative-real-axis gain margin and
+    ``|RR| = 1`` phase margin for single-loop inputs (``RR = NDF - 1``).
+    """
+    n_provided = sum(x is not None for x in (return_ratios, loop_matrices, ndf))
+    if n_provided != 1:
+        raise ValueError(
+            "Provide exactly one of 'return_ratios', 'loop_matrices', or 'ndf'."
+        )
+    if max_phase_step_deg <= 0.0 or not math.isfinite(max_phase_step_deg):
+        raise ValueError("max_phase_step_deg must be a finite positive number.")
+
+    freqs = np.asarray(freqs_hz, dtype=np.float64)
+    if freqs.ndim != 1 or freqs.size < 2:
+        raise ValueError("freqs_hz must be a 1D array with at least 2 points.")
+    if not np.all(np.isfinite(freqs)):
+        raise ValueError("freqs_hz contains non-finite values.")
+    if not np.all(np.diff(freqs) > 0.0):
+        raise ValueError("freqs_hz must be strictly ascending.")
+
+    single_loop_rr: npt.NDArray[np.complex128] | None = None
+    if ndf is not None:
+        ndf_arr = np.asarray(ndf, dtype=np.complex128)
+        if ndf_arr.ndim != 1 or ndf_arr.size != freqs.size:
+            raise ValueError("ndf must be a 1D complex array matching freqs_hz length.")
+        input_mode = "ndf"
+        n_loops = 1
+        single_loop_rr = ndf_arr - 1.0
+    elif return_ratios is not None:
+        rr_arr = np.asarray(return_ratios, dtype=np.complex128)
+        if rr_arr.ndim == 1:
+            if rr_arr.size != freqs.size:
+                raise ValueError("1D return_ratios length must match freqs_hz.")
+            ndf_arr = 1.0 + rr_arr
+            single_loop_rr = rr_arr
+            input_mode = "single_loop_rr"
+            n_loops = 1
+        elif rr_arr.ndim == 2:
+            if rr_arr.shape[0] != freqs.size or rr_arr.shape[1] < 1:
+                raise ValueError("2D return_ratios must have shape (n_freqs, n_stages).")
+            ndf_arr = np.prod(1.0 + rr_arr, axis=1)
+            input_mode = "multistage_rr"
+            n_loops = int(rr_arr.shape[1])
+            if n_loops == 1:
+                single_loop_rr = rr_arr[:, 0]
+        else:
+            raise ValueError("return_ratios must be 1D (F,) or 2D (F, M).")
+    else:
+        assert loop_matrices is not None
+        lm = np.asarray(loop_matrices, dtype=np.complex128)
+        if lm.ndim != 3 or lm.shape[0] != freqs.size or lm.shape[1] != lm.shape[2]:
+            raise ValueError("loop_matrices must have shape (n_freqs, M, M).")
+        if lm.shape[1] < 1:
+            raise ValueError("loop_matrices must have M >= 1.")
+        eye_m = np.eye(lm.shape[1], dtype=np.complex128)
+        ndf_arr = np.linalg.det(eye_m[None, :, :] + lm)
+        input_mode = "loop_matrix"
+        n_loops = int(lm.shape[1])
+        if n_loops == 1:
+            single_loop_rr = lm[:, 0, 0]
+
+    if not np.all(np.isfinite(ndf_arr)):
+        raise ValueError("NDF contains non-finite values.")
+
+    dists = np.abs(ndf_arr)
+    worst_idx = int(np.argmin(dists))
+    min_dist = float(dists[worst_idx])
+    worst_freq = float(freqs[worst_idx])
+    origin_zero_crossing = bool(min_dist <= 1e-6)
+
+    # Exact adjacent phase deltas avoiding branch cuts.
+    dphi = np.angle(ndf_arr[1:] * np.conj(ndf_arr[:-1]))
+    max_step_deg = float(np.max(np.abs(np.degrees(dphi)))) if dphi.size else 0.0
+    total_phase_rad = float(np.sum(dphi))
+    net_phase_deg = float(math.degrees(total_phase_rad))
+
+    # Full conjugate-symmetric contour [-inf, +inf]: CW encirclements = -dphi_pos / pi.
+    cw_float = -total_phase_rad / math.pi
+    asymptote_high_dist = float(abs(ndf_arr[-1] - 1.0))
+    low_imag_ratio = float(abs(ndf_arr[0].imag) / max(abs(ndf_arr[0]), 1.0))
+    open_contour = bool(asymptote_high_dist > 0.25 or low_imag_ratio > 0.25)
+
+    # Single-loop gain & phase margins on RR(f).
+    gain_margin_db: float | None = None
+    phase_margin_deg: float | None = None
+    if single_loop_rr is not None:
+        gm_candidates: list[float] = []
+        pm_candidates: list[float] = []
+        rr = single_loop_rr
+        for i in range(rr.size - 1):
+            r0, r1 = rr[i], rr[i + 1]
+            # Negative real-axis crossing for Gain Margin.
+            if (r0.imag == 0.0 and r0.real < 0.0) or (r0.imag * r1.imag < 0.0):
+                if r0.imag == 0.0 and r0.real < 0.0:
+                    rc = r0
+                else:
+                    t = -r0.imag / (r1.imag - r0.imag)
+                    rc = r0 + t * (r1 - r0)
+                if rc.real < -1e-12:
+                    gm_candidates.append(-20.0 * math.log10(abs(rc.real)))
+            # Unit-circle crossing |RR| == 1 for Phase Margin.
+            m0, m1 = abs(r0) - 1.0, abs(r1) - 1.0
+            if m0 == 0.0 or m0 * m1 < 0.0:
+                if m0 == 0.0:
+                    rc = r0
+                else:
+                    t = -m0 / (m1 - m0)
+                    rc = r0 + t * (r1 - r0)
+                # Signed distance to -1 (deg): 0 at -1, +60 at -120 deg, -20 at -200 deg.
+                pm_candidates.append(math.degrees(math.atan2((-rc).imag, (-rc).real)))
+        if gm_candidates:
+            gain_margin_db = min(gm_candidates)
+        if pm_candidates:
+            phase_margin_deg = min(pm_candidates)
+
+    if max_step_deg > max_phase_step_deg and not origin_zero_crossing:
+        return {
+            "status": "OUT_OF_SCOPE",
+            "exit_code": 0,
+            "input_mode": input_mode,
+            "n_freqs": int(freqs.size),
+            "n_loops": n_loops,
+            "origin_zero_crossing": origin_zero_crossing,
+            "undersampled": True,
+            "max_phase_step_deg": _finite_float(max_step_deg, 4),
+            "min_ndf_dist": _finite_float(min_dist, 6),
+            "worst_freq_hz": worst_freq,
+            "net_phase_change_deg": _finite_float(net_phase_deg, 4),
+            "cw_encirclements_float": _finite_float(cw_float, 4),
+            "rhp_poles_estimated": None,
+            "open_contour": open_contour,
+            "asymptote_high_dist": _finite_float(asymptote_high_dist, 6),
+            "gain_margin_db": _finite_float(gain_margin_db, 4),
+            "phase_margin_deg": _finite_float(phase_margin_deg, 4),
+            "hard_violations": [],
+            "tier2_failures": [],
+            "message": (
+                f"Abstained: max adjacent NDF phase step {max_step_deg:.1f} deg exceeds "
+                f"{max_phase_step_deg:.1f} deg; refine frequency grid to certify winding number."
+            ),
+            "passivity_enforced_silently": False,
+        }
+
+    # Estimate RHP closed-loop poles (assuming open-loop stable internal stages: Z = N_cw).
+    if not open_contour or (abs(cw_float - round(cw_float)) <= 0.35 and cw_float >= 0.8):
+        rhp_poles_est = max(0, int(round(cw_float)))
+    else:
+        rhp_poles_est = 0
+
+    hard_violations: list[str] = []
+    tier2_failures: list[str] = []
+
+    if origin_zero_crossing:
+        hard_violations.append(
+            f"NDF touches/crosses origin (min|NDF|={min_dist:.3e} at {worst_freq/1e9:.4g} GHz)"
+        )
+    if rhp_poles_est >= 1:
+        hard_violations.append(
+            f"Cauchy winding indicates {rhp_poles_est} clockwise encirclement(s) "
+            f"(RHP closed-loop poles, net_phase={net_phase_deg:.1f} deg)"
+        )
+
+    if min_ndf_dist is not None and min_dist < min_ndf_dist:
+        tier2_failures.append(
+            f"min|NDF|={min_dist:.4f} < required min_ndf_dist={min_ndf_dist:.4f}"
+        )
+    if (
+        min_gain_margin_db is not None
+        and gain_margin_db is not None
+        and gain_margin_db < min_gain_margin_db
+    ):
+        tier2_failures.append(
+            f"gain_margin={gain_margin_db:.2f} dB < required {min_gain_margin_db:.2f} dB"
+        )
+    if (
+        min_phase_margin_deg is not None
+        and phase_margin_deg is not None
+        and phase_margin_deg < min_phase_margin_deg
+    ):
+        tier2_failures.append(
+            f"phase_margin={phase_margin_deg:.2f} deg < required {min_phase_margin_deg:.2f} deg"
+        )
+    if strict_asymptote and open_contour:
+        tier2_failures.append(
+            f"open Nyquist contour (|NDF(f_max)-1|={asymptote_high_dist:.3f}, "
+            f"low_imag_ratio={low_imag_ratio:.3f})"
+        )
+
+    if hard_violations:
+        status = "HARD_VIOLATION"
+        exit_code = 2
+    elif tier2_failures:
+        status = "FAIL"
+        exit_code = 1
+    elif open_contour:
+        status = "WARN"
+        exit_code = 0
+    else:
+        status = "PASS"
+        exit_code = 0
+
+    return {
+        "status": status,
+        "exit_code": exit_code,
+        "input_mode": input_mode,
+        "n_freqs": int(freqs.size),
+        "n_loops": n_loops,
+        "origin_zero_crossing": origin_zero_crossing,
+        "undersampled": False,
+        "max_phase_step_deg": _finite_float(max_step_deg, 4),
+        "min_ndf_dist": _finite_float(min_dist, 6),
+        "worst_freq_hz": worst_freq,
+        "net_phase_change_deg": _finite_float(net_phase_deg, 4),
+        "cw_encirclements_float": _finite_float(cw_float, 4),
+        "rhp_poles_estimated": rhp_poles_est,
+        "open_contour": open_contour,
+        "asymptote_high_dist": _finite_float(asymptote_high_dist, 6),
+        "gain_margin_db": _finite_float(gain_margin_db, 4),
+        "phase_margin_deg": _finite_float(phase_margin_deg, 4),
+        "hard_violations": hard_violations,
+        "tier2_failures": tier2_failures,
+        "passivity_enforced_silently": False,
+    }

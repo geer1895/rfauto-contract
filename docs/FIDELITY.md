@@ -79,4 +79,7 @@
 | `checks.pdn_signoff` | `AXIOM_VERIFIED` | `Tier 1/2` | 真实 1/2 端口无源 PDN Touchstone 文件 | 宽带目标阻抗与反谐振峰核验；非无源硬返 `exit_code == 2` |
 | `checks.uncertainty` | `CONDITIONAL_THEOREM` | `Tier 2` | 确定性种子与完整误差分量 | GUM JCGM 100/101/102 复数 MC、EURAMET cg-12、OTA 与联合角点良率 |
 | `services.feasibility` | `AXIOM_VERIFIED` | `Derived` | 4 条耦合经典极限 | `linprog` 求解最大内接 Chebyshev 球（`bode_fano_canonical`、`chu_harrington`、`cohn_filter_loss`、`friis_noise`） |
+| `bounds.array_scan` | `AXIOM_VERIFIED` | `Tier 1/2` | 无源 N 端口阵列 `.sNp` 与单元坐标 | 计算有源反射系数 ARC、扫描角 TARC、盲点及逆功率风险；不含互耦辐射方向图畸变 |
+| `bounds.ndf_loop_stability` | `AXIOM_VERIFIED` | `Tier 1/2` | 单调递增频点与开环返回比/环路矩阵/NDF | 分支割线无关 Cauchy 绕数 + 欠采样 `OUT_OF_SCOPE`；假设开环内部极点稳定（`P = 0`） |
+| `checks.large_signal_forensics` | `AXIOM_VERIFIED` | `Tier 1/2` | 只读 `.xnp` 或 Load-Pull（`.lp`/`.csv`/`.tsv`/`.json`） | 能量守恒、`PAE`/漏极效率、`\|Gamma_L\| <= 1`、小信号 `X^(S)` 与热结温 SOA；不拟合非线性模型 |
 | `services.self_test` (6 Controls) | `AXIOM_VERIFIED` | `Gate` | 无需外部样本 | 覆盖无源虚增、反对称非互易、合法直通、三端口幻想、隐蔽陷波与因果 RC |

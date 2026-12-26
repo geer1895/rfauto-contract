@@ -1798,6 +1798,143 @@ def array_scan_cmd(
         raise typer.Exit(code=int(res["exit_code"]))
 
 
+@app.command("ndf-stability")
+def ndf_stability_cmd(
+    input_json: Annotated[
+        Path,
+        typer.Argument(
+            help=(
+                "JSON file with 'freqs_hz' and one of 'return_ratios', "
+                "'loop_matrices', or 'ndf' (complex entries as [re, im] or {'re','im'})."
+            )
+        ),
+    ],
+    min_ndf_dist: Annotated[
+        float | None, typer.Option("--min-ndf-dist", help="Minimum allowed |NDF(f)| distance.")
+    ] = None,
+    min_gain_margin_db: Annotated[
+        float | None, typer.Option("--min-gm-db", help="Minimum gain margin (dB).")
+    ] = None,
+    min_phase_margin_deg: Annotated[
+        float | None, typer.Option("--min-pm-deg", help="Minimum phase margin (deg).")
+    ] = None,
+    max_phase_step_deg: Annotated[
+        float, typer.Option("--max-phase-step-deg", help="Undersampling phase-step guard (deg).")
+    ] = 120.0,
+    strict_asymptote: Annotated[
+        bool,
+        typer.Option("--strict-asymptote", help="Fail (exit 1) if high/low asymptote is open."),
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
+) -> None:
+    """Audit internal multi-stage loop stability via NDF / Cauchy winding (read-only)."""
+    from rfauto_contract.bounds.stability_circles import compute_ndf_loop_stability
+
+    def _to_complex_array(raw: Any) -> Any:
+        import numpy as np
+
+        if isinstance(raw, dict) and "re" in raw and "im" in raw:
+            return complex(float(raw["re"]), float(raw["im"]))
+        if isinstance(raw, list):
+            if (
+                len(raw) == 2
+                and all(isinstance(x, (int, float)) for x in raw)
+            ):
+                return complex(float(raw[0]), float(raw[1]))
+            return np.asarray([_to_complex_array(x) for x in raw], dtype=np.complex128)
+        return complex(float(raw), 0.0)
+
+    doc = _load_json_dict(input_json, "NDF stability input")
+    try:
+        if "freqs_hz" not in doc:
+            raise ValueError("Input JSON missing required 'freqs_hz' list.")
+        kw: dict[str, Any] = {
+            "min_ndf_dist": min_ndf_dist,
+            "min_gain_margin_db": min_gain_margin_db,
+            "min_phase_margin_deg": min_phase_margin_deg,
+            "max_phase_step_deg": max_phase_step_deg,
+            "strict_asymptote": strict_asymptote,
+        }
+        for key in ("return_ratios", "loop_matrices", "ndf"):
+            if key in doc and doc[key] is not None:
+                kw[key] = _to_complex_array(doc[key])
+        res = compute_ndf_loop_stability(doc["freqs_hz"], **kw)
+    except (ValueError, TypeError, KeyError) as exc:
+        typer.echo(f"NDF stability error: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
+
+    if as_json:
+        typer.echo(json.dumps(res, indent=2, allow_nan=False))
+    else:
+        typer.echo(
+            f"{res['status']}: mode={res['input_mode']}, min|NDF|={res['min_ndf_dist']}, "
+            f"RHP={res['rhp_poles_estimated']}, GM={res['gain_margin_db']} dB, "
+            f"PM={res['phase_margin_deg']} deg"
+        )
+    if int(res["exit_code"]) != 0:
+        raise typer.Exit(code=int(res["exit_code"]))
+
+
+@app.command("large-signal")
+def large_signal_cmd(
+    data_file: Annotated[
+        Path,
+        typer.Argument(help="Raw X-parameter (.xnp) or Load-Pull (.lp/.csv/.tsv/.json) file."),
+    ],
+    small_signal_s2p: Annotated[
+        Path | None,
+        typer.Option("--small-signal-s2p", help="Optional reference .s2p for X^(S) check."),
+    ] = None,
+    z0_ohm: Annotated[
+        float, typer.Option("--z0", help="Reference impedance in Ohm.")
+    ] = 50.0,
+    rth_k_per_w: Annotated[
+        float | None, typer.Option("--rth", help="Thermal resistance (K/W) for SOA check.")
+    ] = None,
+    t_amb_c: Annotated[
+        float, typer.Option("--t-amb", help="Ambient temperature (C).")
+    ] = 25.0,
+    tj_max_c: Annotated[
+        float | None, typer.Option("--tj-max", help="Max allowed junction temperature (C).")
+    ] = None,
+    energy_tol_w: Annotated[
+        float, typer.Option("--energy-tol-w", help="Energy balance tolerance (W).")
+    ] = 1e-4,
+    small_signal_tol: Annotated[
+        float, typer.Option("--small-signal-tol", help="Max allowed low-drive |X^(S)-S|.")
+    ] = 0.05,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
+) -> None:
+    """Audit raw X-parameter (.xnp) or Load-Pull datasets read-only."""
+    from rfauto_contract.checks.large_signal_forensics import audit_large_signal_file
+
+    try:
+        res = audit_large_signal_file(
+            data_file,
+            small_signal_s2p=small_signal_s2p,
+            z0_ohm=z0_ohm,
+            rth_k_per_w=rth_k_per_w,
+            t_amb_c=t_amb_c,
+            tj_max_c=tj_max_c,
+            energy_tol_w=energy_tol_w,
+            small_signal_tol=small_signal_tol,
+        )
+    except (ValueError, OSError) as exc:
+        typer.echo(f"Large-signal error: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
+
+    if as_json:
+        typer.echo(json.dumps(res, indent=2, allow_nan=False))
+    else:
+        typer.echo(
+            f"{res['status']}: format={res['source_format']}, states={res['n_states']}, "
+            f"opt_PAE={res['opt_pae']}, opt_Pout={res['opt_pout_dbm']} dBm, "
+            f"hard={len(res['hard_violations'])}, tier2={len(res['tier2_failures'])}"
+        )
+    if int(res["exit_code"]) != 0:
+        raise typer.Exit(code=int(res["exit_code"]))
+
+
 @app.command("cam-signoff")
 def cam_signoff_cmd(
     manifest: Annotated[
