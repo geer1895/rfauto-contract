@@ -28,6 +28,7 @@ Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Tou
 | PDN target impedance & anti-resonance signoff (`.s1p`/`.s2p`) | `rfauto-contract pdn pdn.s2p --vdd-v 1.0 --delta-i-max-a 10 --json` |
 | Manufacturing, IPC-D-356A LVS, RF-DFM & CAD/CAM equivalence signoff | `rfauto-contract cam-signoff <manifest.json> [--ipc356 test.d356] [--cad-snp cad.s2p --cam-snp cam.s2p] --json` |
 | Mixer spurious planning (interval arithmetic) | `rfauto-contract spurious --f-rf-min-ghz 2.4 --f-rf-max-ghz 2.5 --f-if-min-ghz 0.4 --f-if-max-ghz 0.45 --json` |
+| Phased-array Active Reflection Coefficient (ARC), TARC & scan-blindness check | `rfauto-contract array-scan <array.sNp> --positions <pos.json> --theta-max-deg 60 --json` |
 | Referee self-test (6 positive/negative physics controls) | `rfauto-contract self-test` |
 
 Other utilities: `rfauto-contract rules --json` (`40` bounds = `6` `.sNp` data-driven + `34` analytical pre-flight, `29` metrics), `rfauto-contract schema --kind contract|budget|cam --out schema.json`, `rfauto-contract lock <file.yaml>`, `rfauto-contract validate-suite benchmarks/suite_v1 --strict`, `rfauto-contract version`.

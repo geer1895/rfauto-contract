@@ -1715,6 +1715,89 @@ def trl_kit_cmd(
         raise typer.Exit(code=2 if res.tier == VerdictTier.HARD_VIOLATION else 1)
 
 
+@app.command("array-scan")
+def array_scan_cmd(
+    sparam: Annotated[
+        Path, typer.Argument(help="Multi-port Touchstone (.sNp) array S-parameters.")
+    ],
+    positions: Annotated[
+        str,
+        typer.Option(
+            "--positions",
+            help="Element (x,y) coordinates in meters: JSON file path or inline JSON [[x,y],...].",
+        ),
+    ],
+    theta_max_deg: Annotated[
+        float, typer.Option("--theta-max-deg", help="Max scan elevation angle (deg).")
+    ] = 60.0,
+    theta_step_deg: Annotated[
+        float, typer.Option("--theta-step-deg", help="Scan elevation step (deg).")
+    ] = 15.0,
+    phi_deg: Annotated[
+        str, typer.Option("--phi-deg", help="Comma-separated azimuth scan planes (deg).")
+    ] = "0,90",
+    blindness_gamma: Annotated[
+        float,
+        typer.Option("--blindness-gamma", help="Active |Gamma| scan-blindness threshold (0..1]."),
+    ] = 0.90,
+    max_active_gamma: Annotated[
+        float | None,
+        typer.Option("--max-active-gamma", help="Optional max allowed active |Gamma|."),
+    ] = None,
+    z_ref_ohm: Annotated[
+        float, typer.Option("--z-ref", help="Reference impedance in Ohm.")
+    ] = 50.0,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
+) -> None:
+    """Compute phased-array Active Reflection Coefficient (ARC), TARC & scan-blindness checks."""
+    from rfauto_contract.bounds.mimo_tarc_ecc import compute_phased_array_active_scan
+
+    try:
+        net = load_touchstone(sparam)
+        pos_path = Path(positions)
+        raw_pos = (
+            json.loads(pos_path.read_text(encoding="utf-8"))
+            if pos_path.is_file()
+            else json.loads(positions)
+        )
+        if not isinstance(raw_pos, list):
+            raise ValueError("positions must be a JSON list of [x_m, y_m] pairs.")
+        if theta_step_deg <= 0.0 or theta_max_deg < 0.0:
+            raise ValueError("theta_step_deg must be > 0 and theta_max_deg must be >= 0.")
+        phis = [float(tok.strip()) for tok in phi_deg.split(",") if tok.strip()]
+        if not phis:
+            raise ValueError("phi_deg must contain at least one azimuth angle.")
+        thetas: list[float] = []
+        cur = 0.0
+        while cur <= theta_max_deg + 1e-9:
+            thetas.append(round(cur, 6))
+            cur += theta_step_deg
+        angles = [(th, ph) for ph in phis for th in thetas]
+        res = compute_phased_array_active_scan(
+            net,
+            element_positions_m=raw_pos,
+            scan_angles_deg=angles,
+            blindness_gamma=blindness_gamma,
+            active_gamma_limit=max_active_gamma,
+            z_ref_ohm=z_ref_ohm,
+        )
+    except (TouchstoneLoadError, OSError, ValueError, json.JSONDecodeError) as exc:
+        typer.echo(f"Array scan error: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
+
+    if as_json:
+        typer.echo(json.dumps(res, indent=2, allow_nan=False))
+    else:
+        typer.echo(
+            f"{res['status']}: max |Gamma_active|={res['worst_active_gamma']:.4f} "
+            f"({res['worst_active_s11_db']:.2f} dB), max TARC={res['worst_tarc']:.4f}, "
+            f"blindness={res['scan_blindness_detected']}, "
+            f"reverse_power={res['reverse_power_hazard_detected']}"
+        )
+    if int(res["exit_code"]) != 0:
+        raise typer.Exit(code=int(res["exit_code"]))
+
+
 @app.command("cam-signoff")
 def cam_signoff_cmd(
     manifest: Annotated[

@@ -5,6 +5,7 @@ All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented
 ## [1.4.0] - 2026-12-25
 
 ### Added (`C-140CT-CAM-SIGNOFF`)
+- **Phased-Array Active Scan & Scan-Blindness Forensics (`bounds/mimo_tarc_ecc.py`, CLI `array-scan`)**: added pure-NumPy read-only `compute_phased_array_active_scan()` (per-element active reflection coefficient `Gamma_m(theta, phi)`, scan-angle TARC, blindness threshold, TR-module reverse-power hazard `|Gamma_m| > 1`), optional `B11` config integration, and `rfauto-contract array-scan --json` (exit `0/1/2/3`, JSON-safe finite output, zero change to rule/metric/MCP counts).
 - **Read-Only Manufacturing, LVS, RF-DFM & CAD-vs-CAM Signoff (`checks/cam_signoff.py`, CLI `cam-signoff`, `schema --kind cam`, 19th MCP `rf_audit_cam_signoff`)**:
   - Geometric CAD-vs-CAM equivalence gate (copper layer count, scale `|s - 1| <= 1e-6`, chirality `det > 0`, Hausdorff distance, XOR area ratio; `HARD_VIOLATION` -> `exit_code == 2` on unit/scale error, mirror flip, or missing layer).
   - Clean-room 80-column `IPC-D-356A` (`.d356`) parser (`317` through-hole / `327` SMT test records) + bare-board LVS net-compare (`0` shorts, `0` opens, `0` swapped RF ports; `HARD_VIOLATION` -> `exit_code == 2`).
@@ -18,6 +19,7 @@ All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented
 - **`C-3` (`checks/arbitration.py`)**: fixed IEEE Std 1597.1-2008 Clause 5.2 FSV `FDM` divisors (`2/N`, `6/N`, `7.2/N`) and `FDM(f) = 2 * (|FDM1| + |FDM2| + |FDM3|)`.
 - **`C-4` (`checks/filter_forensics.py`)**: populated diagonal `M_SS = m_mat[0, 0]` and `M_LL = m_mat[N+1, N+1]` from `d_11.imag` / `d_22.imag` and pruned Froissart doublets (`|res| / max_res < 1e-3`) before `est_order` while strictly preserving graveyard rule `T-10`.
 - **`C-F1` / `C-F2` (surgical debloat)**: replaced duplicate `compute_tdr_profile` body in `checks/time_domain.py` with delegation to `compute_tdr_profiles_batch`, and removed unused `_VF_LOCK` / `import threading` in `checks/causality.py`.
+- **Causality warning hygiene (`checks/causality.py`)**: scoped `warnings.filterwarnings` around `skrf.VectorFitting.vector_fit()` to suppress misleading upstream `passivity_enforce()` recommendations while keeping read-only checks strictly untouched.
 
 ## [1.3.0] - 2026-12-25
 

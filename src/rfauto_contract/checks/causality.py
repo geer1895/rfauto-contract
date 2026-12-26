@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import warnings
 
 import numpy as np
 import numpy.typing as npt
@@ -530,7 +531,12 @@ def _fit_causal_vf_residual(
         try:
             # Thread-local errstate replaces coarse global _VF_LOCK contention.
             vf = VectorFitting(ntwk)
-            with np.errstate(all="ignore"):
+            with warnings.catch_warnings(), np.errstate(all="ignore"):
+                warnings.filterwarnings(
+                    "ignore",
+                    message=".*passivity_enforce.*",
+                    category=UserWarning,
+                )
                 vf.vector_fit(
                     n_poles_real=n_real,
                     n_poles_cmplx=n_cmplx,
