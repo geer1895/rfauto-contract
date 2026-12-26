@@ -39,6 +39,7 @@ from rfauto_contract.checks.uncertainty import (
 from rfauto_contract.core.enums import CheckStatus, DeviceTopology, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec
 from rfauto_contract.core.renorm import renormalize_network
+from rfauto_contract.core.text_io import read_text_auto
 from rfauto_contract.core.units import (
     db_to_linear_power,
     linear_power_to_db,
@@ -588,8 +589,8 @@ def load_budget_file(path: str | Path) -> LinkBudgetSpec:
     """Read and validate a link budget YAML file from disk."""
     p = Path(path)
     try:
-        text = p.read_text(encoding="utf-8")
-    except OSError as exc:
+        text = read_text_auto(p)
+    except (OSError, UnicodeDecodeError) as exc:
         raise LinkBudgetLoadError(f"{p}: unable to read file: {exc}") from exc
     return load_budget_from_text(text, source_name=str(p))
 

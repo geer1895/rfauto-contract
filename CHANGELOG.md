@@ -2,6 +2,24 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [1.4.1] - 2026-12-26
+
+### Fixed (Bug-Fix Maintenance Release)
+- **BOM-safe text loader (`core/text_io.py`)**: added `decode_text_bytes()` and `read_text_auto()` honoring UTF-32 LE/BE, UTF-16 LE/BE, and UTF-8 BOMs (defaulting to UTF-8) and wired them into CLI JSON/positions/diff-reports, YAML contract + lock loader, link budget loader, Touchstone header sniffer and parsers (`.sNp`/`.ts`/TS 2.1), CITIFILE, MDIF, `.rfpack.zip`, IPC-D-356A, SPICE `.subckt`, large-signal loaders, and benchmark scoring; wrapped `UnicodeDecodeError` cleanly into `TouchstoneLoadError` / `ContractLoadError` / `LinkBudgetLoadError` / `ValueError` / exit `3`.
+- **IEEE Std 370 fixture & metrology forensics (`checks/fixture_forensics.py`)**:
+  - `check_fixture_2x_thru`: collected all issues independently (no `elif` masking), added `min_thru_s21_db=-10.0`, `max_abs_rho=0.5`, `z_min_ohm=10.0`, `z_max_ohm=180.0`, returned `FAIL` (`FIXTURE_SHORT_OR_OPEN` / `FIXTURE_THRU_FAULT`) instead of `CLEAN/PASS` on symmetric shorts/opens or low `|S21|`, kept passivity/reciprocity as `HARD_VIOLATION`, and added `median_s21_db` and `fault_localization_port2`.
+  - `_check_fixture_2x_thru_diff_4p`: propagated DD/CC `FAIL` instead of downgrading to `WARN`.
+  - `check_fixture_1x_reflect`: failed matched/low-reflectivity loads (`FIXTURE_LOW_REFLECTIVITY`) while keeping `FIXTURE_PHASE_SIGN_MISMATCH` as `WARN`.
+  - `check_fixture_4n`: added `min_sdd21_db=-10.0` failing open/low-thru networks while keeping skew/`SCD21` as `WARN`.
+  - `check_deembed_quality`: elevated `r_pas.status == FAIL` to `HARD_VIOLATION / FAIL` while preserving diagnostic classifications.
+  - `check_trl_kit`: elevated reciprocity failure to `HARD_VIOLATION / FAIL` and abstained `OUT_OF_SCOPE` on non-overlapping Thru/Line spans.
+  - `check_vna_12term_error_box`: checked `np.all(np.isfinite(...))` on optional `e30`, tracking terms, and `trl_line_phase_deg` (`HARD_VIOLATION / ERROR_BOX_NON_FINITE`).
+- **Diff reporting & thresholds (`engine/runner.py`, `reporters/markdown_pr.py`, `integrations/cli.py`)**: switched `overlap_mean_mag_diff_db` from `np.searchsorted` to `np.interp`; added `max_mag_diff_db`, `max_complex_rel_err`, `has_contract`, `arbitration_status`, `diverged`, and `diff_status` (`REGRESSED` / `DIVERGED` / `DIVERGED_NO_CONTRACT` / `ALIGNED_NO_CONTRACT` / `OK`); added CLI `--max-delta-db`, `--max-rel-err`, and `--fail-on-divergence`.
+- **`rfpack-inspect` & `run_rfpack` (`integrations/cli.py`, `integrations/mcp_server.py`, `engine/runner.py`)**: always ran live `ContractRunner().run_rfpack(bundle)` (recording `embedded_contract_report_status`), exposed `warnings`/`failures`/`root_causes`/`forensics_clean`, propagated non-zero exit codes in MCP `rf_inspect_rfpack`, and returned `OUT_OF_SCOPE` for empty `{}` optional payload dicts.
+- **Undersampling deep-null masking (`checks/undersampling.py`)**: added `phase_mag_floor_db=-20.5` to mask deep-null phase flips and sparse-notch edge comparisons while preserving `-20.0 dB` baselines; recorded `phase_mag_floor_db` and `deep_null_steps_masked`.
+- **Bounds enum & B20 below-cutoff mode (`bounds/waveguide_cutoff.py`, `bounds/cavity_q.py`, `bounds/power_breakdown.py`)**: validated `geometry` whitelists (else `OUT_OF_SCOPE`) and added `mode="shielded_below_cutoff"` / `"below_cutoff"` (with `freq_max` alias) on `WaveguideCutoffRule`.
+- **Sibling check hardening (`checks/large_signal_forensics.py`, `checks/cam_signoff.py`, `checks/filter_forensics.py`, `checks/si_pi_channel.py`)**: flagged negative watt powers and out-of-range `drain_eff_pct` even when `pae is None`; failed `OVER_ETCH_OPEN` when `delta_w_um >= trace_width_um`, checked `is_finite` in CAD-vs-CAM `.sNp` arbitration, and set `units="splits"` on split-only checks; enforced passivity inside `audit_filter_network`; added `passive: bool = True` on `SiPiChannelSpec` enforcing main-channel passivity on `.sNp` and passive `.subckt` inputs (exempting active `G`/`E` controlled-source `.subckt` netlists).
+
 ## [1.4.0] - 2026-12-25
 
 ### Added (`C-140CT-CAM-SIGNOFF`)

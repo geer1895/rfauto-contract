@@ -22,6 +22,7 @@ import yaml
 
 from rfauto_contract.core.enums import DeviceTopology
 from rfauto_contract.core.models import ContractSpec
+from rfauto_contract.core.text_io import decode_text_bytes, read_text_auto
 from rfauto_contract.core.units import parse_db, parse_frequency_hz
 from rfauto_contract.io.contract_loader import load_contract
 
@@ -77,7 +78,7 @@ def _coerce_json_payload(value: Mapping[str, Any] | str | Path, key: str) -> dic
         src = Path(value)
         if not src.is_file():
             raise FileNotFoundError(f"Payload file for {key!r} not found: {src}")
-        parsed = json.loads(src.read_text(encoding="utf-8"))
+        parsed = json.loads(read_text_auto(src))
         if not isinstance(parsed, dict):
             raise ValueError(f"Payload for {key!r} must be a JSON object.")
         data = parsed
@@ -194,7 +195,7 @@ def load_rfpack(zip_path: str | Path) -> dict[str, Any]:
 
         if "manifest.json" not in safe_names:
             raise ValueError("RFPack bundle missing required 'manifest.json'.")
-        manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+        manifest = json.loads(decode_text_bytes(zf.read("manifest.json")))
         if not isinstance(manifest, dict):
             raise ValueError("RFPack 'manifest.json' must be a JSON object.")
         if manifest.get("bundle_type") != RFPACK_BUNDLE_TYPE:
@@ -231,7 +232,7 @@ def load_rfpack(zip_path: str | Path) -> dict[str, Any]:
             member = _validate_rel_member_path(str(rel_member))
             if member not in safe_names:
                 raise ValueError(f"Manifest file entry {key!r} ({member!r}) missing from archive.")
-            parsed = json.loads(zf.read(member).decode("utf-8"))
+            parsed = json.loads(decode_text_bytes(zf.read(member)))
             payloads[str(key)] = parsed
 
     return {
@@ -296,7 +297,7 @@ def load_corner_manifest(path: str | Path) -> dict[str, Any]:
     manifest_path = Path(path).resolve()
     if not manifest_path.is_file():
         raise FileNotFoundError(f"Corner manifest not found: {manifest_path}")
-    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    raw = json.loads(read_text_auto(manifest_path))
     if not isinstance(raw, dict):
         raise ValueError("corner_manifest.json must be a JSON object.")
     schema_ver = raw.get("schema_version")
@@ -383,7 +384,7 @@ def build_contract_from_prior(
     src = Path(spec_targets_path)
     if not src.is_file():
         raise FileNotFoundError(f"spec_targets.json not found: {src}")
-    data = json.loads(src.read_text(encoding="utf-8"))
+    data = json.loads(read_text_auto(src))
     if not isinstance(data, dict):
         raise ValueError("spec_targets.json must be a JSON object.")
 

@@ -94,9 +94,17 @@ def diff_networks(
     base: NetworkData,
     candidate: NetworkData,
     spec: ContractSpec | None = None,
+    *,
+    max_mag_diff_db: float | None = None,
+    max_complex_rel_err: float | None = None,
 ) -> dict[str, Any]:
     """Produce a structured semantic diff between two S-parameter networks."""
-    arb = arbitrate_solvers(base, candidate)
+    arb_kw: dict[str, Any] = {}
+    if max_mag_diff_db is not None:
+        arb_kw["max_mag_diff_db"] = max_mag_diff_db
+    if max_complex_rel_err is not None:
+        arb_kw["max_complex_rel_err"] = max_complex_rel_err
+    arb = arbitrate_solvers(base, candidate, **arb_kw)
     spec_deltas: list[dict[str, Any]] = []
     if spec is not None:
         for rule in spec.specs:
@@ -129,25 +137,63 @@ def diff_networks(
         if common.size >= 2:
             mask_b = (base.freq_hz >= f_lo) & (base.freq_hz <= f_hi)
             m1 = 20.0 * np.log10(np.maximum(np.abs(base.s[mask_b]), 1e-15))
-            c_idx = np.searchsorted(candidate.freq_hz, common)
-            c_idx = np.clip(c_idx, 0, candidate.n_freqs - 1)
-            m2 = 20.0 * np.log10(np.maximum(np.abs(candidate.s[c_idx]), 1e-15))
+            m2 = np.empty_like(m1)
+            for p_out in range(base.n_ports):
+                for p_in in range(base.n_ports):
+                    c_re = np.interp(common, candidate.freq_hz, candidate.s[:, p_out, p_in].real)
+                    c_im = np.interp(common, candidate.freq_hz, candidate.s[:, p_out, p_in].imag)
+                    m2[:, p_out, p_in] = 20.0 * np.log10(
+                        np.maximum(np.abs(c_re + 1j * c_im), 1e-15)
+                    )
             mean_mag_diff_db = float(np.mean(np.abs(m1 - m2)))
+
+    max_db_val = arb.details.get("max_mag_diff_db")
+    max_rel_val = arb.details.get("max_complex_rel_err")
+    threshold_exceeded = bool(
+        (
+            max_mag_diff_db is not None
+            and max_db_val is not None
+            and float(max_db_val) > max_mag_diff_db
+        )
+        or (
+            max_complex_rel_err is not None
+            and max_rel_val is not None
+            and float(max_rel_val) > max_complex_rel_err
+        )
+    )
+    has_contract = spec is not None
+    contract_regressed = any(bool(d["regressed"]) for d in spec_deltas)
+    diverged = bool(arb.status == CheckStatus.FAIL or threshold_exceeded)
+    any_regression = bool(contract_regressed or threshold_exceeded)
+    if any_regression:
+        diff_status = "REGRESSED"
+    elif diverged and not has_contract:
+        diff_status = "DIVERGED_NO_CONTRACT"
+    elif diverged:
+        diff_status = "DIVERGED"
+    elif not has_contract:
+        diff_status = "ALIGNED_NO_CONTRACT"
+    else:
+        diff_status = "OK"
 
     return {
         "base": str(base.source_path) if base.source_path else base.name,
         "candidate": str(candidate.source_path) if candidate.source_path else candidate.name,
-        "overlap_max_mag_diff_db": arb.details.get("max_mag_diff_db"),
+        "overlap_max_mag_diff_db": max_db_val,
         "overlap_mean_mag_diff_db": mean_mag_diff_db,
-        "overlap_complex_rel_err": arb.details.get("max_complex_rel_err"),
+        "overlap_complex_rel_err": max_rel_val,
         "center_freq_shift_hz": arb.details.get("center_freq_shift_hz"),
         "diagnostic_code": arb.details.get("diagnostic_code"),
+        "arbitration_status": arb.status.value,
+        "has_contract": has_contract,
+        "diverged": diverged,
+        "diff_status": diff_status,
         "port_delays_ps": arb.details.get("port_delays_ps"),
         "suggested_deembed_delay_ps": arb.details.get("suggested_deembed_delay_ps"),
         "deembed_guidance": arb.details.get("deembed_guidance", ""),
         "z0_mismatch": arb.details.get("z0_mismatch", False),
         "spec_deltas": spec_deltas,
-        "any_regression": any(bool(d["regressed"]) for d in spec_deltas),
+        "any_regression": any_regression,
     }
 
 
@@ -543,7 +589,18 @@ class ContractRunner:
                 is_passive = True
 
         mq = payloads.get("mesh_quality")
-        if isinstance(mq, dict):
+        if isinstance(mq, dict) and not mq:
+            payload_checks.append(
+                CheckResult(
+                    rule_id="rfpack.mesh_quality",
+                    category="rfpack",
+                    tier=VerdictTier.SPEC_ASSERTION,
+                    status=CheckStatus.OUT_OF_SCOPE,
+                    message="mesh_quality payload is empty; no fields available to verify.",
+                    details=mq,
+                )
+            )
+        elif isinstance(mq, dict):
             n_inv = int(mq.get("n_inverted") or 0)
             n_hang = int(mq.get("n_hanging_nodes") or 0)
             min_q = mq.get("min_quality")
@@ -593,7 +650,18 @@ class ContractRunner:
                 )
 
         ff = payloads.get("farfield")
-        if isinstance(ff, dict):
+        if isinstance(ff, dict) and not ff:
+            payload_checks.append(
+                CheckResult(
+                    rule_id="rfpack.farfield",
+                    category="rfpack",
+                    tier=VerdictTier.SPEC_ASSERTION,
+                    status=CheckStatus.OUT_OF_SCOPE,
+                    message="farfield payload is empty; no fields available to verify.",
+                    details=ff,
+                )
+            )
+        elif isinstance(ff, dict):
             eta = ff.get("radiation_efficiency")
             eta_tot = ff.get("total_efficiency")
             psr = ff.get("poynting_sphere_ratio")
@@ -662,7 +730,18 @@ class ContractRunner:
                 )
 
         td = payloads.get("thermal_drift")
-        if isinstance(td, dict):
+        if isinstance(td, dict) and not td:
+            payload_checks.append(
+                CheckResult(
+                    rule_id="rfpack.thermal_drift",
+                    category="rfpack",
+                    tier=VerdictTier.SPEC_ASSERTION,
+                    status=CheckStatus.OUT_OF_SCOPE,
+                    message="thermal_drift payload is empty; no fields available to verify.",
+                    details=td,
+                )
+            )
+        elif isinstance(td, dict):
             if td.get("converged") is False:
                 payload_checks.append(
                     CheckResult(
@@ -779,7 +858,18 @@ class ContractRunner:
 
         # Extended .rfpack.zip thermodynamic, energy-balance, nonlinear & layout audits.
         pa = payloads.get("poynting_audit")
-        if isinstance(pa, dict):
+        if isinstance(pa, dict) and not pa:
+            payload_checks.append(
+                CheckResult(
+                    rule_id="rfpack.poynting_audit",
+                    category="rfpack",
+                    tier=VerdictTier.SPEC_ASSERTION,
+                    status=CheckStatus.OUT_OF_SCOPE,
+                    message="poynting_audit payload is empty; no fields available to verify.",
+                    details=pa,
+                )
+            )
+        elif isinstance(pa, dict):
             pa_passed = pa.get("passed")
             pa_err = pa.get(
                 "max_power_balance_residual",
@@ -864,7 +954,18 @@ class ContractRunner:
                 )
 
         hb = payloads.get("hb_receipt")
-        if isinstance(hb, dict):
+        if isinstance(hb, dict) and not hb:
+            payload_checks.append(
+                CheckResult(
+                    rule_id="rfpack.hb_receipt",
+                    category="rfpack",
+                    tier=VerdictTier.SPEC_ASSERTION,
+                    status=CheckStatus.OUT_OF_SCOPE,
+                    message="hb_receipt payload is empty; no fields available to verify.",
+                    details=hb,
+                )
+            )
+        elif isinstance(hb, dict):
             hb_hard: list[str] = []
             hb_warns: list[str] = []
             hb_raw_metrics = hb.get("metrics")
@@ -999,7 +1100,18 @@ class ContractRunner:
                 )
 
         lp = payloads.get("load_pull_receipt")
-        if isinstance(lp, dict):
+        if isinstance(lp, dict) and not lp:
+            payload_checks.append(
+                CheckResult(
+                    rule_id="rfpack.load_pull_receipt",
+                    category="rfpack",
+                    tier=VerdictTier.SPEC_ASSERTION,
+                    status=CheckStatus.OUT_OF_SCOPE,
+                    message="load_pull_receipt payload is empty; no fields available to verify.",
+                    details=lp,
+                )
+            )
+        elif isinstance(lp, dict):
             lp_hard: list[str] = []
             lp_warns: list[str] = []
 

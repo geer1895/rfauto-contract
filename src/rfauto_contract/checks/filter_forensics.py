@@ -17,6 +17,7 @@ import numpy as np
 import numpy.typing as npt
 
 from rfauto_contract.checks.aaa import aaa_eval, aaa_fit, aaa_poles
+from rfauto_contract.checks.forensics import check_passivity
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, NetworkData
 from rfauto_contract.core.renorm import renormalize_network
@@ -337,6 +338,32 @@ def audit_filter_network(
         )
 
     ren = renormalize_network(net, z_ref=z_ref_ohm)
+    r_pas = check_passivity(ren, artifact_origin="vna_measurement", z_ref_ohm=z_ref_ohm)
+    if r_pas.status == CheckStatus.FAIL:
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.FAIL,
+            measured=r_pas.measured,
+            limit=r_pas.limit,
+            margin=r_pas.margin,
+            units=r_pas.units or "sigma_max",
+            worst_freq_hz=r_pas.worst_freq_hz,
+            provenance="Passivity axiom guard before Cameron (2003) filter forensics.",
+            message=(
+                f"HARD_VIOLATION: filter network violates passivity ({r_pas.message}); "
+                "refusing silent passivity enforcement."
+            ),
+            remediation_hint=r_pas.remediation_hint,
+            details={
+                "reason_code": "FILTER_NON_PASSIVE",
+                "passivity_status": r_pas.status.value,
+                "passivity_sigma_max": r_pas.measured,
+                "cameron_extracted": False,
+                "coupling_matrix": None,
+            },
+        )
     freqs = ren.freq_hz
     s21 = ren.s[:, 1, 0]
     s11 = ren.s[:, 0, 0]

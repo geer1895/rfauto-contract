@@ -27,6 +27,7 @@ from rfauto_contract.checks.forensics import compute_2x2_sigma_max
 from rfauto_contract.checks.mask_assertions import compute_mixed_mode_s
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, NetworkData
+from rfauto_contract.core.text_io import read_text_auto
 from rfauto_contract.io.touchstone import load_touchstone
 
 _SPICE_SUFFIXES: dict[str, float] = {
@@ -118,7 +119,12 @@ def parse_spice_subckt_to_network(
         and "\n" not in subckt_source
         and Path(subckt_source).is_file()
     ):
-        text = Path(subckt_source).read_text(encoding="utf-8")
+        try:
+            text = read_text_auto(Path(subckt_source))
+        except UnicodeDecodeError as exc:
+            raise ValueError(
+                f"Failed to decode SPICE .subckt file {subckt_source}: {exc}"
+            ) from exc
         src_path: Path | None = Path(subckt_source)
     else:
         text = str(subckt_source)
@@ -391,6 +397,7 @@ class SiPiChannelSpec(BaseModel):
     dfe_tap_limits_v: list[float] | None = None
     max_icn_total_mv: float | None = Field(default=None, ge=0.0)
     min_icr_nyq_db: float | None = None
+    passive: bool = True
 
 
 def compute_effective_return_loss_db(
@@ -507,6 +514,42 @@ def _apply_ctle(
     jw = 1j * freqs_hz
     h_ctle = (1.0 / g_boost) * (1.0 + jw / f_z) / (1.0 + jw / f_p)
     return np.asarray(h_f * h_ctle, dtype=np.complex128)
+
+
+def _spice_has_controlled_sources(source: str | Path) -> bool:
+    """Return True if a SPICE .subckt source declares 4-terminal G (VCCS) or E (VCVS) sources."""
+    if isinstance(source, Path) or (
+        isinstance(source, str) and "\n" not in source and Path(source).is_file()
+    ):
+        try:
+            text = read_text_auto(Path(source))
+        except (OSError, UnicodeDecodeError):
+            return False
+    elif isinstance(source, str) and ".subckt" in source.lower():
+        text = source
+    else:
+        return False
+    logical_lines: list[str] = []
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("*"):
+            continue
+        if stripped.startswith("+") and logical_lines:
+            logical_lines[-1] = logical_lines[-1] + " " + stripped[1:].strip()
+        else:
+            logical_lines.append(stripped)
+    for line in logical_lines:
+        if line.startswith("."):
+            continue
+        parts = line.split()
+        if not parts:
+            continue
+        head = parts[0][0].upper()
+        if head == "E" and len(parts) >= 6:
+            return True
+        if head == "G" and len(parts) >= 6:
+            return True
+    return False
 
 
 def _load_channel_network(
@@ -860,6 +903,9 @@ def evaluate_si_pi_channel(
 ) -> CheckResult:
     """Run deterministic SI/PI transient eye-diagram & channel signoff verification."""
     cfg = spec if spec is not None else SiPiChannelSpec()
+    is_active_subckt = (not isinstance(channel, NetworkData)) and _spice_has_controlled_sources(
+        channel
+    )
     net = _load_channel_network(channel, freqs_hz=freqs_hz)
 
     if not net.is_finite or not net.is_freq_strictly_ascending or net.n_freqs < 4:
@@ -870,6 +916,35 @@ def evaluate_si_pi_channel(
             status=CheckStatus.OUT_OF_SCOPE,
             message="Abstained: channel requires >= 4 finite strictly ascending frequencies.",
         )
+
+    if cfg.passive and not is_active_subckt:
+        sv_max = _max_singular_value_network(net)
+        pas_tol = 1e-3
+        if not math.isfinite(sv_max) or sv_max > 1.0 + pas_tol:
+            return CheckResult(
+                rule_id="checks.si_pi.channel",
+                category="si_pi",
+                tier=VerdictTier.HARD_VIOLATION,
+                status=CheckStatus.FAIL,
+                measured=round(sv_max, 6) if math.isfinite(sv_max) else None,
+                limit=1.0 + pas_tol,
+                margin=(1.0 + pas_tol - sv_max) if math.isfinite(sv_max) else None,
+                units="sigma_max",
+                provenance="Passive channel energy conservation axiom (sigma_max(S) <= 1).",
+                message=(
+                    f"HARD_VIOLATION: main channel violates passivity "
+                    f"(sigma_max={sv_max:.6g} > {1.0 + pas_tol:.4f}); "
+                    "refusing silent passivity enforcement."
+                ),
+                remediation_hint=(
+                    "Fix non-passive channel S-parameters or set passive=False for active channels."
+                ),
+                details={
+                    "reason_code": "CHANNEL_NON_PASSIVE",
+                    "passivity_sigma_max": round(sv_max, 6) if math.isfinite(sv_max) else None,
+                    "passivity_tol": pas_tol,
+                },
+            )
 
     f_baud_gbps = cfg.bit_rate_gbps * (0.5 if cfg.modulation == "pam4" else 1.0)
     f_nyq_hz = 0.5 * f_baud_gbps * 1e9

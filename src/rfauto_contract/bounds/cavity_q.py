@@ -64,6 +64,12 @@ class CavityQFactorRule:
     ) -> tuple[bool, list[str], str]:
         _ = (spec, base_dir)
         geom = str(config.get("geometry", "rectangular")).lower()
+        if geom not in ("rectangular", "cylindrical"):
+            return (
+                False,
+                [],
+                f"Unsupported cavity geometry {geom!r} (expected 'rectangular' or 'cylindrical').",
+            )
         if config.get("target_qu") is None:
             return False, [], "Missing required 'target_qu'."
         if geom == "rectangular" and not all(config.get(k) for k in ("a", "b", "d")):

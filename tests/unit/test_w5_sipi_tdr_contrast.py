@@ -32,7 +32,7 @@ def _make_channel_2port(
 ) -> NetworkData:
     s_jw = 1j * 2.0 * math.pi * freqs
     w_c = 2.0 * math.pi * f_3db_hz
-    h = np.exp(-s_jw * delay_s) / (1.0 + s_jw / w_c)
+    h = 0.95 * np.exp(-s_jw * delay_s) / (1.0 + s_jw / w_c)
     s = np.zeros((freqs.size, 2, 2), dtype=np.complex128)
     s[:, 1, 0] = h
     s[:, 0, 1] = h
@@ -69,7 +69,7 @@ def _contrast_ratio(fg: str, bg: str) -> float:
 
 
 def test_w5_sipi_touchstone_and_spice_subckt(tmp_path: Path) -> None:
-    assert __version__ == "1.4.0"
+    assert __version__ == "1.4.1"
     freqs = np.linspace(0.0, 20.0e9, 401)
     ch2 = _make_channel_2port(freqs)
     res_se = evaluate_si_pi_channel(

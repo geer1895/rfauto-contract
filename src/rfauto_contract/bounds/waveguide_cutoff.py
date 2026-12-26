@@ -51,13 +51,38 @@ class WaveguideCutoffRule:
     ) -> tuple[bool, list[str], str]:
         _ = (spec, base_dir)
         geom = str(config.get("geometry", "rectangular")).lower()
-        if config.get("freq") is None:
+        if geom not in ("rectangular", "circular"):
+            return (
+                False,
+                [],
+                f"Unsupported waveguide geometry {geom!r} (expected 'rectangular' or 'circular').",
+            )
+        mode = str(config.get("mode", "single_mode")).lower()
+        if mode not in ("single_mode", "shielded_below_cutoff", "below_cutoff"):
+            return (
+                False,
+                [],
+                (
+                    f"Unsupported waveguide mode {mode!r} "
+                    "(expected 'single_mode', 'shielded_below_cutoff', or 'below_cutoff')."
+                ),
+            )
+        freq_val = (
+            config.get("freq")
+            if config.get("freq") is not None
+            else (
+                config.get("freq_max")
+                if mode in ("shielded_below_cutoff", "below_cutoff")
+                else None
+            )
+        )
+        if freq_val is None:
             return False, [], "Missing required 'freq'."
         if geom == "rectangular" and (config.get("a") is None or config.get("b") is None):
             return False, [], "Rectangular waveguide requires 'a' and 'b' dimensions."
         if geom == "circular" and config.get("radius") is None:
             return False, [], "Circular waveguide requires 'radius'."
-        return True, [f"geometry == {geom}"], ""
+        return True, [f"geometry == {geom}", f"mode == {mode}"], ""
 
     def evaluate(
         self, spec: ContractSpec, config: dict[str, Any], base_dir: Path
@@ -75,7 +100,14 @@ class WaveguideCutoffRule:
             )
 
         geom = str(config.get("geometry", "rectangular")).lower()
-        freq_hz = parse_frequency_hz(config["freq"])
+        mode = str(config.get("mode", "single_mode")).lower()
+        is_below_cutoff_mode = mode in ("shielded_below_cutoff", "below_cutoff")
+        raw_freq = (
+            config["freq"]
+            if config.get("freq") is not None
+            else config["freq_max"]
+        )
+        freq_hz = parse_frequency_hz(raw_freq)
         er = parse_dimensionless(config.get("er", 1.0))
         if geom == "rectangular":
             a_m = parse_length_m(config["a"])
@@ -91,6 +123,38 @@ class WaveguideCutoffRule:
             fc_dom = compute_circ_wg_cutoff_hz(r_m, 1, 1, mode_type="TE", er=er)
             fc_next = compute_circ_wg_cutoff_hz(r_m, 0, 1, mode_type="TM", er=er)
             dom_name = "TE11"
+
+        if is_below_cutoff_mode:
+            passed = freq_hz < fc_dom
+            margin_hz = fc_dom - freq_hz
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.HARD_VIOLATION,
+                status=CheckStatus.PASS if passed else CheckStatus.FAIL,
+                measured=freq_hz / 1e9,
+                limit=fc_dom / 1e9,
+                margin=margin_hz / 1e9,
+                units="GHz",
+                worst_freq_hz=freq_hz,
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=(
+                    f"{geom.title()} WG {dom_name} shielded below-cutoff check: "
+                    f"f={freq_hz/1e9:.3f} GHz vs fc={fc_dom/1e9:.3f} GHz."
+                ),
+                remediation_hint=(
+                    None
+                    if passed
+                    else "Reduce aperture/channel width or height to raise fc above f_max."
+                ),
+                details={
+                    "mode": mode,
+                    "fc_dominant_ghz": fc_dom / 1e9,
+                    "fc_next_mode_ghz": fc_next / 1e9,
+                    "guide_wavelength_mm": None,
+                },
+            )
 
         single_mode = fc_dom < freq_hz < fc_next
         margin_hz = min(freq_hz - fc_dom, fc_next - freq_hz)
@@ -125,6 +189,7 @@ class WaveguideCutoffRule:
                 )
             ),
             details={
+                "mode": mode,
                 "fc_dominant_ghz": fc_dom / 1e9,
                 "fc_next_mode_ghz": fc_next / 1e9,
                 "guide_wavelength_mm": lambda_g_mm,

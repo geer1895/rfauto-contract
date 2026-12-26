@@ -18,14 +18,14 @@
   <img alt="RFAuto Ecosystem" src="https://img.shields.io/badge/RFAuto-S--Param%20Checker-059669?style=flat-square" />
   <img alt="100% Standalone" src="https://img.shields.io/badge/100%25-Standalone-059669?style=flat-square" />
   <img alt="Zero-Solver · Zero-LLM" src="https://img.shields.io/badge/Zero--Solver-Zero--LLM-475569?style=flat-square" />
-  <img alt="状态: 功能完备封板 v1.4.0" src="https://img.shields.io/badge/Status-Feature--Complete%20(v1.4.0)-059669?style=flat-square" />
+  <img alt="状态: 维护版 v1.4.1" src="https://img.shields.io/badge/Status-Maintenance%20(v1.4.1)-059669?style=flat-square" />
 </p>
 
 <p align="center">
   <strong>技术说明：</strong> <a href="docs/TECHNICAL_OVERVIEW_zh.md">图文技术指南（流程 · 截图 · 踩坑复盘）</a> · <a href="docs/TECHNICAL_OVERVIEW.md">Technical Guide (EN)</a> · <a href="AGENTS.md">AGENTS.md</a> · <a href="llms.txt">llms.txt</a>
 </p>
 
-> **项目状态 — 功能完备封板（`v1.4.0`，维护模式）：** 核心检查功能已经开发完毕并通过验证，包括 40 条与代码双向核对的物理极限、只读 `.sNp`/`.ts`/`.cti`/`.mdf` 体检、多端口混模与内部环路稳定性、相控阵扫描盲点、功放 X 参数/Load-Pull 大信号检查、IEEE 370/TRL/12 项误差分析，以及投板前 Gerber / `IPC-D-356A` 网表核对。后续基本不再加新功能，只修 Bug 和兼容新仪器格式。可以先看 [中文图文技术指南](docs/TECHNICAL_OVERVIEW_zh.md)、[英文技术指南](docs/TECHNICAL_OVERVIEW.md)、[适用条件与盲区说明（FIDELITY.md）](docs/FIDELITY.md)、[数学规范](docs/MATHEMATICAL_SPEC.md) 或 [实战教程](docs/TUTORIAL_zh.md)。
+> **项目状态 — Bug 修复维护版（`v1.4.1`）：** 核心检查功能已经开发完毕并通过验证，包括 40 条与代码双向核对的物理极限、只读 `.sNp`/`.ts`/`.cti`/`.mdf` 体检、多端口混模与内部环路稳定性、相控阵扫描盲点、功放 X 参数/Load-Pull 大信号检查、IEEE 370/TRL/12 项误差分析，以及投板前 Gerber / `IPC-D-356A` 网表核对。后续基本不再加新功能，只修 Bug 和兼容新仪器格式。可以先看 [中文图文技术指南](docs/TECHNICAL_OVERVIEW_zh.md)、[英文技术指南](docs/TECHNICAL_OVERVIEW.md)、[适用条件与盲区说明（FIDELITY.md）](docs/FIDELITY.md)、[数学规范](docs/MATHEMATICAL_SPEC.md) 或 [实战教程](docs/TUTORIAL_zh.md)。
 
 ## 30 秒看懂：它是干什么的？
 
@@ -81,7 +81,7 @@
 
 ```bash
 # 方式 A：直接安装从 GitHub Release 下载的 wheel 包（离线开箱即用）
-pip install rfauto_contract-1.4.0-py3-none-any.whl
+pip install rfauto_contract-1.4.1-py3-none-any.whl
 
 # 方式 B：解压 GitHub 源码压缩包（ZIP/tar.gz）后直接安装
 pip install .   # 需要 MCP 工具可改用：pip install ".[mcp]"
@@ -92,7 +92,7 @@ cd rfauto-contract
 pip install -e ".[mcp]"   # 或：pip install -e .  /  pip install -e ".[dev]"
 
 # 方式 D：在 CI 或其他环境里直接按 Tag 安装固定版本
-pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.4.0"
+pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.4.1"
 ```
 
 与 `rfauto`、`rfauto-kb`、`rfauto-helm` 装在同一环境里时，无需任何硬性代码依赖，既能通过 `.rfpack.zip` 等标准文件互通，也会自动注册 `entry_points`。
@@ -186,7 +186,7 @@ print(report.overall_status.value, report.exit_code)
 - **不强绑 `rfauto`**：装在一起就能自动挂载 `rfauto.hooks`、`rfauto.exporters` 和 `rfauto.candidate_gates`；源代码里没有任何 `import rfauto`。
 
 <details>
-<summary><b>展开查看详细规格与数据集说明（`v1.4.0`）</b></summary>
+<summary><b>展开查看详细规格与数据集说明（`v1.4.1`）</b></summary>
 
 - **文件读取**：纯 NumPy 快速 Touchstone 1.0/2.0 读取器（`io/touchstone_fast.py`）+ `.cti` / `.mdf` / TS 2.1 统一入口（`io/touchstone.py`）。
 - **规则与指标**：40 条 SymPy 与源码双向核对的物理极限（`30` 基础 + `10` 系统；`6` 条读 `.sNp` + `34` 条解析计算）、27 条实时权衡曲线与 29 项指标（含免解卷绕群时延和相位线性度）。
@@ -216,7 +216,7 @@ print(report.overall_status.value, report.exit_code)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {1.4.0},
+  version = {1.4.1},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -226,4 +226,4 @@ print(report.overall_status.value, report.exit_code)
 
 ## 更新日志
 
-更新日志：本次更新了 `v1.4.0` 功能完备封板版（后续仅做 Bug 修复与格式兼容维护）：新增了投板前加工文件与 `IPC-D-356A` 网表核对（`cam-signoff`）、混频杂散规划 MCP 工具、相控阵有源扫描盲点检查（`array-scan`）、多级放大器内部环路稳定性检查（`ndf-stability`）以及原始 X 参数与 Load-Pull 大信号检查（`large-signal`）；优化了源码包和 wheel 打包（打开即用，附带完整文档、架构图和内置演示数据），并将双语 README 和技术指南重写为更通俗易懂的工程语言，补充了流程示意图与界面截图；以及对于陡峭滚降滤波器的因果误报弃权、SPICE 网表严格语法校验、IEEE 1597.1 FSV 分母计算、Cameron `N+2` 耦合矩阵门槛与上游无源强制告警清理实现了更改。已通过 40/40 条物理极限符号与源码双向核对、400/400 项 pytest 测试、类型与规范检查（`mypy 0/130`、`ruff 0`），保持 29 项指标、19 个只读 MCP 工具、完全离线零 CDN 与不上 PyPI。目前版本 v1.4.0
+更新日志：本次更新了 `v1.4.1` Bug 修复维护版，聚焦实测反馈的问题修复与仪器文件格式兼容：新增了支持 UTF-32/UTF-16/UTF-8 BOM 的自动文本解码，并接入 CLI、YAML、Touchstone、CITIFILE、MDIF、`.rfpack.zip`、IPC-D-356A、SPICE、大信号及评分加载路径；优化了 `diff` 语义比对（改用重叠频段插值计算平均幅值差，新增 `--max-delta-db`、`--max-rel-err`、`--fail-on-divergence` 选项和更清晰的差异状态标签）、`rfpack-inspect` / `rf_inspect_rfpack`（始终执行实时载荷审计并在空字典 `{}` 时诚实标为 `OUT_OF_SCOPE`）、欠采样检测（屏蔽 `-20.5 dB` 以下深零点相位跳变）；以及对于 IEEE 370 夹具对称短路/开路与低直通检测、4 端口差分失败透传、1x-Reflect 低反射失败判定、去嵌无源性与 TRL 互易性硬违规升级、12 项误差盒非有限值校验、波导 `shielded_below_cutoff` 模式及几何/模式枚举校验、大信号负功率与漏极效率校验、CAM 过蚀刻开路与非有限 `.sNp` 校验、滤波器及无源 SI/PI 主通道无源性检查实现了更改。已通过 40/40 条物理极限符号与源码双向核对、409/409 项 pytest 测试、类型与规范检查（`mypy 0/131`、`ruff 0`）与 6/6 自检对照，保持 29 项指标、19 个只读 MCP 工具、完全离线零 CDN 与不上 PyPI。目前版本 v1.4.1

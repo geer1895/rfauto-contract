@@ -25,6 +25,10 @@ def check_fixture_2x_thru(
     reciprocity_tol: float = 2e-2,
     symmetry_tol: float = 0.08,
     half_tdr_tol_ohm: float = 5.0,
+    min_thru_s21_db: float = -10.0,
+    max_abs_rho: float = 0.5,
+    z_min_ohm: float = 10.0,
+    z_max_ohm: float = 180.0,
     z_ref_ohm: float = 50.0,
     eps_eff: float | None = None,
     differential_pairs: list[tuple[int, int]] | None = None,
@@ -38,6 +42,10 @@ def check_fixture_2x_thru(
             reciprocity_tol=reciprocity_tol,
             symmetry_tol=symmetry_tol,
             half_tdr_tol_ohm=half_tdr_tol_ohm,
+            min_thru_s21_db=min_thru_s21_db,
+            max_abs_rho=max_abs_rho,
+            z_min_ohm=z_min_ohm,
+            z_max_ohm=z_max_ohm,
             z_ref_ohm=z_ref_ohm,
             eps_eff=eps_eff,
             differential_pairs=differential_pairs or [(1, 2), (3, 4)],
@@ -84,35 +92,70 @@ def check_fixture_2x_thru(
     else:
         half_tdr_diff = 0.0
 
+    fault_loc1 = localize_tdr_fault(tdr1, z_ref=z_ref_ohm, eps_eff=eps_eff)
+    fault_loc2 = localize_tdr_fault(tdr2, z_ref=z_ref_ohm, eps_eff=eps_eff)
+    med_s21_db = float(np.median(20.0 * np.log10(np.maximum(np.abs(ren.s[:, 1, 0]), 1e-12))))
+
     issues: list[str] = []
     fixture_code = "CLEAN"
     tier = VerdictTier.CONDITIONAL_BOUND
+    status = CheckStatus.PASS
     if r_pas.status == CheckStatus.FAIL:
         fixture_code = "FIXTURE_NON_PASSIVE"
         tier = VerdictTier.HARD_VIOLATION
+        status = CheckStatus.FAIL
         issues.append(f"passivity violation (sigma_max={r_pas.measured})")
-    elif r_rec.status == CheckStatus.FAIL:
-        fixture_code = "FIXTURE_NON_RECIPROCAL"
-        tier = VerdictTier.HARD_VIOLATION
+    if r_rec.status == CheckStatus.FAIL:
+        if fixture_code == "CLEAN":
+            fixture_code = "FIXTURE_NON_RECIPROCAL"
+            tier = VerdictTier.HARD_VIOLATION
+            status = CheckStatus.FAIL
         issues.append(f"reciprocity violation (max|S-S^T|={r_rec.measured})")
-    elif sym_diff > symmetry_tol or half_tdr_diff > half_tdr_tol_ohm:
-        fixture_code = "FIXTURE_ASYMMETRY"
+    port_faults: list[str] = []
+    for p_label, fl in (("P1", fault_loc1), ("P2", fault_loc2)):
+        pol = str(fl.get("polarity", ""))
+        raw_rho = fl.get("peak_rho")
+        raw_z = fl.get("peak_z_ohm")
+        p_rho = float(raw_rho) if isinstance(raw_rho, (int, float)) else 0.0
+        p_z = float(raw_z) if isinstance(raw_z, (int, float)) else z_ref_ohm
+        if (
+            pol in ("short", "open")
+            or abs(p_rho) > max_abs_rho
+            or p_z < z_min_ohm
+            or p_z > z_max_ohm
+        ):
+            port_faults.append(f"{p_label}({pol}, rho={p_rho:.3f}, Z={p_z:.1f} Ohm)")
+    if port_faults:
+        if status != CheckStatus.FAIL:
+            fixture_code = "FIXTURE_SHORT_OR_OPEN"
+            tier = VerdictTier.CONDITIONAL_BOUND
+            status = CheckStatus.FAIL
+        issues.append("short/open/impedance fault: " + ", ".join(port_faults))
+    if med_s21_db < min_thru_s21_db:
+        if status != CheckStatus.FAIL:
+            fixture_code = "FIXTURE_THRU_FAULT"
+            tier = VerdictTier.CONDITIONAL_BOUND
+            status = CheckStatus.FAIL
+        issues.append(f"low thru median|S21|={med_s21_db:.2f} dB < {min_thru_s21_db:.2f} dB")
+    if sym_diff > symmetry_tol or half_tdr_diff > half_tdr_tol_ohm:
+        if fixture_code == "CLEAN":
+            fixture_code = "FIXTURE_ASYMMETRY"
+            status = CheckStatus.WARN
         issues.append(
             f"left-right asymmetry (max|S11-S22|={sym_diff:.4f}, "
             f"half-TDR delta={half_tdr_diff:.2f} Ohm)"
         )
-    elif r_cau.status in (CheckStatus.FAIL, CheckStatus.WARN):
-        fixture_code = "FIXTURE_NON_CAUSAL"
+    if r_cau.status in (CheckStatus.FAIL, CheckStatus.WARN):
+        if fixture_code == "CLEAN":
+            fixture_code = "FIXTURE_NON_CAUSAL"
+            status = CheckStatus.WARN
         issues.append(f"causality warning ({r_cau.message})")
 
-    passed = fixture_code == "CLEAN"
     return CheckResult(
         rule_id="checks.fixture.2x_thru",
         category="forensics",
         tier=tier,
-        status=CheckStatus.PASS if passed else (
-            CheckStatus.FAIL if tier == VerdictTier.HARD_VIOLATION else CheckStatus.WARN
-        ),
+        status=status,
         measured=round(sym_diff, 6),
         limit=symmetry_tol,
         margin=round(symmetry_tol - sym_diff, 6),
@@ -120,18 +163,20 @@ def check_fixture_2x_thru(
         provenance="IEEE Std 370-2020 2x-Thru fixture quality forensics (read-only).",
         message=(
             f"IEEE 370 2x-Thru fixture [{fixture_code}]: max|S11-S22|={sym_diff:.4f}, "
-            f"half-TDR diff={half_tdr_diff:.2f} Ohm."
+            f"half-TDR diff={half_tdr_diff:.2f} Ohm, median|S21|={med_s21_db:.2f} dB."
             + (f" Issues: {'; '.join(issues)}." if issues else "")
         ),
         details={
             "classification": fixture_code,
             "symmetry_max_diff": round(sym_diff, 6),
             "half_tdr_max_diff_ohm": round(half_tdr_diff, 4),
+            "median_s21_db": round(med_s21_db, 4),
             "passivity_status": r_pas.status.value,
             "reciprocity_status": r_rec.status.value,
             "causality_status": r_cau.status.value,
             "est_delay_ps": round(max(tdr1.est_delay_s, tdr2.est_delay_s) * 1e12, 3),
-            "fault_localization": localize_tdr_fault(tdr1, z_ref=z_ref_ohm, eps_eff=eps_eff),
+            "fault_localization": fault_loc1,
+            "fault_localization_port2": fault_loc2,
             "issues": issues,
         },
     )
@@ -183,17 +228,22 @@ def check_deembed_quality(
     z_max_all = max(tdr1.z_max_ohm, tdr2.z_max_ohm)
 
     issues: list[str] = []
+    tier = VerdictTier.MODEL_BENCHMARK
+    status = CheckStatus.PASS
     if max_prec > precursor_limit or early_min_z < z_min_physical_ohm:
         classification = "FIXTURE_OVER_DEEMBED"
+        status = CheckStatus.WARN
         issues.append(
             f"over-de-embedding artifact: precursor={max_prec * 100:.2f}%, "
             f"early Z_min={early_min_z:.1f} Ohm"
         )
     elif sym_diff > symmetry_tol and max_prec <= precursor_limit:
         classification = "FIXTURE_ASYMMETRY"
+        status = CheckStatus.WARN
         issues.append(f"port reflection asymmetry max|S11-S22|={sym_diff:.4f} > {symmetry_tol:.2f}")
     elif launch_dev > launch_step_tol_ohm:
         classification = "FIXTURE_UNDER_DEEMBED"
+        status = CheckStatus.WARN
         issues.append(
             f"residual launch impedance step={launch_dev:.1f} Ohm > {launch_step_tol_ohm:.1f} Ohm"
         )
@@ -201,18 +251,27 @@ def check_deembed_quality(
         z_max_all > z_max_physical_ohm
     ):
         classification = "DUT_DEFECT_SUSPECTED"
+        status = CheckStatus.WARN
         issues.append(
             f"passivity={r_pas.status.value}, Z=[{z_min_all:.1f}, {z_max_all:.1f}] Ohm"
         )
     else:
         classification = "CLEAN"
 
-    is_clean = classification == "CLEAN"
+    if r_pas.status == CheckStatus.FAIL:
+        tier = VerdictTier.HARD_VIOLATION
+        status = CheckStatus.FAIL
+        pas_msg = f"passivity violation (sigma_max={r_pas.measured})"
+        if pas_msg not in "; ".join(issues) and f"passivity={r_pas.status.value}" not in "; ".join(
+            issues
+        ):
+            issues.insert(0, pas_msg)
+
     return CheckResult(
         rule_id="checks.fixture.deembed_quality",
         category="forensics",
-        tier=VerdictTier.MODEL_BENCHMARK,
-        status=CheckStatus.PASS if is_clean else CheckStatus.WARN,
+        tier=tier,
+        status=status,
         measured=round(max_prec, 6),
         limit=precursor_limit,
         margin=round(precursor_limit - max_prec, 6),
@@ -300,6 +359,29 @@ def check_fixture_1x_reflect(
                 "refusing silent passivity enforcement."
             ),
             details={"classification": "FIXTURE_NON_PASSIVE", "sigma_max": round(sigma_max, 6)},
+        )
+
+    med_s11_lin = float(np.median(np.abs(s11)))
+    if med_s11_lin < 0.5 or bool(np.allclose(s11, 0.0)):
+        return CheckResult(
+            rule_id="checks.fixture.1x_reflect",
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.FAIL,
+            measured=round(med_s11_lin, 6),
+            limit=0.5,
+            margin=round(med_s11_lin - 0.5, 6),
+            units="|S11|",
+            provenance="IEEE Std 370-2020 1x-Reflect fixture forensics (read-only).",
+            message=(
+                f"IEEE 370 1x-Reflect [FIXTURE_LOW_REFLECTIVITY]: "
+                f"median|S{port}{port}|={med_s11_lin:.4f} < 0.50 (matched/absorptive or zero)."
+            ),
+            details={
+                "classification": "FIXTURE_LOW_REFLECTIVITY",
+                "median_s11_mag": round(med_s11_lin, 6),
+                "sigma_max": round(sigma_max, 6),
+            },
         )
 
     one_way_loss_db = -0.5 * 20.0 * np.log10(np.maximum(np.abs(s11), 1e-12))
@@ -394,6 +476,7 @@ def check_fixture_4n(
     reciprocity_tol: float = 2e-2,
     scd21_limit_db: float = -20.0,
     skew_limit_ps: float = 10.0,
+    min_sdd21_db: float = -10.0,
     z_ref_ohm: float = 50.0,
 ) -> CheckResult:
     """Audit an IEEE Std 370 4N (4-port differential) fixture via mixed-mode conversion & skew."""
@@ -441,32 +524,37 @@ def check_fixture_4n(
     else:
         skew_ps = 0.0
 
+    med_sdd21_db = float(np.median(sdd21_db))
     issues: list[str] = []
     tier = VerdictTier.CONDITIONAL_BOUND
     classification = "CLEAN"
+    status = CheckStatus.PASS
     if r_pas.status == CheckStatus.FAIL:
         classification = "FIXTURE_NON_PASSIVE"
         tier = VerdictTier.HARD_VIOLATION
+        status = CheckStatus.FAIL
         issues.append(f"4-port passivity violation (sigma_max={r_pas.measured})")
     elif r_rec.status == CheckStatus.FAIL:
         classification = "FIXTURE_NON_RECIPROCAL"
         tier = VerdictTier.HARD_VIOLATION
+        status = CheckStatus.FAIL
         issues.append(f"4-port reciprocity violation (max|S-S^T|={r_rec.measured})")
     else:
+        if med_sdd21_db < min_sdd21_db:
+            classification = "FIXTURE_THRU_FAULT"
+            status = CheckStatus.FAIL
+            issues.append(f"median|SDD21|={med_sdd21_db:.2f} dB < {min_sdd21_db:.2f} dB")
         if max_scd21_db > scd21_limit_db:
-            classification = "FIXTURE_MODE_CONVERSION_EXCESS"
+            if classification == "CLEAN":
+                classification = "FIXTURE_MODE_CONVERSION_EXCESS"
+                status = CheckStatus.WARN
             issues.append(f"max|SCD21|={max_scd21_db:.2f} dB > {scd21_limit_db:.2f} dB")
         if skew_ps > skew_limit_ps:
             if classification == "CLEAN":
                 classification = "FIXTURE_INTRA_PAIR_SKEW"
+                status = CheckStatus.WARN
             issues.append(f"intra-pair skew={skew_ps:.2f} ps > {skew_limit_ps:.2f} ps")
 
-    is_clean = classification == "CLEAN"
-    status = (
-        CheckStatus.PASS
-        if is_clean
-        else (CheckStatus.FAIL if tier == VerdictTier.HARD_VIOLATION else CheckStatus.WARN)
-    )
     return CheckResult(
         rule_id="checks.fixture.4n",
         category="forensics",
@@ -489,6 +577,7 @@ def check_fixture_4n(
             "max_scd21_db": round(max_scd21_db, 4),
             "max_sdc21_db": round(float(np.max(sdc21_db)), 4),
             "min_sdd21_db": round(float(np.min(sdd21_db)), 4),
+            "median_sdd21_db": round(med_sdd21_db, 4),
             "min_scc21_db": round(float(np.min(scc21_db)), 4),
             "intra_pair_skew_ps": round(skew_ps, 4),
             "passivity_status": r_pas.status.value,
@@ -505,6 +594,10 @@ def _check_fixture_2x_thru_diff_4p(
     reciprocity_tol: float,
     symmetry_tol: float,
     half_tdr_tol_ohm: float,
+    min_thru_s21_db: float,
+    max_abs_rho: float,
+    z_min_ohm: float,
+    z_max_ohm: float,
     z_ref_ohm: float,
     eps_eff: float | None,
     differential_pairs: list[tuple[int, int]],
@@ -532,6 +625,10 @@ def _check_fixture_2x_thru_diff_4p(
         reciprocity_tol=reciprocity_tol,
         symmetry_tol=symmetry_tol,
         half_tdr_tol_ohm=half_tdr_tol_ohm,
+        min_thru_s21_db=min_thru_s21_db,
+        max_abs_rho=max_abs_rho,
+        z_min_ohm=z_min_ohm,
+        z_max_ohm=z_max_ohm,
         z_ref_ohm=z_ref_ohm,
         eps_eff=eps_eff,
     )
@@ -541,6 +638,10 @@ def _check_fixture_2x_thru_diff_4p(
         reciprocity_tol=reciprocity_tol,
         symmetry_tol=symmetry_tol,
         half_tdr_tol_ohm=half_tdr_tol_ohm,
+        min_thru_s21_db=min_thru_s21_db,
+        max_abs_rho=max_abs_rho,
+        z_min_ohm=z_min_ohm,
+        z_max_ohm=z_max_ohm,
         z_ref_ohm=z_ref_ohm,
         eps_eff=eps_eff,
     )
@@ -558,15 +659,20 @@ def _check_fixture_2x_thru_diff_4p(
     has_hard = has_hard or (
         r_cc.tier == VerdictTier.HARD_VIOLATION and r_cc.status == CheckStatus.FAIL
     )
+    has_fail = r_dd.status == CheckStatus.FAIL or r_cc.status == CheckStatus.FAIL
     status = (
         CheckStatus.PASS
         if not issues
-        else (CheckStatus.FAIL if has_hard else CheckStatus.WARN)
+        else (CheckStatus.FAIL if (has_hard or has_fail) else CheckStatus.WARN)
     )
     classification = (
         "CLEAN"
         if not issues
-        else ("FIXTURE_HARD_VIOLATION" if has_hard else "FIXTURE_DIFF_DEGRADED")
+        else (
+            "FIXTURE_HARD_VIOLATION"
+            if has_hard
+            else ("FIXTURE_DIFF_FAULT" if has_fail else "FIXTURE_DIFF_DEGRADED")
+        )
     )
     worst_sym = max(float(r_dd.measured or 0.0), float(r_cc.measured or 0.0))
     return CheckResult(
@@ -636,6 +742,17 @@ def check_trl_kit(
     ren_r = renormalize_network(reflect_net, z_ref=z_ref_ohm)
     ren_l = renormalize_network(line_net, z_ref=z_ref_ohm)
 
+    f_ov_lo = max(float(ren_t.freq_hz[0]), float(ren_l.freq_hz[0]))
+    f_ov_hi = min(float(ren_t.freq_hz[-1]), float(ren_l.freq_hz[-1]))
+    if f_ov_hi <= f_ov_lo:
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message="Abstained: TRL Thru and Line frequency spans do not overlap.",
+        )
+
     issues: list[str] = []
     has_hard = False
     for label, net in (("thru", ren_t), ("reflect", ren_r), ("line", ren_l)):
@@ -646,6 +763,7 @@ def check_trl_kit(
         if net.n_ports >= 2:
             rr = check_reciprocity(net, artifact_origin="vna_measurement", z_ref_ohm=z_ref_ohm)
             if rr.status == CheckStatus.FAIL:
+                has_hard = True
                 issues.append(f"{label} reciprocity fail (max|S-S^T|={rr.measured:.4f})")
 
     # Thru loss check
@@ -790,6 +908,16 @@ def check_vna_12term_error_box(
     max_iso_db: float | None = None
     if error_terms.get("e30") is not None:
         e30 = _to_mag(error_terms["e30"])
+        if not np.all(np.isfinite(e30)):
+            return CheckResult(
+                rule_id="checks.fixture.vna_12term",
+                category="forensics",
+                tier=VerdictTier.HARD_VIOLATION,
+                status=CheckStatus.FAIL,
+                provenance="12-Term VNA Error-Box Forensics (Engen & Hoer / SOLT / ECal).",
+                message="HARD_VIOLATION: non-finite values detected in VNA error term e30.",
+                details={"classification": "ERROR_BOX_NON_FINITE", "term": "e30"},
+            )
         max_iso_db = float(20.0 * np.log10(max(float(np.max(e30)), 1e-12)))
         if max_iso_db > max_isolation_db:
             issues.append(f"isolation e30={max_iso_db:.2f} dB > {max_isolation_db:.2f} dB")
@@ -797,7 +925,18 @@ def check_vna_12term_error_box(
     tracking_ripples: dict[str, float] = {}
     for tk in ("e10e01", "e10e32", "e23e32", "e23e01"):
         if error_terms.get(tk) is not None:
-            mag = np.maximum(_to_mag(error_terms[tk]), 1e-12)
+            raw_mag = _to_mag(error_terms[tk])
+            if not np.all(np.isfinite(raw_mag)):
+                return CheckResult(
+                    rule_id="checks.fixture.vna_12term",
+                    category="forensics",
+                    tier=VerdictTier.HARD_VIOLATION,
+                    status=CheckStatus.FAIL,
+                    provenance="12-Term VNA Error-Box Forensics (Engen & Hoer / SOLT / ECal).",
+                    message=f"HARD_VIOLATION: non-finite values detected in VNA error term {tk}.",
+                    details={"classification": "ERROR_BOX_NON_FINITE", "term": tk},
+                )
+            mag = np.maximum(raw_mag, 1e-12)
             db = 20.0 * np.log10(mag)
             rip = float(np.max(db) - np.min(db))
             tracking_ripples[tk] = round(rip, 4)
@@ -808,7 +947,18 @@ def check_vna_12term_error_box(
 
     trl_singular_count = 0
     if trl_line_phase_deg is not None:
-        ph = np.asarray(trl_line_phase_deg, dtype=np.float64) % 180.0
+        ph_raw = np.asarray(trl_line_phase_deg, dtype=np.float64)
+        if not np.all(np.isfinite(ph_raw)):
+            return CheckResult(
+                rule_id="checks.fixture.vna_12term",
+                category="forensics",
+                tier=VerdictTier.HARD_VIOLATION,
+                status=CheckStatus.FAIL,
+                provenance="12-Term VNA Error-Box Forensics (Engen & Hoer / SOLT / ECal).",
+                message="HARD_VIOLATION: non-finite values detected in trl_line_phase_deg.",
+                details={"classification": "ERROR_BOX_NON_FINITE", "term": "trl_line_phase_deg"},
+            )
+        ph = ph_raw % 180.0
         dist_sing = np.minimum(ph, 180.0 - ph)
         trl_singular_count = int(np.sum(dist_sing < trl_singularity_margin_deg))
         if trl_singular_count > 0:

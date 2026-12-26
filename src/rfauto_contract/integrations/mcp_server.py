@@ -210,15 +210,27 @@ def rf_inspect_rfpack(
         "exit_code": 0 if loaded["sha256_verified"] else 2,
         "is_error": not bool(loaded["sha256_verified"]),
     }
-    if contract_path is not None:
-        try:
-            rep = ContractRunner().run_rfpack(rfpack_path, contract=contract_path)
-        except (ContractLoadError, OSError, ValueError) as exc:
-            return {"error": str(exc), "exit_code": 3, "is_error": True}
-        out["contract_report"] = rep.model_dump(mode="json")
-        if rep.exit_code > int(out["exit_code"]):
-            out["exit_code"] = rep.exit_code
-        out["is_error"] = int(out["exit_code"]) != 0
+    try:
+        rep = ContractRunner().run_rfpack(rfpack_path, contract=contract_path)
+    except (ContractLoadError, TouchstoneLoadError, OSError, ValueError) as exc:
+        return {"error": str(exc), "exit_code": 3, "is_error": True}
+    warnings_list = [
+        r.model_dump(mode="json") for r in rep.results if r.status == CheckStatus.WARN
+    ]
+    failures_list = [
+        r.model_dump(mode="json")
+        for r in rep.results
+        if r.status in (CheckStatus.FAIL, CheckStatus.ERROR)
+    ]
+    out["contract_report"] = rep.model_dump(mode="json")
+    out["overall_status"] = rep.overall_status.value
+    out["forensics_clean"] = bool(rep.forensics_clean)
+    out["warnings"] = warnings_list
+    out["failures"] = failures_list
+    out["root_causes"] = list(rep.metadata.get("root_causes") or [])
+    if rep.exit_code > int(out["exit_code"]):
+        out["exit_code"] = rep.exit_code
+    out["is_error"] = int(out["exit_code"]) != 0
     return out
 
 
@@ -654,7 +666,7 @@ def create_mcp_server() -> Any:
             "Optional MCP dependency is not installed. "
             'Install it with: pip install -e ".[mcp]" '
             "(or from GitHub Release / "
-            "git+https://github.com/geer1895/rfauto-contract.git@v1.4.0#egg=rfauto-contract[mcp])"
+            "git+https://github.com/geer1895/rfauto-contract.git@v1.4.1#egg=rfauto-contract[mcp])"
         ) from exc
 
     server = FastMCP("rfauto-contract")

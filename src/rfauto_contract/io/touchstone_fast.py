@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from rfauto_contract.core.models import NetworkData, NoiseData
+from rfauto_contract.core.text_io import read_text_auto
 
 _FREQ_SCALE: dict[str, float] = {
     "HZ": 1.0,
@@ -391,7 +392,12 @@ def _parse_ts2(lines: list[str], path: Path) -> NetworkData:
 
 def parse_touchstone_fast(path: Path) -> NetworkData:
     """Parse Touchstone 1.0/2.0 strictly in pure NumPy (zero scikit-rf import)."""
-    text = path.read_text(encoding="utf-8-sig", errors="replace")
+    try:
+        text = read_text_auto(path, errors="replace")
+    except UnicodeDecodeError as exc:
+        from rfauto_contract.io.touchstone import TouchstoneLoadError
+
+        raise TouchstoneLoadError(f"Failed to decode Touchstone file {path}: {exc}") from exc
     lines = text.splitlines()
     if path.suffix.lower() == ".ts":
         return _parse_ts2(lines, path)

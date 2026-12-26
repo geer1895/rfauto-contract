@@ -20,6 +20,7 @@ from rfauto_contract.benchmark.scoring import score_runs_dir
 from rfauto_contract.benchmark.validator import validate_suite as run_validate_suite
 from rfauto_contract.core.models import ContractReport, ContractSpec, NetworkData
 from rfauto_contract.core.protocols import Reporter
+from rfauto_contract.core.text_io import read_text_auto
 from rfauto_contract.engine.batch import batch_diagnose_dir
 from rfauto_contract.engine.runner import ContractRunner, diff_networks
 from rfauto_contract.io.contract_loader import (
@@ -118,8 +119,8 @@ forensics:
 def _load_json_dict(path: Path, label: str) -> dict[str, Any]:
     """Load and validate a JSON object from disk."""
     try:
-        parsed = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        parsed = json.loads(read_text_auto(path))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         typer.echo(f"{label} error: {exc}", err=True)
         raise typer.Exit(code=3) from exc
     if not isinstance(parsed, dict):
@@ -367,6 +368,21 @@ def diff(
     contract: Annotated[
         Path | None, typer.Option("--contract", help="Optional rf-contract.yaml.")
     ] = None,
+    max_delta_db: Annotated[
+        float | None,
+        typer.Option("--max-delta-db", help="Fail (exit 1) if max |Delta S| exceeds this (dB)."),
+    ] = None,
+    max_rel_err: Annotated[
+        float | None,
+        typer.Option("--max-rel-err", help="Fail (exit 1) if complex rel err exceeds this."),
+    ] = None,
+    fail_on_divergence: Annotated[
+        bool,
+        typer.Option(
+            "--fail-on-divergence",
+            help="Exit 1 whenever solver arbitration reports divergence.",
+        ),
+    ] = False,
     markdown: Annotated[
         bool, typer.Option("--markdown", help="Emit PR-friendly Markdown diff.")
     ] = False,
@@ -384,12 +400,18 @@ def diff(
         typer.echo(f"Input error: {exc}", err=True)
         raise typer.Exit(code=3) from exc
 
-    summary = diff_networks(net_base, net_cand, spec)
+    summary = diff_networks(
+        net_base,
+        net_cand,
+        spec,
+        max_mag_diff_db=max_delta_db,
+        max_complex_rel_err=max_rel_err,
+    )
     if markdown and not as_json:
         typer.echo(render_diff_markdown(summary))
     else:
         typer.echo(json.dumps(summary, indent=2, allow_nan=False))
-    if summary.get("any_regression"):
+    if summary.get("any_regression") or (fail_on_divergence and summary.get("diverged")):
         raise typer.Exit(code=1)
 
 
@@ -637,9 +659,9 @@ def diff_reports_cmd(
 ) -> None:
     """Compare two ContractReport JSON files for margin and corner-yield regressions."""
     try:
-        base_doc = json.loads(base_json.read_text(encoding="utf-8"))
-        head_doc = json.loads(head_json.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        base_doc = json.loads(read_text_auto(base_json))
+        head_doc = json.loads(read_text_auto(head_json))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         typer.echo(f"Report input error: {exc}", err=True)
         raise typer.Exit(code=3) from exc
     summary = diff_reports(base_doc, head_doc)
@@ -829,18 +851,22 @@ def rfpack_inspect(
         typer.echo(f"RFPack error: {exc}", err=True)
         raise typer.Exit(code=3) from exc
 
+    from rfauto_contract.core.enums import CheckStatus
+
     payloads: dict[str, Any] = loaded["payloads"]
+    embedded_cr = payloads.get("contract_report")
+    embedded_cr_status: str | None = (
+        str(embedded_cr.get("overall_status"))
+        if isinstance(embedded_cr, dict) and embedded_cr.get("overall_status") is not None
+        else None
+    )
     suffix = Path(loaded["touchstone_name"]).suffix or ".s2p"
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tf:
         tf.write(loaded["touchstone_bytes"])
         tmp_ts = Path(tf.name)
     try:
         net = load_touchstone(tmp_ts)
-        raw_cr = payloads.get("contract_report")
-        if isinstance(raw_cr, dict):
-            rep = ContractReport.model_validate(raw_cr)
-        else:
-            rep = ContractRunner().run_rfpack(bundle)
+        rep = ContractRunner().run_rfpack(bundle)
         if html_out is not None:
             html_out.parent.mkdir(parents=True, exist_ok=True)
             reporter = SingleFileHtmlReporter()
@@ -872,6 +898,14 @@ def rfpack_inspect(
         if overall_exit == 2
         else rep.overall_status.value
     )
+    warnings_list = [
+        r.model_dump(mode="json") for r in rep.results if r.status == CheckStatus.WARN
+    ]
+    failures_list = [
+        r.model_dump(mode="json")
+        for r in rep.results
+        if r.status in (CheckStatus.FAIL, CheckStatus.ERROR)
+    ]
     summary: dict[str, Any] = {
         "valid": True,
         "manifest": loaded["manifest"],
@@ -881,7 +915,13 @@ def rfpack_inspect(
         "payload_keys": sorted(payloads.keys()),
         "overall_status": overall_status,
         "exit_code": overall_exit,
+        "forensics_clean": bool(rep.forensics_clean),
+        "warnings": warnings_list,
+        "failures": failures_list,
+        "root_causes": list(rep.metadata.get("root_causes") or []),
     }
+    if embedded_cr_status is not None:
+        summary["embedded_contract_report_status"] = embedded_cr_status
 
     if as_json:
         typer.echo(json.dumps(summary, indent=2, ensure_ascii=False, allow_nan=False))
@@ -891,6 +931,10 @@ def rfpack_inspect(
             f"(sha256={loaded['touchstone_sha256'][:16]}..., "
             f"files={', '.join(summary['payload_keys']) or 'none'})"
         )
+        for item in failures_list:
+            typer.echo(f"  [FAIL] {item['rule_id']}: {item['message']}")
+        for item in warnings_list:
+            typer.echo(f"  [WARN] {item['rule_id']}: {item['message']}")
     if overall_exit != 0:
         raise typer.Exit(code=overall_exit)
 
@@ -1756,7 +1800,7 @@ def array_scan_cmd(
         net = load_touchstone(sparam)
         pos_path = Path(positions)
         raw_pos = (
-            json.loads(pos_path.read_text(encoding="utf-8"))
+            json.loads(read_text_auto(pos_path))
             if pos_path.is_file()
             else json.loads(positions)
         )
@@ -1781,7 +1825,13 @@ def array_scan_cmd(
             active_gamma_limit=max_active_gamma,
             z_ref_ohm=z_ref_ohm,
         )
-    except (TouchstoneLoadError, OSError, ValueError, json.JSONDecodeError) as exc:
+    except (
+        TouchstoneLoadError,
+        OSError,
+        UnicodeDecodeError,
+        ValueError,
+        json.JSONDecodeError,
+    ) as exc:
         typer.echo(f"Array scan error: {exc}", err=True)
         raise typer.Exit(code=3) from exc
 

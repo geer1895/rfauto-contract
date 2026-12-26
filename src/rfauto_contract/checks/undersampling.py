@@ -48,6 +48,7 @@ def check_undersampling(
     curvature_sigma_thresh: float = 12.0,
     noise_floor: float | None = None,
     max_pairs: int | None = 12,
+    phase_mag_floor_db: float = -20.5,
 ) -> CheckResult:
     """Detect coarse-sweep undersampling and hidden mid-grid resonances via detrended AAA."""
     if not net.is_finite or not net.is_freq_strictly_ascending or net.n_freqs < 5:
@@ -83,6 +84,7 @@ def check_undersampling(
     hidden_resonances: list[dict[str, float]] = []
     aaa_warnings: list[dict[str, str]] = []
     aaa_fallback_pairs: list[str] = []
+    deep_null_steps_masked = 0
 
     pairs = _select_undersampling_pairs(net.s, max_pairs=max_pairs)
     for i, j in pairs:
@@ -102,12 +104,16 @@ def check_undersampling(
         tau_hat = -float(np.median(d_phi_wrap / d_w))
         s_env = sij * np.exp(1j * 2.0 * np.pi * freqs * tau_hat)
 
-        # Detrended residual phase jump on the slow-varying envelope.
+        # Detrended residual phase jump on the slow-varying envelope, masking deep nulls.
         res_step_deg = np.abs(np.degrees(np.angle(s_env[1:] * np.conj(s_env[:-1]))))
-        idx_p = int(np.argmax(res_step_deg))
-        if float(res_step_deg[idx_p]) > worst_phase_jump:
-            worst_phase_jump = float(res_step_deg[idx_p])
-            worst_phase_freq = float(0.5 * (freqs[idx_p] + freqs[idx_p + 1]))
+        valid_step = (mag_db[:-1] >= phase_mag_floor_db) & (mag_db[1:] >= phase_mag_floor_db)
+        deep_null_steps_masked += int(np.sum(~valid_step))
+        if bool(np.any(valid_step)):
+            masked_steps = np.where(valid_step, res_step_deg, -1.0)
+            idx_p = int(np.argmax(masked_steps))
+            if float(masked_steps[idx_p]) > worst_phase_jump:
+                worst_phase_jump = float(masked_steps[idx_p])
+                worst_phase_freq = float(0.5 * (freqs[idx_p] + freqs[idx_p + 1]))
 
         # Step 3: Noise-floored AAA barycentric rational inter-grid gap (capped for speed).
         if net.n_freqs >= 11:
@@ -183,6 +189,8 @@ def check_undersampling(
         # Fallback explicit sparse narrow notch detector (< 3 pts in 3 dB window).
         baseline = float(np.median(mag_db))
         for k in range(1, net.n_freqs - 1):
+            if max(float(mag_db[k - 1]), float(mag_db[k + 1])) < phase_mag_floor_db:
+                continue
             if mag_db[k] < mag_db[k - 1] and mag_db[k] < mag_db[k + 1]:
                 depth_db = min(
                     float(mag_db[k - 1] - mag_db[k]), float(mag_db[k + 1] - mag_db[k])
@@ -304,6 +312,8 @@ def check_undersampling(
                 "max_curvature_z": worst_curv_z,
                 "median_raw_phase_step_deg": nyquist_step_deg,
                 "pairs_checked": len(pairs),
+                "phase_mag_floor_db": phase_mag_floor_db,
+                "deep_null_steps_masked": deep_null_steps_masked,
                 "aaa_warnings": aaa_warnings,
                 "aaa_fallback_pairs": aaa_fallback_pairs,
             },
@@ -333,6 +343,8 @@ def check_undersampling(
             "max_curvature_z": worst_curv_z,
             "median_raw_phase_step_deg": nyquist_step_deg,
             "pairs_checked": len(pairs),
+            "phase_mag_floor_db": phase_mag_floor_db,
+            "deep_null_steps_masked": deep_null_steps_masked,
             "aaa_warnings": aaa_warnings,
             "aaa_fallback_pairs": aaa_fallback_pairs,
         },

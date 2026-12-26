@@ -17,6 +17,7 @@ from typing import Any
 import numpy as np
 
 from rfauto_contract.core.renorm import renormalize_network
+from rfauto_contract.core.text_io import read_text_auto
 from rfauto_contract.io.touchstone import TouchstoneLoadError, load_touchstone
 
 _FREQ_SCALES = {
@@ -94,7 +95,10 @@ def parse_xnp_file(path: str | Path) -> dict[str, Any]:
     src = Path(path)
     if not src.is_file():
         raise ValueError(f"X-parameter file not found: {src}")
-    text = src.read_text(encoding="utf-8", errors="replace")
+    try:
+        text = read_text_auto(src, errors="replace")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"Failed to read X-parameter file {src}: {exc}") from exc
     stripped = text.strip()
     if not stripped:
         raise ValueError(f"X-parameter file is empty: {src}")
@@ -409,7 +413,10 @@ def parse_load_pull_file(path: str | Path, *, z0_ohm: float = 50.0) -> dict[str,
     src = Path(path)
     if not src.is_file():
         raise ValueError(f"Load-Pull file not found: {src}")
-    text = src.read_text(encoding="utf-8", errors="replace")
+    try:
+        text = read_text_auto(src, errors="replace")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"Failed to read Load-Pull file {src}: {exc}") from exc
     stripped = text.strip()
     if not stripped:
         raise ValueError(f"Load-Pull file is empty: {src}")
@@ -544,6 +551,12 @@ def _check_power_point(
             hard_violations.append(f"state[{idx}]: non-finite {name}")
             return
 
+    if p_in is not None and p_in < -energy_tol_w:
+        hard_violations.append(f"state[{idx}]: negative input power (Pin={p_in:.4g} W < 0)")
+    if p_out is not None and p_out < -energy_tol_w:
+        hard_violations.append(f"state[{idx}]: negative output power (Pout={p_out:.4g} W < 0)")
+    if p_dc is not None and p_dc < -energy_tol_w:
+        hard_violations.append(f"state[{idx}]: negative DC power (Pdc={p_dc:.4g} W < 0)")
     if (
         p_in is not None
         and p_out is not None
@@ -557,6 +570,10 @@ def _check_power_point(
     if p_diss is not None and p_diss < -energy_tol_w:
         hard_violations.append(
             f"state[{idx}]: negative dissipation (Pdiss={p_diss:.4g} W < 0)"
+        )
+    if de is not None and (de > 100.1 or de < -0.5):
+        hard_violations.append(
+            f"state[{idx}]: invalid drain efficiency DE={de:.2f}% (outside [-0.5, 100.1]%)"
         )
     if pae is not None and pae > 100.1:
         hard_violations.append(f"state[{idx}]: impossible PAE={pae:.2f}% (> 100.1%)")
@@ -877,8 +894,8 @@ def audit_large_signal_file(
         )
     if suffix == ".json":
         try:
-            doc = json.loads(src.read_text(encoding="utf-8", errors="replace"))
-        except json.JSONDecodeError as exc:
+            doc = json.loads(read_text_auto(src, errors="replace"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise ValueError(f"Invalid JSON in {src}: {exc}") from exc
         if isinstance(doc, dict) and "points" in doc and "states" not in doc:
             parsed = parse_xnp_file(src)

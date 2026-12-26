@@ -171,8 +171,8 @@ def test_c4_filter_forensics_t10_and_diagonal_terms() -> None:
     s_bad = np.zeros((freqs.size, 2, 2), dtype=np.complex128)
     s_bad[:, 0, 0] = 0.7  # ~3.1 dB RL
     s_bad[:, 1, 1] = 0.7
-    s_bad[:, 1, 0] = 0.6
-    s_bad[:, 0, 1] = 0.6
+    s_bad[:, 1, 0] = 0.25  # passive: |S11| + |S21| = 0.95 <= 1.0
+    s_bad[:, 0, 1] = 0.25
     net_bad = NetworkData(freq_hz=freqs, s=s_bad, z0=np.full(2, 50.0, dtype=np.complex128))
     res_bad = audit_filter_network(net_bad, f0_hz=3.0e9, bw_hz=0.4e9)
     assert res_bad.status == CheckStatus.OUT_OF_SCOPE
@@ -384,7 +384,7 @@ def test_cam_signoff_full_pass_and_hard_violations(tmp_path: Path) -> None:
 
 def test_schema_cam_and_mcp_19_tools_and_version_sync() -> None:
     """schema --kind cam, MCP tools rf_plan_spurious + rf_audit_cam_signoff, version 1.4.0."""
-    assert __version__ == "1.4.0"
+    assert __version__ == "1.4.1"
 
     res_schema = _RUNNER.invoke(app, ["schema", "--kind", "cam"])
     assert res_schema.exit_code == 0

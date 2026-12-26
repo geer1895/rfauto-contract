@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from rfauto_contract.core.models import NetworkData
+from rfauto_contract.core.text_io import read_text_auto
 from rfauto_contract.io.touchstone import TouchstoneLoadError
 
 _DATA_RE = re.compile(r"^DATA\s+S\[(\d+),(\d+)\]\s+(RI|MAGANGLE|DBANGLE)$", re.IGNORECASE)
@@ -119,4 +120,8 @@ def load_citifile(path: str | Path, *, z0_ohm: float = 50.0) -> NetworkData:
     src = Path(path)
     if not src.is_file():
         raise TouchstoneLoadError(f"CITIFILE not found: {src}")
-    return parse_citifile_text(src.read_text(encoding="utf-8"), source_path=src, z0_ohm=z0_ohm)
+    try:
+        text = read_text_auto(src)
+    except UnicodeDecodeError as exc:
+        raise TouchstoneLoadError(f"Failed to decode CITIFILE {src}: {exc}") from exc
+    return parse_citifile_text(text, source_path=src, z0_ohm=z0_ohm)

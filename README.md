@@ -18,14 +18,14 @@
   <img alt="RFAuto Ecosystem" src="https://img.shields.io/badge/RFAuto-S--Param%20Checker-059669?style=flat-square" />
   <img alt="100% Standalone" src="https://img.shields.io/badge/100%25-Standalone-059669?style=flat-square" />
   <img alt="Zero-Solver · Zero-LLM" src="https://img.shields.io/badge/Zero--Solver-Zero--LLM-475569?style=flat-square" />
-  <img alt="Status: Feature-Complete v1.4.0" src="https://img.shields.io/badge/Status-Feature--Complete%20(v1.4.0)-059669?style=flat-square" />
+  <img alt="Status: Maintenance v1.4.1" src="https://img.shields.io/badge/Status-Maintenance%20(v1.4.1)-059669?style=flat-square" />
 </p>
 
 <p align="center">
   <strong>Technical Guide:</strong> <a href="docs/TECHNICAL_OVERVIEW.md">Illustrated Technical Guide (EN)</a> · <a href="docs/TECHNICAL_OVERVIEW_zh.md">图文技术指南 (中文)</a> · <a href="AGENTS.md">AGENTS.md</a> · <a href="llms.txt">llms.txt</a>
 </p>
 
-> **Project Status — Feature-Complete (`v1.4.0`, Maintenance Mode):** Core checking features are finished and tested: 40/40 SymPy-and-code cross-checked physical bounds, read-only `.sNp`/`.ts`/`.cti`/`.mdf` checks, multi-port mixed-mode and NDF loop stability, phased-array `array-scan`, raw `.xnp`/Load-Pull `large-signal` checks, IEEE 370/TRL/12-term metrology, and pre-fab `cam-signoff`. No further major features are planned; future updates will cover bug fixes and file-format compatibility. Start with the [Technical Guide (EN)](docs/TECHNICAL_OVERVIEW.md) ([中文指南](docs/TECHNICAL_OVERVIEW_zh.md)), [FIDELITY.md](docs/FIDELITY.md), [MATHEMATICAL_SPEC.md](docs/MATHEMATICAL_SPEC.md), or [TUTORIAL.md](docs/TUTORIAL.md).
+> **Project Status — Bug-Fix Maintenance (`v1.4.1`):** Core checking features are finished and tested: 40/40 SymPy-and-code cross-checked physical bounds, read-only `.sNp`/`.ts`/`.cti`/`.mdf` checks, multi-port mixed-mode and NDF loop stability, phased-array `array-scan`, raw `.xnp`/Load-Pull `large-signal` checks, IEEE 370/TRL/12-term metrology, and pre-fab `cam-signoff`. No further major features are planned; future updates will cover bug fixes and file-format compatibility. Start with the [Technical Guide (EN)](docs/TECHNICAL_OVERVIEW.md) ([中文指南](docs/TECHNICAL_OVERVIEW_zh.md)), [FIDELITY.md](docs/FIDELITY.md), [MATHEMATICAL_SPEC.md](docs/MATHEMATICAL_SPEC.md), or [TUTORIAL.md](docs/TUTORIAL.md).
 
 ## What Is This in 30 Seconds?
 
@@ -81,7 +81,7 @@ Think of **`rfauto-contract`** as **an automated health checkup for RF/microwave
 
 ```bash
 # Option A: Install directly from a downloaded GitHub Release wheel (offline-ready)
-pip install rfauto_contract-1.4.0-py3-none-any.whl
+pip install rfauto_contract-1.4.1-py3-none-any.whl
 
 # Option B: Unzip a GitHub source archive (ZIP/tar.gz) and install
 pip install .   # or with MCP tools: pip install ".[mcp]"
@@ -92,7 +92,7 @@ cd rfauto-contract
 pip install -e ".[mcp]"   # or: pip install -e .  /  pip install -e ".[dev]"
 
 # Option D: Pinned install from a GitHub tag (handy for CI)
-pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.4.0"
+pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.4.1"
 ```
 
 When installed alongside `rfauto`, `rfauto-kb`, or `rfauto-helm`, zero cross-repo imports are needed — tools share standard `.rfpack.zip` and JSON files and register optional `entry_points`.
@@ -186,7 +186,7 @@ Built in plain HTML/CSS/Canvas JS (zero external CDN calls, strict offline CSP h
 - **Drop-in `rfauto` plugin (zero coupling)**: automatically registers `rfauto.hooks`, `rfauto.exporters`, and `rfauto.candidate_gates` when co-installed, with zero `import rfauto` inside `src/rfauto_contract/`.
 
 <details>
-<summary><b>Expand technical details &amp; corpus summary (`v1.4.0`)</b></summary>
+<summary><b>Expand technical details &amp; corpus summary (`v1.4.1`)</b></summary>
 
 - **File loading**: pure-NumPy fast Touchstone 1.0/2.0 loader (`io/touchstone_fast.py`) plus unified `.cti` / `.mdf` / TS 2.1 dispatch (`io/touchstone.py`).
 - **Bounds & metrics**: 40 SymPy-and-code cross-checked rules (`30` core RF + `10` system; `6` reading `.sNp` + `34` analytical), 27 live trade-off curves, and 29 metrics (including wrap-free group delay and phase linearity).
@@ -216,7 +216,7 @@ Built in plain HTML/CSS/Canvas JS (zero external CDN calls, strict offline CSP h
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {1.4.0},
+  version = {1.4.1},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -226,4 +226,4 @@ Built in plain HTML/CSS/Canvas JS (zero external CDN calls, strict offline CSP h
 
 ## Release Notes
 
-Release Notes: `v1.4.0` is the feature-complete release of `rfauto-contract` (now in bug-fix and compatibility maintenance mode). It adds pre-fab Gerber and `IPC-D-356A` netlist checks (`cam-signoff`), an MCP tool for mixer spur planning, phased-array scan-blindness checks (`array-scan`), multi-stage internal loop stability (`ndf-stability`), and raw X-parameter/Load-Pull checks (`large-signal`). Packaging now includes full docs, `llms.txt`, and architecture SVGs so zip/wheel installs work out of the box, and both READMEs and technical guides have been rewritten in plain engineering language with flowcharts and real screenshots. Key fixes include honest abstention for sharply truncated causal filters, strict SPICE `.subckt` syntax checks, IEEE Std 1597.1 FSV divisor handling, tighter gating for Cameron `N+2` coupling matrices, and silencing a misleading upstream passivity warning. Verified with `40/40` SymPy-and-code cross-checks, `400/400` pytest tests, `mypy 0/130`, `ruff 0`, `29` metrics, `19` read-only MCP tools, zero CDN calls, and zero PyPI uploads. Current version: `v1.4.0`.
+Release Notes: `v1.4.1` is a bug-fix maintenance release focused on stricter real-world checks and instrument file compatibility. It adds BOM-aware text loading (UTF-32/UTF-16/UTF-8) across CLI, YAML, Touchstone, CITIFILE, MDIF, `.rfpack.zip`, IPC-D-356A, SPICE, large-signal, and scoring loaders. It tightens IEEE Std 370 fixture checks so symmetric shorts/opens and low-throughput thru lines fail instead of passing, propagates 4-port differential failures, flags low-reflectivity 1x-Reflect loads, elevates non-passive de-embedding and non-reciprocal TRL standards to hard violations, checks non-finite VNA 12-term tracking/`e30`/phase arrays, and checks passivity inside filter forensics and passive SI/PI main channels. It also refines `diff` reporting with interpolation, explicit `--max-delta-db`/`--max-rel-err`/`--fail-on-divergence` flags, and clearer status labels; ensures `rfpack-inspect` always runs live payload audits and marks empty payload dicts `OUT_OF_SCOPE`; masks deep-null phase flips below `-20.5 dB` in undersampling checks; adds `shielded_below_cutoff` mode and geometry/mode validation on waveguide, cavity, and breakdown bounds; and hardens large-signal negative-power/drain-efficiency and CAM over-etch/non-finite `.sNp` checks. Verified with `40/40` SymPy-and-code cross-checks, `409/409` pytest tests, `mypy 0/131`, `ruff 0`, `6/6` self-test controls, `29` metrics, `19` read-only MCP tools, zero CDN calls, and zero PyPI uploads. Current version: `v1.4.1`.

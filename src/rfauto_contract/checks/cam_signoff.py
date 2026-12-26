@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from rfauto_contract.checks.time_domain import compute_tdr_profiles_batch
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, NetworkData
+from rfauto_contract.core.text_io import read_text_auto
 from rfauto_contract.io.touchstone import TouchstoneLoadError, load_touchstone
 
 C0_M_PER_S = 299_792_458.0
@@ -639,70 +640,105 @@ def _check_stackup_dfm(spec: StackupDfmSpec) -> list[CheckResult]:
         angle = spec.etch_sidewall_deg
         angle_ok = spec.etch_sidewall_min_deg <= angle <= spec.etch_sidewall_max_deg
         delta_w_um = 2.0 * spec.copper_thickness_um / math.tan(math.radians(angle))
-        w_eff_top = max(spec.trace_width_um - delta_w_um, 1.0)
-        w_eff_bot = spec.trace_width_um + delta_w_um
-        # Approximate microstrip impedance sensitivity: Z0 ~ 1 / sqrt(W_eff / h + 1.393)
-        h = spec.substrate_height_um
-        z0_nom_proxy = 1.0 / math.sqrt(spec.trace_width_um / h + 1.393)
-        z0_hi = spec.z0_nominal_ohm * (1.0 / math.sqrt(w_eff_top / h + 1.393)) / z0_nom_proxy
-        z0_lo = spec.z0_nominal_ohm * (1.0 / math.sqrt(w_eff_bot / h + 1.393)) / z0_nom_proxy
-        delta_z0_corner = 0.5 * (z0_hi - z0_lo)
-
-        skin_depth_m = math.sqrt(1.0 / (math.pi * spec.f_max_hz * MU0_H_PER_M * SIGMA_CU_S_PER_M))
-        skin_depth_um = max(skin_depth_m * 1e6, 1e-6)
-        k_hammerstad = 1.0 + (2.0 / math.pi) * math.atan(
-            1.4 * (spec.foil_rq_um / skin_depth_um) ** 2
-        )
-        if spec.huray_sphere_radius_um is not None and spec.huray_surface_ratio is not None:
-            k_rough = 1.0 + spec.huray_surface_ratio / (
-                1.0
-                + skin_depth_um / spec.huray_sphere_radius_um
-                + 0.5 * (skin_depth_um / spec.huray_sphere_radius_um) ** 2
+        if delta_w_um >= spec.trace_width_um:
+            results.append(
+                CheckResult(
+                    rule_id="checks.cam.dfm.etch_roughness",
+                    category="cam",
+                    tier=VerdictTier.HARD_VIOLATION,
+                    status=CheckStatus.FAIL,
+                    measured=delta_w_um,
+                    limit=spec.trace_width_um,
+                    margin=spec.trace_width_um - delta_w_um,
+                    units="um",
+                    message=(
+                        f"OVER_ETCH_OPEN: trapezoidal etch loss delta_w={delta_w_um:.2f} um "
+                        f">= trace_width={spec.trace_width_um:.2f} um "
+                        f"(sidewall={angle:.1f} deg, Cu={spec.copper_thickness_um:.1f} um); "
+                        "top trace width collapses to <= 0 um."
+                    ),
+                    remediation_hint=(
+                        "Increase trace width, reduce copper thickness, or steepen etch "
+                        "sidewall angle so delta_w < trace_width."
+                    ),
+                    details={
+                        "reason_code": "OVER_ETCH_OPEN",
+                        "etch_sidewall_deg": angle,
+                        "delta_w_um": delta_w_um,
+                        "trace_width_um": spec.trace_width_um,
+                        "derived": True,
+                    },
+                )
             )
-            rough_model = "huray_snowball"
+            w_eff_top = None
         else:
-            k_rough = k_hammerstad
-            rough_model = "hammerstad_jensen"
+            w_eff_top = spec.trace_width_um - delta_w_um
+        if w_eff_top is not None:
+            w_eff_bot = spec.trace_width_um + delta_w_um
+            # Approximate microstrip impedance sensitivity: Z0 ~ 1 / sqrt(W_eff / h + 1.393)
+            h = spec.substrate_height_um
+            z0_nom_proxy = 1.0 / math.sqrt(spec.trace_width_um / h + 1.393)
+            z0_hi = spec.z0_nominal_ohm * (1.0 / math.sqrt(w_eff_top / h + 1.393)) / z0_nom_proxy
+            z0_lo = spec.z0_nominal_ohm * (1.0 / math.sqrt(w_eff_bot / h + 1.393)) / z0_nom_proxy
+            delta_z0_corner = 0.5 * (z0_hi - z0_lo)
 
-        ok_etch = angle_ok and (delta_z0_corner <= spec.max_z0_corner_delta_ohm)
-        results.append(
-            CheckResult(
-                rule_id="checks.cam.dfm.etch_roughness",
-                category="cam",
-                tier=VerdictTier.CONDITIONAL_BOUND,
-                status=CheckStatus.PASS if ok_etch else CheckStatus.FAIL,
-                measured=delta_z0_corner,
-                limit=spec.max_z0_corner_delta_ohm,
-                margin=spec.max_z0_corner_delta_ohm - delta_z0_corner,
-                units="Ohm",
-                message=(
-                    f"Etch sidewall={angle:.1f} deg "
-                    f"(allowed {spec.etch_sidewall_min_deg:.0f}-"
-                    f"{spec.etch_sidewall_max_deg:.0f} deg), "
-                    f"Z0 corner=[{z0_lo:.2f}, {z0_hi:.2f}] Ohm "
-                    f"(+/-{delta_z0_corner:.2f} Ohm), "
-                    f"{rough_model} K_sr={k_rough:.3f} at {spec.f_max_hz / 1e9:.2f} GHz."
-                ),
-                remediation_hint=(
-                    None
-                    if ok_etch
-                    else "Keep trapezoidal etch sidewall within 45-75 deg, tighten copper "
-                    "thickness tolerance, or specify smoother HVLP/VLP foil."
-                ),
-                details={
-                    "etch_sidewall_deg": angle,
-                    "angle_in_range": angle_ok,
-                    "delta_w_um": delta_w_um,
-                    "z0_corner_min_ohm": z0_lo,
-                    "z0_corner_max_ohm": z0_hi,
-                    "delta_z0_corner_ohm": delta_z0_corner,
-                    "skin_depth_um": skin_depth_um,
-                    "roughness_model": rough_model,
-                    "roughness_factor_k": k_rough,
-                    "derived": True,
-                },
+            skin_depth_m = math.sqrt(
+                1.0 / (math.pi * spec.f_max_hz * MU0_H_PER_M * SIGMA_CU_S_PER_M)
             )
-        )
+            skin_depth_um = max(skin_depth_m * 1e6, 1e-6)
+            k_hammerstad = 1.0 + (2.0 / math.pi) * math.atan(
+                1.4 * (spec.foil_rq_um / skin_depth_um) ** 2
+            )
+            if spec.huray_sphere_radius_um is not None and spec.huray_surface_ratio is not None:
+                k_rough = 1.0 + spec.huray_surface_ratio / (
+                    1.0
+                    + skin_depth_um / spec.huray_sphere_radius_um
+                    + 0.5 * (skin_depth_um / spec.huray_sphere_radius_um) ** 2
+                )
+                rough_model = "huray_snowball"
+            else:
+                k_rough = k_hammerstad
+                rough_model = "hammerstad_jensen"
+
+            ok_etch = angle_ok and (delta_z0_corner <= spec.max_z0_corner_delta_ohm)
+            results.append(
+                CheckResult(
+                    rule_id="checks.cam.dfm.etch_roughness",
+                    category="cam",
+                    tier=VerdictTier.CONDITIONAL_BOUND,
+                    status=CheckStatus.PASS if ok_etch else CheckStatus.FAIL,
+                    measured=delta_z0_corner,
+                    limit=spec.max_z0_corner_delta_ohm,
+                    margin=spec.max_z0_corner_delta_ohm - delta_z0_corner,
+                    units="Ohm",
+                    message=(
+                        f"Etch sidewall={angle:.1f} deg "
+                        f"(allowed {spec.etch_sidewall_min_deg:.0f}-"
+                        f"{spec.etch_sidewall_max_deg:.0f} deg), "
+                        f"Z0 corner=[{z0_lo:.2f}, {z0_hi:.2f}] Ohm "
+                        f"(+/-{delta_z0_corner:.2f} Ohm), "
+                        f"{rough_model} K_sr={k_rough:.3f} at {spec.f_max_hz / 1e9:.2f} GHz."
+                    ),
+                    remediation_hint=(
+                        None
+                        if ok_etch
+                        else "Keep trapezoidal etch sidewall within 45-75 deg, tighten copper "
+                        "thickness tolerance, or specify smoother HVLP/VLP foil."
+                    ),
+                    details={
+                        "etch_sidewall_deg": angle,
+                        "angle_in_range": angle_ok,
+                        "delta_w_um": delta_w_um,
+                        "z0_corner_min_ohm": z0_lo,
+                        "z0_corner_max_ohm": z0_hi,
+                        "delta_z0_corner_ohm": delta_z0_corner,
+                        "skin_depth_um": skin_depth_um,
+                        "roughness_model": rough_model,
+                        "roughness_factor_k": k_rough,
+                        "derived": True,
+                    },
+                )
+            )
 
     # 3d. Ground via-fence pitch <= lambda_g(f_max) / 8 & reference-plane split guard
     if spec.via_fence_pitch_mm is not None or spec.ref_plane_splits_crossed > 0:
@@ -725,20 +761,25 @@ def _check_stackup_dfm(spec: StackupDfmSpec) -> list[CheckResult]:
             msgs.append(
                 f"ref_plane_splits_crossed={spec.ref_plane_splits_crossed} (must be 0)"
             )
+        split_only = spec.via_fence_pitch_mm is None and spec.ref_plane_splits_crossed > 0
         results.append(
             CheckResult(
                 rule_id="checks.cam.dfm.via_fence_and_ref_plane",
                 category="cam",
                 tier=VerdictTier.CONDITIONAL_BOUND,
                 status=CheckStatus.PASS if ok_fence else CheckStatus.FAIL,
-                measured=spec.via_fence_pitch_mm,
-                limit=max_pitch_mm,
+                measured=(
+                    float(spec.ref_plane_splits_crossed)
+                    if split_only
+                    else spec.via_fence_pitch_mm
+                ),
+                limit=0.0 if split_only else max_pitch_mm,
                 margin=(
                     max_pitch_mm - spec.via_fence_pitch_mm
                     if spec.via_fence_pitch_mm is not None
                     else -float(spec.ref_plane_splits_crossed)
                 ),
-                units="mm",
+                units="splits" if split_only else "mm",
                 message="Via-fence & reference-plane check: " + "; ".join(msgs) + ".",
                 remediation_hint=(
                     None
@@ -774,6 +815,22 @@ def _check_cad_cam_snp_arbitration(
                 f"CAD vs CAM port-count mismatch: CAD={cad_net.n_ports} vs CAM={cam_net.n_ports}."
             ),
             details={"cad_ports": cad_net.n_ports, "cam_ports": cam_net.n_ports},
+        )
+    if not (cad_net.is_finite and cam_net.is_finite):
+        return CheckResult(
+            rule_id="checks.cam.snp_arbitration",
+            category="cam",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.FAIL,
+            message=(
+                "CAD vs CAM arbitration HARD_VIOLATION: non-finite values detected "
+                f"(cad_finite={cad_net.is_finite}, cam_finite={cam_net.is_finite})."
+            ),
+            details={
+                "cad_is_finite": cad_net.is_finite,
+                "cam_is_finite": cam_net.is_finite,
+                "reason_code": "SNP_NON_FINITE",
+            },
         )
     if (
         cad_net.n_freqs == cam_net.n_freqs
@@ -878,7 +935,10 @@ def evaluate_cam_signoff(
         results.append(_check_geometric_equiv(manifest.geometric_equiv))
 
     if ipc356_path is not None:
-        ipc_text = Path(ipc356_path).read_text(encoding="utf-8")
+        try:
+            ipc_text = read_text_auto(Path(ipc356_path))
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"Failed to decode IPC-D-356A file {ipc356_path}: {exc}") from exc
         records = parse_ipc356_d356(ipc_text)
         results.append(_check_ipc356_lvs(records, manifest.lvs))
 

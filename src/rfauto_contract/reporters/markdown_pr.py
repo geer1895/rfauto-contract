@@ -115,12 +115,29 @@ class MarkdownPRReporter:
 
 def render_diff_markdown(diff: dict[str, Any]) -> str:
     """Render a semantic diff dictionary produced by diff_networks() as PR Markdown."""
-    status_tag = "REGRESSED" if diff.get("any_regression") else "OK"
+    badge_map = {
+        "REGRESSED": "REGRESSED",
+        "DIVERGED": "DIVERGED",
+        "DIVERGED_NO_CONTRACT": "DIVERGED (no contract)",
+        "ALIGNED_NO_CONTRACT": "ALIGNED (no contract)",
+        "OK": "OK",
+    }
+    raw_status = str(diff.get("diff_status") or "")
+    status_tag = badge_map.get(
+        raw_status, "REGRESSED" if diff.get("any_regression") else "OK"
+    )
+    arb_status = diff.get("arbitration_status")
+    diag_code = diff.get("diagnostic_code")
+    arb_text = f"`{arb_status}` (`{diag_code}`)" if arb_status and diag_code else (
+        f"`{arb_status or diag_code or 'N/A'}`"
+    )
     lines = [
         f"## rf-contract S-Parameter Diff — **{status_tag}**",
         "",
         f"- **Base**: `{diff.get('base')}`",
         f"- **Candidate**: `{diff.get('candidate')}`",
+        f"- **Arbitration**: {arb_text}",
+        f"- **Diverged**: `{diff.get('diverged', False)}`",
         f"- **Max |ΔS|**: `{_fmt(diff.get('overlap_max_mag_diff_db'), ' dB')}`",
         f"- **Mean |ΔS|**: `{_fmt(diff.get('overlap_mean_mag_diff_db'), ' dB')}`",
         f"- **Complex rel err**: `{_fmt(diff.get('overlap_complex_rel_err'))}`",

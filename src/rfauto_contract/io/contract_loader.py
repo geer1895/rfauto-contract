@@ -13,6 +13,7 @@ import yaml
 from pydantic import ValidationError
 
 from rfauto_contract.core.models import ContractSpec
+from rfauto_contract.core.text_io import read_text_auto
 
 _GLOB_CHARS = frozenset("*?[")
 
@@ -98,8 +99,8 @@ def load_contract(path: str | Path) -> LoadedContract:
     if not contract_path.is_file():
         raise ContractLoadError(f"Contract path is not a file: {contract_path}")
     try:
-        text = contract_path.read_text(encoding="utf-8")
-    except OSError as exc:
+        text = read_text_auto(contract_path)
+    except (OSError, UnicodeDecodeError) as exc:
         raise ContractLoadError(f"Failed to read contract file {contract_path}: {exc}") from exc
     try:
         raw = yaml.safe_load(text)
@@ -145,9 +146,9 @@ def verify_contract_lock(
     if not l_path.exists():
         return False, f"Lock file not found: {l_path}"
     try:
-        data = json.loads(l_path.read_text(encoding="utf-8"))
+        data = json.loads(read_text_auto(l_path))
         expected = str(data["sha256"])
-    except (OSError, json.JSONDecodeError, KeyError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, KeyError) as exc:
         return False, f"Invalid lock file {l_path}: {exc}"
     actual = compute_contract_sha256(c_path)
     if actual != expected:

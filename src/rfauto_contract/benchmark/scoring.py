@@ -11,6 +11,7 @@ from typing import Any
 
 from rfauto_contract.core.enums import CheckStatus
 from rfauto_contract.core.models import ContractReport, RLVRRewardSummary
+from rfauto_contract.core.text_io import read_text_auto
 
 
 def pass_at_k(n: int, c: int, k: int) -> float:
@@ -355,7 +356,7 @@ def score_runs_dir(
         raise FileNotFoundError(f"Runs directory not found: {root}")
     records: list[dict[str, Any]] = []
     for json_file in sorted(root.rglob("*.json")):
-        payload = json.loads(json_file.read_text(encoding="utf-8"))
+        payload = json.loads(read_text_auto(json_file))
         if isinstance(payload, list):
             records.extend(item for item in payload if isinstance(item, dict))
         elif isinstance(payload, dict):

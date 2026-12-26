@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 
 from rfauto_contract.core.models import NetworkData
+from rfauto_contract.core.text_io import read_text_auto
 from rfauto_contract.io.touchstone import TouchstoneLoadError
 
 _VAR_DECL_RE = re.compile(
@@ -222,6 +223,10 @@ def load_mdif(path: str | Path, *, default_z0_ohm: float = 50.0) -> MdifDataset:
     src = Path(path)
     if not src.is_file():
         raise TouchstoneLoadError(f"MDIF file not found: {src}")
+    try:
+        text = read_text_auto(src)
+    except UnicodeDecodeError as exc:
+        raise TouchstoneLoadError(f"Failed to decode MDIF file {src}: {exc}") from exc
     return parse_mdif_text(
-        src.read_text(encoding="utf-8"), source_path=src, default_z0_ohm=default_z0_ohm
+        text, source_path=src, default_z0_ohm=default_z0_ohm
     )

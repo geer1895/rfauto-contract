@@ -33,7 +33,7 @@ def _make_pam4_channel(
 ) -> NetworkData:
     s_jw = 1j * 2.0 * math.pi * freqs
     w_c = 2.0 * math.pi * f_3db_hz
-    h = np.exp(-s_jw * 30e-12) / (1.0 + s_jw / w_c)
+    h = (1.0 - refl_amp) * np.exp(-s_jw * 30e-12) / (1.0 + s_jw / w_c)
     s = np.zeros((freqs.size, 2, 2), dtype=np.complex128)
     s[:, 1, 0] = s[:, 0, 1] = h
     s[:, 0, 0] = s[:, 1, 1] = refl_amp * np.exp(-s_jw * 60e-12)
@@ -65,7 +65,7 @@ def _make_pdn_2port(
 
 
 def test_w7_pam4_com_erl() -> None:
-    assert __version__ == "1.4.0"
+    assert __version__ == "1.4.1"
     freqs_112 = np.linspace(0.0, 40.0e9, 401)
     good_ch = _make_pam4_channel(freqs_112, f_3db_hz=45.0e9, refl_amp=0.02)
     bad_ch = _make_pam4_channel(freqs_112, f_3db_hz=6.0e9, refl_amp=0.45)

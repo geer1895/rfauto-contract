@@ -56,6 +56,12 @@ class PowerHandlingBreakdownRule:
     ) -> tuple[bool, list[str], str]:
         _ = (spec, base_dir)
         geom = str(config.get("geometry", "coax")).lower()
+        if geom not in ("coax", "waveguide"):
+            return (
+                False,
+                [],
+                f"Unsupported geometry {geom!r} (expected 'coax' or 'waveguide').",
+            )
         if config.get("target_power_w") is None or config.get("e_max_v_per_m") is None:
             return False, [], "Missing 'target_power_w' or 'e_max_v_per_m'."
         if geom == "coax" and (config.get("inner_r") is None or config.get("outer_r") is None):

@@ -24,6 +24,7 @@ import numpy as np
 import numpy.typing as npt
 
 from rfauto_contract.core.models import NetworkData, NoiseData
+from rfauto_contract.core.text_io import read_text_auto
 from rfauto_contract.io.touchstone import TouchstoneLoadError
 
 _FREQ_SCALE: dict[str, float] = {
@@ -461,8 +462,12 @@ def load_touchstone_v21(
     src = Path(path)
     if not src.is_file():
         raise TouchstoneLoadError(f"Touchstone 2.1 file not found: {src}")
+    try:
+        text = read_text_auto(src)
+    except UnicodeDecodeError as exc:
+        raise TouchstoneLoadError(f"Failed to decode Touchstone 2.1 file {src}: {exc}") from exc
     return parse_touchstone_v21_text(
-        src.read_text(encoding="utf-8-sig"),
+        text,
         source_path=src,
         convert_mixed_mode_to_se=convert_mixed_mode_to_se,
     )

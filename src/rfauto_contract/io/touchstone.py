@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 
 from rfauto_contract.core.models import NetworkData, NoiseData
+from rfauto_contract.core.text_io import decode_text_bytes
 from rfauto_contract.io.touchstone_fast import FallbackToSkrf, parse_touchstone_fast
 
 
@@ -101,35 +102,37 @@ def _sniff_needs_v21(file_path: Path) -> bool:
     read = 0
     in_info = False
     seen_keyword = False
-    with file_path.open("r", encoding="utf-8-sig", errors="ignore") as fh:
-        for raw in fh:
-            read += len(raw)
-            if read > _SNIFF_MAX_BYTES:
-                break
-            line = raw.split("!", 1)[0].strip().lower()
-            if not line:
-                continue
-            if in_info:
-                if line.startswith("[end information]"):
-                    in_info = False
-                continue
-            if line.startswith("[begin information]"):
-                in_info = True
-                continue
-            if line.startswith("["):
-                seen_keyword = True
-            m_ver = _VERSION_RE.match(line)
-            if m_ver:
-                if m_ver.group(1) == "2.1":
-                    return True
-                continue
-            if line.startswith("[mixed-mode order]"):
+    with file_path.open("rb") as fh:
+        raw_head = fh.read(_SNIFF_MAX_BYTES)
+    text = decode_text_bytes(raw_head, errors="replace")
+    for raw in text.splitlines():
+        read += len(raw)
+        if read > _SNIFF_MAX_BYTES:
+            break
+        line = raw.split("!", 1)[0].strip().lower()
+        if not line:
+            continue
+        if in_info:
+            if line.startswith("[end information]"):
+                in_info = False
+            continue
+        if line.startswith("[begin information]"):
+            in_info = True
+            continue
+        if line.startswith("["):
+            seen_keyword = True
+        m_ver = _VERSION_RE.match(line)
+        if m_ver:
+            if m_ver.group(1) == "2.1":
                 return True
-            if line.startswith(("[network data]", "[noise data]", "[end]")):
-                break
-            if not seen_keyword and (line[0].isdigit() or line[0] in "+-."):
-                # TS 1.x data row reached (TS 2.x numeric [Reference] rows keep scanning).
-                break
+            continue
+        if line.startswith("[mixed-mode order]"):
+            return True
+        if line.startswith(("[network data]", "[noise data]", "[end]")):
+            break
+        if not seen_keyword and (line[0].isdigit() or line[0] in "+-."):
+            # TS 1.x data row reached (TS 2.x numeric [Reference] rows keep scanning).
+            break
     return False
 
 
