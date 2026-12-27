@@ -24,7 +24,7 @@ _SRC_ROOT = REPO_ROOT / "src" / "rfauto_contract"
 
 
 def test_stage2a_40_bounds_sympy_audit_and_invariants() -> None:
-    assert __version__ == "1.4.2"
+    assert __version__ == "1.4.3"
     cat = RuleCatalogService().summary()
     assert cat["bounds_count"] == 40
     assert cat["core_rf_count"] == 30

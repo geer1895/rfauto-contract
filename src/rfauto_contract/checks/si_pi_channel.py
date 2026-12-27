@@ -650,9 +650,11 @@ def evaluate_multi_aggressor_crosstalk(
 
     def _accumulate(
         items: list[NetworkData | str | Path], label: str
-    ) -> tuple[float, float, dict[str, Any] | None]:
+    ) -> tuple[float, float, int, list[str], dict[str, Any] | None]:
         var_sum = 0.0
         ps_nyq_lin = 0.0
+        nyq_count = 0
+        nyq_warnings: list[str] = []
         for idx, item in enumerate(items):
             net = _load_channel_network(item, freqs_hz=freq_hz)
             sv_max = _max_singular_value_network(net)
@@ -660,6 +662,8 @@ def evaluate_multi_aggressor_crosstalk(
                 return (
                     0.0,
                     0.0,
+                    0,
+                    [],
                     {
                         "hard_violation": True,
                         "exit_code": 2,
@@ -706,24 +710,36 @@ def evaluate_multi_aggressor_crosstalk(
                 ** 2
             )
             var_sum += float(np.trapezoid(s_tx * (mag_grid**2) * h_rx_sq, f_grid))
-            mag_nyq = float(np.interp(f_nyq_hz, net.freq_hz, np.abs(h_agg)))
-            ps_nyq_lin += mag_nyq * mag_nyq
-        return var_sum, ps_nyq_lin, None
+            if float(net.freq_hz[0]) <= f_nyq_hz <= float(net.freq_hz[-1]):
+                mag_nyq = float(np.interp(f_nyq_hz, net.freq_hz, np.abs(h_agg)))
+                ps_nyq_lin += mag_nyq * mag_nyq
+                nyq_count += 1
+            else:
+                nyq_warnings.append(
+                    f"{label} aggressor #{idx} does not cover f_nyq={f_nyq_hz / 1e9:.4g} GHz "
+                    f"(span [{float(net.freq_hz[0]) / 1e9:.4g}, "
+                    f"{float(net.freq_hz[-1]) / 1e9:.4g}] GHz); skipped Nyquist sample."
+                )
+        return var_sum, ps_nyq_lin, nyq_count, nyq_warnings, None
 
-    fext_var, fext_ps_lin, err = _accumulate(fext_list, "FEXT")
+    fext_var, fext_ps_lin, fext_nyq_n, fext_warn, err = _accumulate(fext_list, "FEXT")
     if err is not None:
         return err
-    next_var, next_ps_lin, err = _accumulate(next_list, "NEXT")
+    next_var, next_ps_lin, next_nyq_n, next_warn, err = _accumulate(next_list, "NEXT")
     if err is not None:
         return err
 
     icn_fext_mv = math.sqrt(max(0.0, fext_var)) * 1000.0
     icn_next_mv = math.sqrt(max(0.0, next_var)) * 1000.0
     icn_total_mv = math.sqrt(max(0.0, fext_var + next_var)) * 1000.0
-    ps_fext_db = (10.0 * math.log10(max(fext_ps_lin, 1e-30))) if fext_list else None
-    ps_next_db = (10.0 * math.log10(max(next_ps_lin, 1e-30))) if next_list else None
+    ps_fext_db = (10.0 * math.log10(max(fext_ps_lin, 1e-30))) if fext_nyq_n > 0 else None
+    ps_next_db = (10.0 * math.log10(max(next_ps_lin, 1e-30))) if next_nyq_n > 0 else None
     tot_ps_lin = fext_ps_lin + next_ps_lin
-    ps_xtalk_db = (10.0 * math.log10(max(tot_ps_lin, 1e-30))) if tot_ps_lin > 0.0 else None
+    ps_xtalk_db = (
+        (10.0 * math.log10(max(tot_ps_lin, 1e-30)))
+        if (fext_nyq_n + next_nyq_n) > 0 and tot_ps_lin > 0.0
+        else None
+    )
     icr_nyq_db = (
         (thru_nyq_mag_db - ps_xtalk_db)
         if (thru_nyq_mag_db is not None and ps_xtalk_db is not None)
@@ -741,6 +757,9 @@ def evaluate_multi_aggressor_crosstalk(
         "ps_xtalk_nyq_db": round(ps_xtalk_db, 6) if ps_xtalk_db is not None else None,
         "icr_nyq_db": round(icr_nyq_db, 6) if icr_nyq_db is not None else None,
     }
+    all_warnings = [*fext_warn, *next_warn]
+    if all_warnings:
+        out["warnings"] = all_warnings
     json.dumps(out, allow_nan=False)
     return out
 

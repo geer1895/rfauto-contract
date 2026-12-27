@@ -216,8 +216,110 @@ def _detect_port_polarity_fast(
     return pol
 
 
-def _center_freq_hz(freqs: npt.NDArray[np.float64], s: npt.NDArray[np.complex128]) -> float | None:
-    """Estimate passband/resonance center frequency from S21 peak (2+ ports) or S11 dip."""
+def _build_symmetric_overlap_grid(
+    f_pri: npt.NDArray[np.float64],
+    f_sec: npt.NDArray[np.float64],
+    f_lo: float,
+    f_hi: float,
+    rtol: float = 1e-9,
+    atol: float = 1e-3,
+) -> tuple[npt.NDArray[np.float64], int, int]:
+    """Build a symmetric deduplicated union overlap grid on [f_lo, f_hi].
+
+    Returns ``(grid, only_in_base_count, only_in_candidate_count)`` where
+    ``grid(A, B)`` and ``grid(B, A)`` are bit-exact identical.
+    """
+    a = np.asarray(f_pri, dtype=np.float64)
+    b = np.asarray(f_sec, dtype=np.float64)
+    a_in = np.sort(a[(a >= f_lo) & (a <= f_hi)])
+    b_in = np.sort(b[(b >= f_lo) & (b <= f_hi)])
+
+    def _count_only_in(
+        src: npt.NDArray[np.float64], ref: npt.NDArray[np.float64]
+    ) -> int:
+        if src.size == 0:
+            return 0
+        if ref.size == 0:
+            return int(src.size)
+        idx = np.searchsorted(ref, src, side="left")
+        right_idx = np.minimum(idx, ref.size - 1)
+        left_idx = np.maximum(idx - 1, 0)
+        nearest = np.minimum(np.abs(src - ref[left_idx]), np.abs(ref[right_idx] - src))
+        tol = np.maximum(rtol * np.abs(src), atol)
+        return int(np.sum(nearest > tol))
+
+    only_in_base = _count_only_in(a_in, b_in)
+    only_in_cand = _count_only_in(b_in, a_in)
+
+    combined = np.concatenate([a_in, b_in])
+    if combined.size == 0:
+        return np.array([f_lo, f_hi], dtype=np.float64), only_in_base, only_in_cand
+    combined.sort()
+
+    clusters: list[float] = []
+    c_start = 0
+    n_tot = int(combined.size)
+    for i in range(1, n_tot):
+        prev = float(combined[i - 1])
+        cur = float(combined[i])
+        tol = max(rtol * max(abs(prev), abs(cur)), atol)
+        if abs(cur - prev) > tol:
+            clusters.append(float(np.mean(combined[c_start:i])))
+            c_start = i
+    clusters.append(float(np.mean(combined[c_start:n_tot])))
+    grid = np.asarray(clusters, dtype=np.float64)
+    if grid.size < 2 and f_lo < f_hi:
+        grid = np.array([f_lo, f_hi], dtype=np.float64)
+    return grid, only_in_base, only_in_cand
+
+
+def _select_center_freq_channel(
+    s_pri: npt.NDArray[np.complex128],
+    s_sec: npt.NDArray[np.complex128],
+) -> tuple[int, int, str]:
+    """Select a shared channel (row, col, label) for center-frequency shift comparison."""
+    n = int(s_pri.shape[1])
+    if n <= 1:
+        return 0, 0, "S11"
+    if (
+        float(np.max(np.abs(s_pri[:, 1, 0]))) >= 1e-4
+        and float(np.max(np.abs(s_sec[:, 1, 0]))) >= 1e-4
+    ):
+        return 1, 0, "S21"
+    if n > 2:
+        best_pair: tuple[int, int] | None = None
+        best_peak = 0.0
+        for i in range(n):
+            for j in range(n):
+                if i == j:
+                    continue
+                joint_peak = float(
+                    np.max(np.maximum(np.abs(s_pri[:, i, j]), np.abs(s_sec[:, i, j])))
+                )
+                if joint_peak > best_peak:
+                    best_peak = joint_peak
+                    best_pair = (i, j)
+        if best_pair is not None and best_peak >= 1e-4:
+            ri, cj = best_pair
+            return ri, cj, f"S{ri + 1}{cj + 1}"
+        return 0, 0, "S11"
+    return 1, 0, "S21"
+
+
+def _center_freq_hz(
+    freqs: npt.NDArray[np.float64],
+    s: npt.NDArray[np.complex128],
+    channel: tuple[int, int] | None = None,
+) -> float | None:
+    """Estimate passband/resonance center frequency from chosen channel (default S21/S11)."""
+    if channel is not None:
+        row, col = channel
+        mag = np.abs(s[:, row, col])
+        if row == col:
+            return float(freqs[int(np.argmin(mag))])
+        if float(np.max(mag)) < 1e-4:
+            return None
+        return float(freqs[int(np.argmax(mag))])
     if s.shape[1] >= 2:
         mag = np.abs(s[:, 1, 0])
         if float(np.max(mag)) < 1e-4:
@@ -237,7 +339,8 @@ def _calibrate_port_offsets_and_polarity(
 ) -> tuple[npt.NDArray[np.complex128], list[float], list[int], float]:
     """Fit per-port diagonal delay & 180-deg polarity flips minimizing ||S1 - Phi S2 Phi||."""
     n = s_pri.shape[1]
-    raw_rms = float(np.linalg.norm(s_pri - s_sec) / max(float(np.linalg.norm(s_pri)), 1e-9))
+    sym_denom = max(float(np.linalg.norm(s_pri)), float(np.linalg.norm(s_sec)), 1e-9)
+    raw_rms = float(np.linalg.norm(s_pri - s_sec) / sym_denom)
     if max_delay_s <= 0.0 and not allow_polarity_flip:
         return s_sec, [0.0] * n, [1] * n, raw_rms
 
@@ -288,7 +391,7 @@ def _calibrate_port_offsets_and_polarity(
             )
         )
         s_aligned = s_pol * phase_mat
-        rms = float(np.linalg.norm(s_pri - s_aligned) / max(float(np.linalg.norm(s_pri)), 1e-9))
+        rms = float(np.linalg.norm(s_pri - s_aligned) / sym_denom)
         if rms < best_rms:
             best_rms = rms
             best_s = s_aligned
@@ -369,9 +472,9 @@ def arbitrate_solvers(
             message="Abstained: primary and secondary solvers have no overlapping frequency band.",
         )
 
-    grid = pri_ren.freq_hz[(pri_ren.freq_hz >= f_lo) & (pri_ren.freq_hz <= f_hi)]
-    if grid.size < 4:
-        grid = np.linspace(f_lo, f_hi, 101)
+    grid, only_in_base_count, only_in_candidate_count = _build_symmetric_overlap_grid(
+        pri_ren.freq_hz, sec_ren.freq_hz, f_lo, f_hi
+    )
 
     n = pri_ren.n_ports
     s_pri = np.zeros((grid.size, n, n), dtype=np.complex128)
@@ -381,7 +484,10 @@ def arbitrate_solvers(
             s_pri[:, i, j] = _resample_mag_phase(pri_ren.freq_hz, pri_ren.s[:, i, j], grid)
             s_sec[:, i, j] = _resample_mag_phase(sec_ren.freq_hz, sec_ren.s[:, i, j], grid)
 
-    raw_rms = float(np.linalg.norm(s_pri - s_sec) / max(float(np.linalg.norm(s_pri)), 1e-9))
+    raw_rms = float(
+        np.linalg.norm(s_pri - s_sec)
+        / max(float(np.linalg.norm(s_pri)), float(np.linalg.norm(s_sec)), 1e-9)
+    )
 
     # Step 2: Detect port reference-plane offset or 180-deg polarity flip.
     s_aligned, port_delays_s, port_pol, aligned_rms = _calibrate_port_offsets_and_polarity(
@@ -392,13 +498,15 @@ def arbitrate_solvers(
         allow_polarity_flip=allow_polarity_flip_detect,
     )
 
-    # IEEE Std 1597.1 FSV metrics computed on active S-parameter dB magnitudes.
+    # IEEE Std 1597.1 FSV metrics computed on noise-floor-clamped active dB magnitudes.
     fsv_list: list[dict[str, Any]] = []
     for i in range(n):
         for j in range(n):
-            m1_db = 20.0 * np.log10(np.maximum(np.abs(s_pri[:, i, j]), 1e-15))
-            m2_db = 20.0 * np.log10(np.maximum(np.abs(s_sec[:, i, j]), 1e-15))
-            if float(np.max(np.maximum(m1_db, m2_db))) > noise_floor_db:
+            raw_m1_db = 20.0 * np.log10(np.maximum(np.abs(s_pri[:, i, j]), 1e-15))
+            raw_m2_db = 20.0 * np.log10(np.maximum(np.abs(s_sec[:, i, j]), 1e-15))
+            if float(np.max(np.maximum(raw_m1_db, raw_m2_db))) > noise_floor_db:
+                m1_db = np.maximum(raw_m1_db, noise_floor_db)
+                m2_db = np.maximum(raw_m2_db, noise_floor_db)
                 fsv_list.append(compute_fsv_metrics(grid, m1_db, m2_db))
     if fsv_list:
         fsv_adm = float(np.mean([f["adm"] for f in fsv_list]))
@@ -414,7 +522,9 @@ def arbitrate_solvers(
     }
 
     err_norm = np.linalg.norm(s_pri - s_sec, axis=(1, 2))
-    ref_norm = np.maximum(np.linalg.norm(s_pri, axis=(1, 2)), 1e-9)
+    norm_pri = np.linalg.norm(s_pri, axis=(1, 2))
+    norm_sec = np.linalg.norm(s_sec, axis=(1, 2))
+    ref_norm = np.maximum(np.maximum(norm_pri, norm_sec), 1e-9)
     rel_err = err_norm / ref_norm
     worst_rel_idx = int(np.argmax(rel_err))
     max_rel = float(rel_err[worst_rel_idx])
@@ -426,26 +536,32 @@ def arbitrate_solvers(
         and (any(abs(d) > 0.05e-12 for d in port_delays_s) or any(p < 0 for p in port_pol))
     )
 
-    mag1_db = 20.0 * np.log10(np.maximum(np.abs(s_pri), 1e-15))
-    mag2_db = 20.0 * np.log10(np.maximum(np.abs(s_sec), 1e-15))
-    active = (mag1_db > noise_floor_db) | (mag2_db > noise_floor_db)
+    raw_mag1_db = 20.0 * np.log10(np.maximum(np.abs(s_pri), 1e-15))
+    raw_mag2_db = 20.0 * np.log10(np.maximum(np.abs(s_sec), 1e-15))
+    active = (raw_mag1_db > noise_floor_db) | (raw_mag2_db > noise_floor_db)
+    mag1_db = np.maximum(raw_mag1_db, noise_floor_db)
+    mag2_db = np.maximum(raw_mag2_db, noise_floor_db)
     if np.any(active):
         diff_db = np.where(active, np.abs(mag1_db - mag2_db), 0.0)
+        mean_mag_diff_db = float(np.mean(diff_db[active]))
         per_freq_db = np.max(diff_db, axis=(1, 2))
         worst_db_idx = int(np.argmax(per_freq_db))
         max_db = float(per_freq_db[worst_db_idx])
         worst_db_freq = float(grid[worst_db_idx])
     else:
+        mean_mag_diff_db = 0.0
         max_db = 0.0
         worst_db_freq = float(grid[0])
+    max_complex_abs_diff = float(np.max(np.abs(s_pri - s_sec)))
 
-    # Step 3: Decoupled center-frequency shift (absolute Hz and percentage).
-    f0_pri = _center_freq_hz(grid, s_pri)
-    f0_sec = _center_freq_hz(grid, s_sec)
+    # Step 3: Decoupled center-frequency shift (absolute Hz and symmetric percentage).
+    cf_row, cf_col, cf_channel = _select_center_freq_channel(s_pri, s_sec)
+    f0_pri = _center_freq_hz(grid, s_pri, channel=(cf_row, cf_col))
+    f0_sec = _center_freq_hz(grid, s_sec, channel=(cf_row, cf_col))
     freq_shift_hz = abs(f0_pri - f0_sec) if (f0_pri is not None and f0_sec is not None) else 0.0
     freq_shift_pct = (
-        100.0 * freq_shift_hz / max(f0_pri, 1.0)
-        if (f0_pri is not None and f0_sec is not None and f0_pri > 0.0)
+        100.0 * freq_shift_hz / max(0.5 * (f0_pri + f0_sec), 1.0)
+        if (f0_pri is not None and f0_sec is not None and (f0_pri + f0_sec) > 0.0)
         else 0.0
     )
 
@@ -533,9 +649,15 @@ def arbitrate_solvers(
         details={
             "diagnostic_code": diag_code,
             "max_mag_diff_db": max_db,
+            "mean_mag_diff_db": mean_mag_diff_db,
+            "max_complex_abs_diff": max_complex_abs_diff,
             "max_complex_rel_err": max_rel,
             "raw_complex_rms": raw_rms,
             "aligned_complex_rms": aligned_rms,
+            "overlap_grid_points": int(grid.size),
+            "only_in_base_count": int(only_in_base_count),
+            "only_in_candidate_count": int(only_in_candidate_count),
+            "center_freq_metric_channel": cf_channel,
             "port_delays_ps": [d * 1e12 for d in port_delays_s],
             "port_polarity": port_pol,
             "suggested_deembed_delay_ps": suggested_deembed_delay_ps,

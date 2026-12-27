@@ -384,7 +384,7 @@ def test_cam_signoff_full_pass_and_hard_violations(tmp_path: Path) -> None:
 
 def test_schema_cam_and_mcp_19_tools_and_version_sync() -> None:
     """schema --kind cam, MCP tools rf_plan_spurious + rf_audit_cam_signoff, version 1.4.0."""
-    assert __version__ == "1.4.2"
+    assert __version__ == "1.4.3"
 
     res_schema = _RUNNER.invoke(app, ["schema", "--kind", "cam"])
     assert res_schema.exit_code == 0

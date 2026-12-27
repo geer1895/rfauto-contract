@@ -2597,8 +2597,10 @@ def evaluate_broadband_mismatch_budget(
                 raise ValueError(f"Stage #{idx} NetworkData must be 2-port, got {st.n_ports}.")
             net_list.append((st.name or f"stage_{idx}", st, True))
         elif isinstance(st, Mapping):
+            from rfauto_contract.core.units import parse_bool
+
             nm = str(st.get("name") or f"stage_{idx}")
-            is_pas = bool(st.get("passive", True))
+            is_pas = parse_bool(st.get("passive", True), default=True)
             if isinstance(st.get("network"), NetworkData):
                 nd = st["network"]
                 if nd.n_ports != 2:
@@ -2640,6 +2642,28 @@ def evaluate_broadband_mismatch_budget(
     # Build common overlapping frequency grid
     if freqs_hz is not None:
         f_grid = np.asarray(freqs_hz, dtype=np.float64)
+        if f_grid.size == 0 or not np.all(np.isfinite(f_grid)):
+            raise ValueError("freqs_hz must be a non-empty finite array.")
+        req_lo = float(np.min(f_grid))
+        req_hi = float(np.max(f_grid))
+        for nm, nd, _ in net_list:
+            st_lo = float(nd.freq_hz[0])
+            st_hi = float(nd.freq_hz[-1])
+            if req_lo < st_lo * (1.0 - 1e-9) or req_hi > st_hi * (1.0 + 1e-9):
+                return {
+                    "schema_version": "1.0",
+                    "status": "OUT_OF_SCOPE",
+                    "exit_code": 0,
+                    "out_of_range_stage": nm,
+                    "requested_band_hz": [req_lo, req_hi],
+                    "stage_band_hz": [st_lo, st_hi],
+                    "message": (
+                        f"Abstained: requested freqs_hz [{req_lo / 1e9:.4g}, "
+                        f"{req_hi / 1e9:.4g}] GHz exceeds stage {nm!r} measured range "
+                        f"[{st_lo / 1e9:.4g}, {st_hi / 1e9:.4g}] GHz."
+                    ),
+                    "derived": True,
+                }
     elif net_list:
         f_lo = max(float(nd.freq_hz[0]) for _, nd, _ in net_list)
         f_hi = min(float(nd.freq_hz[-1]) for _, nd, _ in net_list)

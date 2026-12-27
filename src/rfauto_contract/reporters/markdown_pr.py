@@ -120,6 +120,7 @@ def render_diff_markdown(diff: dict[str, Any]) -> str:
         "DIVERGED": "DIVERGED",
         "DIVERGED_NO_CONTRACT": "DIVERGED (no contract)",
         "ALIGNED_NO_CONTRACT": "ALIGNED (no contract)",
+        "OUT_OF_SCOPE": "OUT_OF_SCOPE",
         "OK": "OK",
     }
     raw_status = str(diff.get("diff_status") or "")

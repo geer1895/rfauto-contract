@@ -12,7 +12,7 @@ import numpy.typing as npt
 
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec, NetworkData
-from rfauto_contract.core.units import parse_frequency_hz
+from rfauto_contract.core.units import parse_bool, parse_frequency_hz
 from rfauto_contract.io.contract_loader import resolve_relative_path
 from rfauto_contract.io.touchstone import TouchstoneLoadError, load_touchstone
 
@@ -516,7 +516,7 @@ class StabilityCirclesRule:
         origin_unstable = bool(
             np.any(np.abs(s_mat[:, 0, 0]) >= 1.0) or np.any(np.abs(s_mat[:, 1, 1]) >= 1.0)
         )
-        require_uncond = bool(config.get("require_unconditional", False))
+        require_uncond = parse_bool(config.get("require_unconditional", False), default=False)
         tier = VerdictTier.HARD_VIOLATION if require_uncond else VerdictTier.CONDITIONAL_BOUND
         if n_unstable == 0 and not origin_unstable:
             status = CheckStatus.PASS

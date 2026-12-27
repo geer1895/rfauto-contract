@@ -38,6 +38,7 @@ from rfauto_contract.bounds.thermal_mds import compute_mds_sensitivity_dbm
 from rfauto_contract.bounds.waveguide_cutoff import compute_rect_wg_cutoff_hz
 from rfauto_contract.bounds.waveguide_loss import compute_rect_wg_te10_alpha_db_per_m
 from rfauto_contract.core.units import (
+    parse_bool,
     parse_capacitance_f,
     parse_db,
     parse_dimensionless,
@@ -108,7 +109,7 @@ def _compute_pareto_curve_impl(
     if key in ("chu_harrington", "chu", "small_antenna"):
         vswr = float(cfg.get("target_vswr", 2.0))
         eta = float(cfg.get("min_radiation_efficiency", 0.9))
-        single_mode = bool(cfg.get("single_mode_linear_pol", False))
+        single_mode = parse_bool(cfg.get("single_mode_linear_pol", False), default=False)
         gamma = max(1e-6, min(0.999, (vswr - 1.0) / (vswr + 1.0)))
         ka_vals = np.linspace(0.2, 1.0, 41)
         coef = 1.0 if single_mode else 0.5

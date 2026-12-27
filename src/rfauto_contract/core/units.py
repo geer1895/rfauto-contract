@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+from typing import Any
 
 _NUMBER_UNIT_RE = re.compile(
     r"^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*([A-Za-z_ΩΩμµ°%]*)\s*$"
@@ -341,3 +342,27 @@ def linear_power_to_db(ratio: float) -> float:
     if isinstance(ratio, bool) or not math.isfinite(ratio) or ratio <= 0.0:
         raise ValueError(f"Linear power ratio must be finite and > 0, got {ratio!r}")
     return float(10.0 * math.log10(ratio))
+
+
+def parse_bool(raw: Any, *, default: bool | None = None) -> bool:
+    """Parse strict boolean flags (bool, 0/1, or true/false/yes/no/on/off strings)."""
+    if raw is None:
+        if default is not None:
+            return default
+        raise ValueError("Boolean value cannot be None.")
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, int):
+        if raw in (0, 1):
+            return bool(raw)
+        raise ValueError(f"Invalid boolean integer: {raw!r} (expected 0 or 1).")
+    if isinstance(raw, str):
+        norm = raw.strip().lower()
+        if norm in ("true", "1", "yes", "on"):
+            return True
+        if norm in ("false", "0", "no", "off"):
+            return False
+        raise ValueError(
+            f"Invalid boolean string {raw!r}; expected true/false, yes/no, on/off, or 1/0."
+        )
+    raise ValueError(f"Invalid boolean value of type {type(raw).__name__}: {raw!r}")

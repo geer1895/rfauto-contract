@@ -6,8 +6,9 @@ from typing import Any
 
 import numpy as np
 
-from rfauto_contract.checks.arbitration import arbitrate_solvers
+from rfauto_contract.checks.arbitration import _build_symmetric_overlap_grid, arbitrate_solvers
 from rfauto_contract.core.models import ContractReport
+from rfauto_contract.core.units import parse_bool
 from rfauto_contract.engine.cache import hash_file_sha256
 from rfauto_contract.engine.runner import diff_networks
 from rfauto_contract.io.touchstone import TouchstoneLoadError
@@ -20,13 +21,19 @@ from rfauto_contract.web.routes.common import DIAG_CACHE, json_resp, load_net_fr
 
 
 def _compute_pair_metrics(base_net: Any, cand_net: Any) -> list[dict[str, Any]]:
-    if base_net.n_ports != cand_net.n_ports or not base_net.is_finite or not cand_net.is_finite:
+    if (
+        base_net.n_ports != cand_net.n_ports
+        or not base_net.is_finite
+        or not cand_net.is_finite
+        or not base_net.is_freq_strictly_ascending
+        or not cand_net.is_freq_strictly_ascending
+    ):
         return []
     f_lo = max(float(base_net.freq_hz[0]), float(cand_net.freq_hz[0]))
     f_hi = min(float(base_net.freq_hz[-1]), float(cand_net.freq_hz[-1]))
     if f_lo >= f_hi:
         return []
-    grid = np.linspace(f_lo, f_hi, min(200, max(24, base_net.n_freqs)))
+    grid, _, _ = _build_symmetric_overlap_grid(base_net.freq_hz, cand_net.freq_hz, f_lo, f_hi)
     pairs: list[tuple[int, int]] = [(0, 0)]
     if base_net.n_ports >= 2:
         pairs = [(0, 0), (1, 0), (0, 1), (1, 1)]
@@ -56,13 +63,22 @@ def _compute_pair_metrics(base_net: Any, cand_net: Any) -> list[dict[str, Any]]:
 
 
 def _compute_residual_trace(base_net: Any, cand_net: Any) -> dict[str, Any] | None:
-    if base_net.n_ports != cand_net.n_ports or not base_net.is_finite or not cand_net.is_finite:
+    if (
+        base_net.n_ports != cand_net.n_ports
+        or not base_net.is_finite
+        or not cand_net.is_finite
+        or not base_net.is_freq_strictly_ascending
+        or not cand_net.is_freq_strictly_ascending
+    ):
         return None
     f_lo = max(float(base_net.freq_hz[0]), float(cand_net.freq_hz[0]))
     f_hi = min(float(base_net.freq_hz[-1]), float(cand_net.freq_hz[-1]))
     if f_lo >= f_hi:
         return None
-    grid = np.linspace(f_lo, f_hi, min(200, max(20, base_net.n_freqs)))
+    grid, _, _ = _build_symmetric_overlap_grid(base_net.freq_hz, cand_net.freq_hz, f_lo, f_hi)
+    if grid.size > 200:
+        idx = np.linspace(0, grid.size - 1, 200, dtype=int)
+        grid = grid[idx]
     pi, pj = (1, 0) if base_net.n_ports >= 2 else (0, 0)
     sb_re = np.interp(grid, base_net.freq_hz, base_net.s[:, pi, pj].real)
     sb_im = np.interp(grid, base_net.freq_hz, base_net.s[:, pi, pj].imag)
@@ -82,7 +98,10 @@ def handle_post_inspect_route(
 ) -> tuple[int, str, bytes] | None:
     if path == "/api/diagnose":
         origin = str(payload.get("origin") or "em_simulation")
-        use_cache = bool(payload.get("use_cache", True))
+        try:
+            use_cache = parse_bool(payload.get("use_cache", True), default=True)
+        except ValueError as exc:
+            return json_resp(400, {"error": str(exc)})
         try:
             net = load_net_from_payload(payload, ds_svc)
             if net is None:
@@ -135,7 +154,11 @@ def handle_post_inspect_route(
             return json_resp(422, {"error": str(exc)})
         diff_out = diff_networks(base_net, cand_net, None)
         arb_out = None
-        if payload.get("arbitrate", True):
+        try:
+            do_arbitrate = parse_bool(payload.get("arbitrate", True), default=True)
+        except ValueError as exc:
+            return json_resp(400, {"error": str(exc)})
+        if do_arbitrate:
             arb_out = arbitrate_solvers(base_net, cand_net).model_dump(mode="json")
         pair_metrics = _compute_pair_metrics(base_net, cand_net)
         worst_pair = (
@@ -242,7 +265,7 @@ def handle_post_inspect_route(
                 {
                     "format": "yaml",
                     "filename": f"{stem}.rfauto-contract.yaml",
-                    "content": yaml.safe_dump(starter, sort_keys=False),
+                    "content": yaml.safe_dump(starter, sort_keys=False, allow_unicode=True),
                 },
             )
         rep = diagnose_network(net, origin=origin)

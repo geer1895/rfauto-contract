@@ -24,9 +24,11 @@ from typing import Any
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from rfauto_contract.checks.arbitration import _build_symmetric_overlap_grid
 from rfauto_contract.checks.time_domain import compute_tdr_profiles_batch
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, NetworkData
+from rfauto_contract.core.renorm import renormalize_network
 from rfauto_contract.core.text_io import read_text_auto
 from rfauto_contract.io.touchstone import TouchstoneLoadError, load_touchstone
 
@@ -832,17 +834,38 @@ def _check_cad_cam_snp_arbitration(
                 "reason_code": "SNP_NON_FINITE",
             },
         )
+    if not (cad_net.is_freq_strictly_ascending and cam_net.is_freq_strictly_ascending):
+        return CheckResult(
+            rule_id="checks.cam.snp_arbitration",
+            category="cam",
+            tier=VerdictTier.SPEC_ASSERTION,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message=(
+                "Abstained: CAD and CAM Touchstone files must have strictly ascending "
+                "frequencies."
+            ),
+            details={
+                "cad_ascending": cad_net.is_freq_strictly_ascending,
+                "cam_ascending": cam_net.is_freq_strictly_ascending,
+                "reason_code": "SNP_NON_ASCENDING_FREQ",
+            },
+        )
+    cad_ren = renormalize_network(cad_net, z_ref=thresholds.z_ref_ohm)
+    cam_ren = renormalize_network(cam_net, z_ref=thresholds.z_ref_ohm)
+
+    only_in_cad = 0
+    only_in_cam = 0
     if (
-        cad_net.n_freqs == cam_net.n_freqs
-        and np.allclose(cad_net.freq_hz, cam_net.freq_hz, rtol=1e-9, atol=1.0)
+        cad_ren.n_freqs == cam_ren.n_freqs
+        and np.allclose(cad_ren.freq_hz, cam_ren.freq_hz, rtol=1e-9, atol=1.0)
     ):
-        s_cam_cmp = cam_net.s
-        cad_s_cmp = cad_net.s
-        f_cmp = cad_net.freq_hz
+        s_cam_cmp = cam_ren.s
+        cad_s_cmp = cad_ren.s
+        f_cmp = cad_ren.freq_hz
         interpolated = False
     else:
-        f_lo = max(float(cad_net.freq_hz[0]), float(cam_net.freq_hz[0]))
-        f_hi = min(float(cad_net.freq_hz[-1]), float(cam_net.freq_hz[-1]))
+        f_lo = max(float(cad_ren.freq_hz[0]), float(cam_ren.freq_hz[0]))
+        f_hi = min(float(cad_ren.freq_hz[-1]), float(cam_ren.freq_hz[-1]))
         if f_hi <= f_lo:
             return CheckResult(
                 rule_id="checks.cam.snp_arbitration",
@@ -851,30 +874,69 @@ def _check_cad_cam_snp_arbitration(
                 status=CheckStatus.FAIL,
                 message="CAD and CAM Touchstone frequency bands do not overlap.",
                 details={
-                    "cad_band_hz": [float(cad_net.freq_hz[0]), float(cad_net.freq_hz[-1])],
-                    "cam_band_hz": [float(cam_net.freq_hz[0]), float(cam_net.freq_hz[-1])],
+                    "cad_band_hz": [float(cad_ren.freq_hz[0]), float(cad_ren.freq_hz[-1])],
+                    "cam_band_hz": [float(cam_ren.freq_hz[0]), float(cam_ren.freq_hz[-1])],
                 },
             )
-        mask = (cad_net.freq_hz >= f_lo) & (cad_net.freq_hz <= f_hi)
-        f_cmp = cad_net.freq_hz[mask]
-        s_cam_cmp = np.empty((f_cmp.size, cad_net.n_ports, cad_net.n_ports), dtype=np.complex128)
-        for i in range(cad_net.n_ports):
-            for j in range(cad_net.n_ports):
-                re = np.interp(f_cmp, cam_net.freq_hz, cam_net.s[:, i, j].real)
-                im = np.interp(f_cmp, cam_net.freq_hz, cam_net.s[:, i, j].imag)
-                s_cam_cmp[:, i, j] = re + 1j * im
-        cad_s_cmp = cad_net.s[mask]
+        f_cmp, only_in_cad, only_in_cam = _build_symmetric_overlap_grid(
+            cad_ren.freq_hz, cam_ren.freq_hz, f_lo, f_hi
+        )
+        cad_s_cmp = np.empty((f_cmp.size, cad_ren.n_ports, cad_ren.n_ports), dtype=np.complex128)
+        s_cam_cmp = np.empty((f_cmp.size, cad_ren.n_ports, cad_ren.n_ports), dtype=np.complex128)
+        for i in range(cad_ren.n_ports):
+            for j in range(cad_ren.n_ports):
+                c_re = np.interp(f_cmp, cad_ren.freq_hz, cad_ren.s[:, i, j].real)
+                c_im = np.interp(f_cmp, cad_ren.freq_hz, cad_ren.s[:, i, j].imag)
+                cad_s_cmp[:, i, j] = c_re + 1j * c_im
+                m_re = np.interp(f_cmp, cam_ren.freq_hz, cam_ren.s[:, i, j].real)
+                m_im = np.interp(f_cmp, cam_ren.freq_hz, cam_ren.s[:, i, j].imag)
+                s_cam_cmp[:, i, j] = m_re + 1j * m_im
         interpolated = True
 
     diff = np.abs(s_cam_cmp - cad_s_cmp)
     max_delta_s = float(np.max(diff))
     worst_idx = int(np.unravel_index(int(np.argmax(diff)), diff.shape)[0])
     worst_freq_hz = float(f_cmp[worst_idx])
-    max_tdr_delta_z0 = _compute_max_tdr_delta_z0(cad_net, cam_net, thresholds.z_ref_ohm)
-    ok = (
-        max_delta_s <= thresholds.max_delta_s_abs
-        and max_tdr_delta_z0 <= thresholds.max_tdr_delta_z0_ohm
-    )
+
+    details: dict[str, Any] = {
+        "max_delta_s_abs": max_delta_s,
+        "max_delta_s_db": 20.0 * math.log10(max(max_delta_s, 1e-15)),
+        "worst_freq_hz": worst_freq_hz,
+        "overlap_grid_points": int(f_cmp.size),
+        "only_in_cad_count": int(only_in_cad),
+        "only_in_cam_count": int(only_in_cam),
+        "interpolated": interpolated,
+    }
+    if cad_ren.n_freqs < 4 or cam_ren.n_freqs < 4:
+        tdr_reason = "TDR requires at least 4 frequency samples"
+        details["max_tdr_delta_z0_ohm"] = None
+        details["tdr_status"] = "OUT_OF_SCOPE"
+        details["tdr_reason"] = tdr_reason
+        s_exceeded = max_delta_s > thresholds.max_delta_s_abs
+        return CheckResult(
+            rule_id="checks.cam.snp_arbitration",
+            category="cam",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.FAIL if s_exceeded else CheckStatus.OUT_OF_SCOPE,
+            measured=max_delta_s,
+            limit=thresholds.max_delta_s_abs,
+            margin=thresholds.max_delta_s_abs - max_delta_s,
+            units="abs",
+            worst_freq_hz=worst_freq_hz,
+            message=(
+                f"CAD vs CAM .s{cad_ren.n_ports}p arbitration: "
+                f"max|S_CAM-S_CAD|={max_delta_s:.4g} "
+                f"(lim {thresholds.max_delta_s_abs:.4g}); "
+                f"TDR OUT_OF_SCOPE ({tdr_reason})."
+            ),
+            details=details,
+        )
+
+    max_tdr_delta_z0 = _compute_max_tdr_delta_z0(cad_ren, cam_ren, thresholds.z_ref_ohm)
+    tdr_ok = max_tdr_delta_z0 <= thresholds.max_tdr_delta_z0_ohm
+    ok = max_delta_s <= thresholds.max_delta_s_abs and tdr_ok
+    details["max_tdr_delta_z0_ohm"] = max_tdr_delta_z0
+    details["tdr_status"] = "PASS" if tdr_ok else "FAIL"
     return CheckResult(
         rule_id="checks.cam.snp_arbitration",
         category="cam",
@@ -886,19 +948,13 @@ def _check_cad_cam_snp_arbitration(
         units="abs",
         worst_freq_hz=worst_freq_hz,
         message=(
-            f"CAD vs CAM .s{cad_net.n_ports}p arbitration: "
+            f"CAD vs CAM .s{cad_ren.n_ports}p arbitration: "
             f"max|S_CAM-S_CAD|={max_delta_s:.4g} "
             f"(lim {thresholds.max_delta_s_abs:.4g}), "
             f"TDR max|Delta Z0|={max_tdr_delta_z0:.2f} Ohm "
             f"(lim {thresholds.max_tdr_delta_z0_ohm:.2f} Ohm)."
         ),
-        details={
-            "max_delta_s_abs": max_delta_s,
-            "max_delta_s_db": 20.0 * math.log10(max(max_delta_s, 1e-15)),
-            "worst_freq_hz": worst_freq_hz,
-            "max_tdr_delta_z0_ohm": max_tdr_delta_z0,
-            "interpolated": interpolated,
-        },
+        details=details,
     )
 
 
@@ -914,8 +970,15 @@ def _compute_max_tdr_delta_z0(
         z_c = c_prof.z_ohm
         t_m = m_prof.time_s
         z_m = m_prof.z_ohm
-        z_m_interp = np.interp(t_c, t_m, z_m)
-        dz = float(np.max(np.abs(z_m_interp - z_c)))
+        t_end = min(0.85 * float(t_c[-1]), 0.85 * float(t_m[-1]))
+        t_c_in = t_c[(t_c >= 0.0) & (t_c <= t_end)]
+        t_m_in = t_m[(t_m >= 0.0) & (t_m <= t_end)]
+        if t_c_in.size == 0 and t_m_in.size == 0:
+            continue
+        t_win = np.unique(np.concatenate([t_c_in, t_m_in]))
+        z_c_win = np.interp(t_win, t_c, z_c)
+        z_m_win = np.interp(t_win, t_m, z_m)
+        dz = float(np.max(np.abs(z_m_win - z_c_win)))
         if dz > max_dz:
             max_dz = dz
     return max_dz

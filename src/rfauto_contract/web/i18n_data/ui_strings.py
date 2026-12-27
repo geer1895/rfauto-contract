@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from rfauto_contract import __version__
+
 # Every key MUST contain both "zh" and "en" with zero embedded HTML tags ("<" or ">").
 I18N: dict[str, dict[str, str]] = {
     "brand_sub": {"zh": "物理契约", "en": "CONTRACT"},
@@ -368,8 +370,8 @@ I18N: dict[str, dict[str, str]] = {
     "glossary_ph": {"zh": "筛选术语…", "en": "Filter terms…"},
     "foot_brand": {"zh": "rfauto · Contract", "en": "rfauto · Contract"},
     "foot_ver": {
-        "zh": "v1.1.0 · Bench Dark / Lab Paper",
-        "en": "v1.1.0 · Bench Dark / Lab Paper",
+        "zh": f"v{__version__} · Bench Dark / Lab Paper",
+        "en": f"v{__version__} · Bench Dark / Lab Paper",
     },
     "skip_main": {
         "zh": "跳至主内容",

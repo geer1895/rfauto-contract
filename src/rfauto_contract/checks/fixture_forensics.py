@@ -778,10 +778,20 @@ def check_trl_kit(
         issues.append(f"reflect min|S11|={min_refl:.3f} < {min_reflect_mag:.2f}")
 
     # Line electrical-length phase relative to Thru (modulo 180 deg)
-    # Match line phase onto Thru frequency grid if grids differ slightly.
-    l_s21 = ren_l.s[:, 1, 0]
-    t_s21_on_l = np.interp(ren_l.freq_hz, ren_t.freq_hz, ren_t.s[:, 1, 0].real) + 1j * np.interp(
-        ren_l.freq_hz, ren_t.freq_hz, ren_t.s[:, 1, 0].imag
+    # Match line phase onto Thru frequency grid strictly within overlap [f_ov_lo, f_ov_hi].
+    l_mask = (ren_l.freq_hz >= f_ov_lo) & (ren_l.freq_hz <= f_ov_hi)
+    l_freqs = ren_l.freq_hz[l_mask]
+    if l_freqs.size == 0:
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message="Abstained: TRL Line has no frequency samples inside Thru/Line overlap.",
+        )
+    l_s21 = ren_l.s[l_mask, 1, 0]
+    t_s21_on_l = np.interp(l_freqs, ren_t.freq_hz, ren_t.s[:, 1, 0].real) + 1j * np.interp(
+        l_freqs, ren_t.freq_hz, ren_t.s[:, 1, 0].imag
     )
     rel_phase_rad = np.unwrap(np.angle(l_s21 * np.conj(t_s21_on_l)))
     phase_mod_deg = np.abs(np.degrees(rel_phase_rad)) % 180.0
@@ -791,8 +801,8 @@ def check_trl_kit(
     singular_pts = int(np.sum(dist_sing_deg < singularity_margin_deg))
     if singular_pts > 0:
         issues.append(
-            f"TRL line near 0/180 deg singularity at {singular_pts}/{ren_l.n_freqs} pt(s) "
-            f"(min margin={min_dist_deg:.1f} deg at {ren_l.freq_hz[min_dist_idx]/1e9:.4g} GHz)"
+            f"TRL line near 0/180 deg singularity at {singular_pts}/{l_freqs.size} pt(s) "
+            f"(min margin={min_dist_deg:.1f} deg at {l_freqs[min_dist_idx]/1e9:.4g} GHz)"
         )
 
     classification = (
@@ -818,7 +828,7 @@ def check_trl_kit(
         limit=singularity_margin_deg,
         margin=round(min_dist_deg - singularity_margin_deg, 3),
         units="deg",
-        worst_freq_hz=float(ren_l.freq_hz[min_dist_idx]),
+        worst_freq_hz=float(l_freqs[min_dist_idx]),
         provenance=(
             "Engen & Hoer (1979) TRL calibration kit phase-singularity & standard forensics."
         ),

@@ -9,6 +9,7 @@ from typing import Any
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec
 from rfauto_contract.core.units import (
+    parse_bool,
     parse_db,
     parse_frequency_hz,
     parse_impedance_ohm,
@@ -95,7 +96,7 @@ class BondwireViaInductanceRule:
         len_key = "length" if config.get("length") is not None else "height"
         len_m = parse_length_m(config[len_key])
         d_m = parse_length_m(config["diameter"])
-        rf_skin = bool(config.get("rf_skin_limit", True))
+        rf_skin = parse_bool(config.get("rf_skin_limit", True), default=True)
         l_h = (
             compute_bondwire_inductance_h(len_m, d_m, rf_skin_limit=rf_skin)
             if struct == "bondwire"

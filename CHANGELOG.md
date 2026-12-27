@@ -2,6 +2,25 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [1.4.3] - 2026-12-27
+
+### Fixed (Bug-Fix Maintenance Patch: Symmetric Overlap Grid, `cam-signoff`, `parse_bool` & Unicode)
+- **CT-02 symmetric union overlap grid & unified `diff_networks` (`checks/arbitration.py`, `engine/runner.py`, `reporters/markdown_pr.py`, `integrations/cli.py`)**:
+  - Added `_build_symmetric_overlap_grid(f_pri, f_sec, f_lo, f_hi, rtol=1e-9, atol=1e-3)` returning `(grid, only_in_base_count, only_in_candidate_count)` with bit-exact order independence (`grid(A, B) == grid(B, A)`), removing the `linspace(f_lo, f_hi, 101)` fallback and preserving `OUT_OF_SCOPE` for `f_lo >= f_hi`.
+  - Symmetrized `raw_complex_rms` / `max_complex_rel_err` and `center_freq_shift_pct` denominators; upgraded `_center_freq_hz` for multi-port (`N > 2`) to prefer shared `"S21"` or pick the strongest joint off-diagonal channel (`center_freq_metric_channel`).
+  - Clamped `mag1_db` / `mag2_db` to `noise_floor_db` (default `-45.0`) before computing `|ΔS|` and FSV curves, eliminating zero-floor `283.6 dB` artifacts on `z0_mismatch`.
+  - Unified `diff_networks()` to pull `overlap_mean_mag_diff_db`, `overlap_max_complex_abs_diff`, `overlap_grid_points`, `only_in_base_count`, `only_in_candidate_count`, and `center_freq_metric_channel` directly from `arbitrate_solvers().details` (guaranteeing `0.0 <= mean_mag_diff_db <= max_mag_diff_db`).
+  - Failed CLI thresholds (`--max-delta-db` / `--max-rel-err`) when `arb.status == FAIL` with `None` metrics (e.g., port-count mismatch); mapped `"OUT_OF_SCOPE"` explicitly in `render_diff_markdown()`; added opt-in `--fail-on-out-of-scope` flag (default `False`) on `diff`.
+- **CT-03 & resampling / `cam-signoff` hardening (`checks/cam_signoff.py`, `checks/fixture_forensics.py`, `checks/si_pi_channel.py`, `services/budget.py`, `web/routes/inspect_routes.py`)**:
+  - In `_check_cad_cam_snp_arbitration`: verified strictly ascending frequencies (`OUT_OF_SCOPE` if not), renormalized both networks to `thresholds.z_ref_ohm`, reused `_build_symmetric_overlap_grid`, and skipped TDR cleanly when either network has `< 4` frequency points (`max_tdr_delta_z0_ohm=None`, `tdr_status="OUT_OF_SCOPE"`, `tdr_reason="TDR requires at least 4 frequency samples"`, returning `FAIL` only if S-parameter delta exceeds threshold else `OUT_OF_SCOPE` with exit `0`).
+  - Scoped `_compute_max_tdr_delta_z0` to the common causal window `[0, min(0.85*t_c[-1], 0.85*t_m[-1])]`.
+  - Restricted `check_trl_kit` interpolation to the `[f_ov_lo, f_ov_hi]` overlap; guarded `evaluate_multi_aggressor_crosstalk` against out-of-range `f_nyq_hz` clamping (recording warnings and skipping out-of-range Nyquist samples); returned `OUT_OF_SCOPE` in `evaluate_broadband_mismatch_budget` when explicit `freqs_hz` falls outside any measured stage range; made Web `_compute_pair_metrics` and `_compute_residual_trace` use `_build_symmetric_overlap_grid`.
+- **Strict `parse_bool`, UTF-16 fallback, YAML Unicode & dynamic Web footer (`core/units.py`, `bounds/*.py`, `services/pareto.py`, `services/budget.py`, `plugins/rfauto.py`, `web/routes/inspect_routes.py`, `io/touchstone.py`, `integrations/cli.py`, `web/i18n_data/ui_strings.py`)**:
+  - Added strict `parse_bool()` (accepting `bool`, `0`/`1`, and `true`/`false`/`yes`/`no`/`on`/`off` strings; raising `ValueError` otherwise) and replaced bare `bool(...)` traps across 8 modules.
+  - Passed `io.StringIO(read_text_auto(file_path))` (with `.name`) to the `skrf.Network` fallback in `io/touchstone.py` for UTF-16 BOM support.
+  - Added `allow_unicode=True` to `yaml.safe_dump` in CLI `inspect --init` and Web `/api/export`.
+  - Replaced stale `"v1.1.0 · Bench Dark / Lab Paper"` in `ui_strings.py` with dynamic `f"v{__version__} · Bench Dark / Lab Paper"`.
+
 ## [1.4.2] - 2026-12-26
 
 ### Fixed (Adversarial Black-Box QA Audit Fixes)

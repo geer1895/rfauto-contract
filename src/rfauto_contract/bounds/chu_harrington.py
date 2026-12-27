@@ -10,6 +10,7 @@ from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec
 from rfauto_contract.core.units import (
     db_to_linear_mag,
+    parse_bool,
     parse_db,
     parse_dimensionless,
     parse_frequency_hz,
@@ -179,9 +180,9 @@ class ChuHarringtonRule:
         # Conservative default: unless single_mode_linear_pol is explicitly True, allow dual-mode
         # (unless legacy dual_mode=False is explicitly passed).
         if "dual_mode" in config:
-            dual_mode = bool(config["dual_mode"])
+            dual_mode = parse_bool(config["dual_mode"])
         elif "single_mode_linear_pol" in config:
-            dual_mode = not bool(config["single_mode_linear_pol"])
+            dual_mode = not parse_bool(config["single_mode_linear_pol"])
         else:
             dual_mode = True
 

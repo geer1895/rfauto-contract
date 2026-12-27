@@ -184,9 +184,15 @@ def load_touchstone(path: str | Path) -> NetworkData:
         raise TouchstoneLoadError(f"Invalid Touchstone file {file_path}: {exc}") from exc
 
     try:
+        import io
+
         import skrf
 
-        ntwk = skrf.Network(str(file_path))
+        from rfauto_contract.core.text_io import read_text_auto
+
+        buf = io.StringIO(read_text_auto(file_path))
+        buf.name = str(file_path)
+        ntwk = skrf.Network(buf)
     except Exception as exc:
         raise TouchstoneLoadError(f"Failed to parse Touchstone file {file_path}: {exc}") from exc
 

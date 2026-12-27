@@ -20,6 +20,7 @@ from rfauto_contract.bounds.registry import create_default_bound_registry
 from rfauto_contract.checks.arbitration import arbitrate_solvers
 from rfauto_contract.core.enums import CheckStatus
 from rfauto_contract.core.models import ContractReport, ContractSpec, NetworkData
+from rfauto_contract.core.units import parse_bool
 from rfauto_contract.engine.runner import ContractRunner
 from rfauto_contract.io.contract_loader import load_contract, load_contract_from_text
 from rfauto_contract.io.touchstone import from_skrf_network, load_touchstone
@@ -302,7 +303,7 @@ class RfAutoContractOperation:
 
     def execute(self, **kwargs: Any) -> dict[str, Any]:
         net, mask = _extract_network_from_mapping(kwargs)
-        bounds_only = bool(kwargs.get("bounds_only", False))
+        bounds_only = parse_bool(kwargs.get("bounds_only", False), default=False)
         rep = _run_contract_if_present(
             kwargs, nominal=net, bounds_only=bounds_only, measured_mask=mask
         )

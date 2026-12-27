@@ -18,14 +18,14 @@
   <img alt="RFAuto Ecosystem" src="https://img.shields.io/badge/RFAuto-S--Param%20Checker-059669?style=flat-square" />
   <img alt="100% Standalone" src="https://img.shields.io/badge/100%25-Standalone-059669?style=flat-square" />
   <img alt="Zero-Solver · Zero-LLM" src="https://img.shields.io/badge/Zero--Solver-Zero--LLM-475569?style=flat-square" />
-  <img alt="Status: Maintenance v1.4.2" src="https://img.shields.io/badge/Status-Maintenance%20(v1.4.2)-059669?style=flat-square" />
+  <img alt="Status: Maintenance v1.4.3" src="https://img.shields.io/badge/Status-Maintenance%20(v1.4.3)-059669?style=flat-square" />
 </p>
 
 <p align="center">
   <strong>Technical Guide:</strong> <a href="docs/TECHNICAL_OVERVIEW.md">Illustrated Technical Guide (EN)</a> · <a href="docs/TECHNICAL_OVERVIEW_zh.md">图文技术指南 (中文)</a> · <a href="AGENTS.md">AGENTS.md</a> · <a href="llms.txt">llms.txt</a>
 </p>
 
-> **Project Status — Bug-Fix Maintenance (`v1.4.2`):** Core checking features are finished and tested: 40/40 SymPy-and-code cross-checked physical bounds, read-only `.sNp`/`.ts`/`.cti`/`.mdf` checks, multi-port mixed-mode and NDF loop stability, phased-array `array-scan`, raw `.xnp`/Load-Pull `large-signal` checks, IEEE 370/TRL/12-term metrology, and pre-fab `cam-signoff`. No further major features are planned; future updates will cover bug fixes and file-format compatibility. Start with the [Technical Guide (EN)](docs/TECHNICAL_OVERVIEW.md) ([中文指南](docs/TECHNICAL_OVERVIEW_zh.md)), [FIDELITY.md](docs/FIDELITY.md), [MATHEMATICAL_SPEC.md](docs/MATHEMATICAL_SPEC.md), or [TUTORIAL.md](docs/TUTORIAL.md).
+> **Project Status — Bug-Fix Maintenance (`v1.4.3`):** Core checking features are finished and tested: 40/40 SymPy-and-code cross-checked physical bounds, read-only `.sNp`/`.ts`/`.cti`/`.mdf` checks, multi-port mixed-mode and NDF loop stability, phased-array `array-scan`, raw `.xnp`/Load-Pull `large-signal` checks, IEEE 370/TRL/12-term metrology, and pre-fab `cam-signoff`. No further major features are planned; future updates will cover bug fixes and file-format compatibility. Start with the [Technical Guide (EN)](docs/TECHNICAL_OVERVIEW.md) ([中文指南](docs/TECHNICAL_OVERVIEW_zh.md)), [FIDELITY.md](docs/FIDELITY.md), [MATHEMATICAL_SPEC.md](docs/MATHEMATICAL_SPEC.md), or [TUTORIAL.md](docs/TUTORIAL.md).
 
 ## What Is This in 30 Seconds?
 
@@ -81,7 +81,7 @@ Think of **`rfauto-contract`** as **an automated health checkup for RF/microwave
 
 ```bash
 # Option A: Install directly from a downloaded GitHub Release wheel (offline-ready)
-pip install rfauto_contract-1.4.2-py3-none-any.whl
+pip install rfauto_contract-1.4.3-py3-none-any.whl
 
 # Option B: Unzip a GitHub source archive (ZIP/tar.gz) and install
 pip install .   # or with MCP tools: pip install ".[mcp]"
@@ -92,7 +92,7 @@ cd rfauto-contract
 pip install -e ".[mcp]"   # or: pip install -e .  /  pip install -e ".[dev]"
 
 # Option D: Pinned install from a GitHub tag (handy for CI)
-pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.4.2"
+pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.4.3"
 ```
 
 When installed alongside `rfauto`, `rfauto-kb`, or `rfauto-helm`, zero cross-repo imports are needed — tools share standard `.rfpack.zip` and JSON files and register optional `entry_points`.
@@ -186,7 +186,7 @@ Built in plain HTML/CSS/Canvas JS (zero external CDN calls, strict offline CSP h
 - **Drop-in `rfauto` plugin (zero coupling)**: automatically registers `rfauto.hooks`, `rfauto.exporters`, and `rfauto.candidate_gates` when co-installed, with zero `import rfauto` inside `src/rfauto_contract/`.
 
 <details>
-<summary><b>Expand technical details &amp; corpus summary (`v1.4.2`)</b></summary>
+<summary><b>Expand technical details &amp; corpus summary (`v1.4.3`)</b></summary>
 
 - **File loading**: pure-NumPy fast Touchstone 1.0/2.0 loader (`io/touchstone_fast.py`) plus unified `.cti` / `.mdf` / TS 2.1 dispatch (`io/touchstone.py`).
 - **Bounds & metrics**: 40 SymPy-and-code cross-checked rules (`30` core RF + `10` system; `6` reading `.sNp` + `34` analytical), 27 live trade-off curves, and 29 metrics (including wrap-free group delay and phase linearity).
@@ -216,7 +216,7 @@ Built in plain HTML/CSS/Canvas JS (zero external CDN calls, strict offline CSP h
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {1.4.2},
+  version = {1.4.3},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -226,4 +226,4 @@ Built in plain HTML/CSS/Canvas JS (zero external CDN calls, strict offline CSP h
 
 ## Release Notes
 
-Release Notes: `v1.4.2` resolves all P0, P1, and P2 issues from an adversarial black-box QA audit covering all 36 CLI commands, 19 MCP tools, Web API routes, and 40 RF-Bounds rules. It fixes the `/api/batch` `FrozenInstanceError` on uploaded corners, prevents Touchstone 1.0 descending 2-port sweeps from being truncated or misread as noise data, hardens `inspect --init` for single-point, narrowband, descending, `R!=50`, TS 2.1, and `NaN` files, makes chart extraction and SVG output `NaN`/`Inf`-safe across CLI and Web APIs, enforces `forensics_clean` in `batch-verify`, adds hard-fail codes for corrupt integrity/noise blocks plus root causes for integrity/noise/reciprocity, and blocks `inf`/`nan` hangs in `array-scan`. It also adds strict `dBm`/`dBi`/`dBc/Hz`/`%` unit helpers (fixing the `evm_snr_phase_noise` `"5%"` 100x bug and unifying PA efficiency checks), rejects illegal physical inputs (`radiation_efficiency > 1`, `nf_db < 0`, `target_fbw <= 0`, `rth <= 0`, `z_ref <= 0`), fixes `synthesize_l_match` port clamping and `Z0` renormalization, enables per-port TS 2.1 `[Reference]` in TDR/diagnosis, aligns `diff_networks` renormalization and `OUT_OF_SCOPE` status, rejects explicit `shunt_thru_z21` on 1-port PDN inputs, warns on multi-block `.mdf` files, preserves `NaN` in TS 2.1 and CITIFILE for forensics, catches malformed JSON/archive/flag inputs cleanly with exit `3` / HTTP `4xx`, fixes YAML double-extension export and the stale `v1.1.0` server banner, and aligns CLI/MCP options. Verified with `40/40` SymPy-and-code cross-checks, `419/419` pytest tests, `mypy 0`, `ruff 0`, `6/6` self-test controls, `29` metrics, `19` read-only MCP tools, zero CDN calls, and zero PyPI uploads. Current version: `v1.4.2`.
+Release Notes: `v1.4.3` is a bug-fix maintenance patch addressing symmetric dual-solver overlap arbitration (CT-02), `cam-signoff` short-sweep/resampling safety (CT-03), strict boolean parsing, UTF-16 `skrf` fallback, YAML Unicode export, and dynamic Web footer versioning. It introduces `_build_symmetric_overlap_grid()` (bit-exact `grid(A, B) == grid(B, A)` with `only_in_base_count` / `only_in_candidate_count`), symmetrizes RMS/relative-error and center-frequency shift denominators, upgrades multi-port (`N > 2`) center-frequency selection to a shared active channel (`center_freq_metric_channel`), clamps dB values to `noise_floor_db` before `|ΔS|` and FSV (eliminating `283.6 dB` zero-floor artifacts on `z0_mismatch`), unifies `diff_networks()` on `arbitrate_solvers().details` (guaranteeing `0 <= mean <= max`), fixes threshold exit behavior on port-count mismatch, maps `OUT_OF_SCOPE` in PR Markdown, and adds opt-in `--fail-on-out-of-scope`. In `cam-signoff`, it checks ascending frequency, renormalizes to `z_ref_ohm`, uses the symmetric overlap grid, skips TDR honestly when `< 4` points (`OUT_OF_SCOPE`, exit `0`), and compares TDR on the common causal window `[0, min(0.85*t_c[-1], 0.85*t_m[-1])]`. It also removes silent extrapolation in `check_trl_kit`, `evaluate_multi_aggressor_crosstalk`, and `evaluate_broadband_mismatch_budget`, symmetrizes Web diff metrics/residuals, adds strict `parse_bool()` across 8 modules, passes BOM-decoded `StringIO` to `skrf.Network` fallback, enables `allow_unicode=True` in YAML exports, and makes the Web footer version dynamic via `__version__`. Verified with `40/40` SymPy-and-code cross-checks, `mypy 0`, `ruff 0`, `6/6` self-test controls, `29` metrics, `19` read-only MCP tools, zero CDN calls, and zero PyPI uploads. Current version: `v1.4.3`.

@@ -11,7 +11,7 @@ import numpy.typing as npt
 
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec
-from rfauto_contract.core.units import parse_band_hz, parse_db
+from rfauto_contract.core.units import parse_band_hz, parse_bool, parse_db
 from rfauto_contract.io.contract_loader import resolve_relative_path
 from rfauto_contract.io.touchstone import TouchstoneLoadError, load_touchstone
 
@@ -143,7 +143,7 @@ class ActiveTwoPortRule:
         if config.get("target_gain_db") is None:
             return False, assumptions, "Missing 'target_gain_db'."
 
-        ext_neut = bool(config.get("external_neutralization", False))
+        ext_neut = parse_bool(config.get("external_neutralization", False), default=False)
         assumptions.append(f"external_neutralization == {ext_neut}")
 
         return True, assumptions, ""
@@ -212,7 +212,7 @@ class ActiveTwoPortRule:
         inv = compute_two_port_invariants(net.s[mask])
         sub_freq = freq[mask]
         target_gain_db = parse_db(config["target_gain_db"])
-        ext_neut = bool(config.get("external_neutralization", False))
+        ext_neut = parse_bool(config.get("external_neutralization", False), default=False)
 
         ceiling_key = "mason_u_db" if ext_neut else "max_gain_no_neut_db"
         ceiling_name = "Mason U" if ext_neut else "MAG/MSG"

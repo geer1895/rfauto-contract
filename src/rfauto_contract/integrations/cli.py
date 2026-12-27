@@ -390,6 +390,13 @@ def diff(
             help="Exit 1 whenever solver arbitration reports divergence.",
         ),
     ] = False,
+    fail_on_out_of_scope: Annotated[
+        bool,
+        typer.Option(
+            "--fail-on-out-of-scope",
+            help="Exit 1 when diff status is OUT_OF_SCOPE (default preserves exit 0).",
+        ),
+    ] = False,
     markdown: Annotated[
         bool, typer.Option("--markdown", help="Emit PR-friendly Markdown diff.")
     ] = False,
@@ -421,7 +428,11 @@ def diff(
         typer.echo(render_diff_markdown(summary))
     else:
         typer.echo(json.dumps(summary, indent=2, allow_nan=False))
-    if summary.get("any_regression") or (fail_on_divergence and summary.get("diverged")):
+    if (
+        summary.get("any_regression")
+        or (fail_on_divergence and summary.get("diverged"))
+        or (fail_on_out_of_scope and summary.get("diff_status") == "OUT_OF_SCOPE")
+    ):
         raise typer.Exit(code=1)
 
 
@@ -588,7 +599,7 @@ def inspect(
         },
     }
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    output.write_text(yaml.safe_dump(doc, sort_keys=False, allow_unicode=True), encoding="utf-8")
     typer.echo(f"Generated contract draft at {output}")
 
 
