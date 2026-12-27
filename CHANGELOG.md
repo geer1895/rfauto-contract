@@ -2,6 +2,25 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [1.5.0] - 2026-12-27
+
+### Fixed, Refactored & Consolidated (Operation True Gold)
+- **Physics & verification fixes**:
+  - `checks/cam_signoff.py`: replaced `1 / sqrt(W/h + 1.393)` microstrip Z0 proxy with exact Hammerstad-Jensen microstrip `Z0` (`compute_hammerstad_jensen_microstrip_z0`: narrow `W/h <= 1` logarithmic and wide `W/h > 1` branches with `eps_eff` / inferred bulk `eps_r`).
+  - `checks/forensics.py`: aligned `check_intergrid_passivity` MIMO state-space fitting with unitary diagonal port-delay peeling `D(f) S(f) D(f)` so AAA poles and transfer data stay consistent without hiding passivity violations.
+  - `checks/time_domain.py`: raised TDR grid cap from `1024` to `8192` with honest clamping warnings/metadata (`clamped_from_freqs`, `is_inverse_deconvolution=False`) and canonical method name `causal_windowed_tdr` (keeping `causal_deconv_tdr` as a backward-compatible alias).
+  - `services/self_test.py`: required strict `PASS` (no longer accepting `OUT_OF_SCOPE`) on the `clean_causal_rc` referee control.
+  - `checks/large_signal_forensics.py`: added Keysight MDIF `.xnp` parser (`VAR` / `BEGIN` / `END` blocks, `%` header, `#` option line, `RI`/`MA`/`DB`, frequency/drive/harmonic extraction).
+  - `checks/filter_forensics.py`: added auto out-of-band port phase-loading de-embedding before Cameron `N+2` extraction using closed-form `1 + f + 1/Omega` OLS tail separation with honest `insufficient_oob_points` fallback.
+  - `checks/uncertainty.py`: replaced flat `sensitivity=1.0` in `build_euramet_cg12_vna_budget` with analytical 12-term VNA Jacobians (`compute_vna_12term_sensitivities`) and replaced `math.floor()` cliff-collapse in `evaluate_joint_corner_mc_yield` with continuous Beta Clopper-Pearson corner bounds (`continuous_beta_corners`).
+- **Deduplication & refactoring**:
+  - Extracted canonical `redheffer_star_2port` to `core/network_math.py` and canonical `write_touchstone_file` to `io/touchstone.py`.
+  - Split `evaluate_link_budget` in `services/budget.py` into focused helper functions (`_propagate_budget_gammas`, `_evaluate_measured_stage`, `_evaluate_adc_stage`, `_compute_budget_attributions`, `_compute_chain_link_and_evm`, `_build_budget_target_checks`).
+- **Consolidation & de-hyping**:
+  - Moved SymPy proof runner `src/rfauto_contract/bounds/sympy_audit.py` -> `tests/sympy_bounds_audit.py` (keeping zero-SymPy pure metadata in `bounds/catalog_meta.py`).
+  - Consolidated 32 textbook-only analytical bound files into `src/rfauto_contract/bounds/analytical_bounds.py` while keeping all 8 S-parameter/data-driven bound modules separate and preserving all 40 rule IDs, formulas, tiers, and preconditions.
+  - De-hyped docstrings/provenance in `services/feasibility.py` (constraint-relaxation hints, not formal SMT MUC), `checks/si_pi_channel.py` (simplified analytical COM/ERL), and `checks/fixture_forensics.py` (IEEE Std 370-inspired diagnostic checks).
+
 ## [1.4.4] - 2026-12-27
 
 ### Added & Fixed (Filter Forensics, `cam-signoff` Helm Bridge & Cross-Tool I/O Hardening)

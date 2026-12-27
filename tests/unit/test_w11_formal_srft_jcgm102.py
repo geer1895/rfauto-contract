@@ -67,7 +67,7 @@ def test_w11_jcgm102_complex_mc_euramet_ota_and_joint_yield() -> None:
 
 
 def test_w11_version_invariants_and_hygiene() -> None:
-    assert __version__ == "1.4.4"
+    assert __version__ == "1.5.0"
     cat = RuleCatalogService().summary()
     assert cat["bounds_count"] == 40
     assert cat["core_rf_count"] == 30

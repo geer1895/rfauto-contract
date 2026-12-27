@@ -257,6 +257,54 @@ def propagate_complex_mc_jcgm102(
     }
 
 
+def compute_vna_12term_sensitivities(
+    *,
+    mode: Literal["reflection", "transmission"] = "reflection",
+    s11: complex = 0.5 + 0.0j,
+    s21: complex = 0.8 + 0.0j,
+    s12: complex | None = None,
+    s22: complex | None = None,
+) -> dict[str, float]:
+    """Analytical first-order sensitivity magnitudes |dS_meas / d(e_i)| for 12-term VNA model.
+
+    Reflection model (e00 directivity, e11 source match, e22 load match, e10e01 tracking):
+        S11_m = e00 + e10e01 * S11_a / (1 - e11 * S11_a),
+        S11_a = S11 + S12 * S21 * e22 / (1 - e22 * S22).
+    Evaluated around nominal calibrated error box (e00=e11=e22=e30=0, tracking=1).
+
+    Transmission model (e30 isolation/noise, e11 source match, e22 load match, e10e32 tracking):
+        S21_m = e30 + e10e32 * S21 / ((1 - e11*S11)*(1 - e22*S22) - e11*e22*S12*S21).
+    """
+    s12_eff = s21 if s12 is None else s12
+    s22_eff = s11 if s22 is None else s22
+    mag11 = abs(s11)
+    mag21 = abs(s21)
+    mag22 = abs(s22_eff)
+    if mode == "reflection":
+        return {
+            "directivity": 1.0,
+            "source_match": float(mag11 * mag11),
+            "load_match": float(abs(s12_eff * s21)),
+            "refl_tracking": float(mag11),
+            "trans_tracking": 0.0,
+            "noise_floor": 1.0,
+            "cable_drift": float(max(mag11, 1e-12)),
+            "connector_repeat": float(max(mag11, 1e-12)),
+        }
+    if mode == "transmission":
+        return {
+            "directivity": 0.0,
+            "source_match": float(mag11 * mag21),
+            "load_match": float(mag22 * mag21),
+            "refl_tracking": 0.0,
+            "trans_tracking": float(mag21),
+            "noise_floor": 1.0,
+            "cable_drift": float(max(mag21, 1e-12)),
+            "connector_repeat": float(max(mag21, 1e-12)),
+        }
+    raise ValueError(f"Unsupported mode {mode!r}; expected 'reflection' or 'transmission'.")
+
+
 def build_euramet_cg12_vna_budget(
     *,
     directivity_u: float | None = None,
@@ -268,32 +316,79 @@ def build_euramet_cg12_vna_budget(
     cable_drift_u: float = 0.0,
     connector_repeat_u: float = 0.0,
     confidence_level: float = 0.95,
+    mode: Literal["reflection", "transmission"] = "reflection",
+    s11: complex = 0.5 + 0.0j,
+    s21: complex = 0.8 + 0.0j,
+    s12: complex | None = None,
+    s22: complex | None = None,
 ) -> dict[str, Any]:
-    """Build EURAMET cg-12 VNA drift uncertainty budget (honest OUT_OF_SCOPE if incomplete)."""
+    """Build EURAMET cg-12 VNA uncertainty budget with analytical 12-term Jacobians.
+
+    Returns honest OUT_OF_SCOPE if required error-box standard uncertainties are missing.
+    """
     req = (directivity_u, source_match_u, load_match_u, refl_tracking_u, trans_tracking_u)
     if any(v is None for v in req):
         return {
             "status": "OUT_OF_SCOPE",
             "message": "Abstained: supply directivity, source/load match & tracking terms.",
         }
+    sens = compute_vna_12term_sensitivities(
+        mode=mode, s11=s11, s21=s21, s12=s12, s22=s22
+    )
     comps = [
-        UncertaintyComponent(name="directivity", std_uncertainty=float(directivity_u or 0.0)),
-        UncertaintyComponent(name="source_match", std_uncertainty=float(source_match_u or 0.0)),
-        UncertaintyComponent(name="load_match", std_uncertainty=float(load_match_u or 0.0)),
-        UncertaintyComponent(name="refl_tracking", std_uncertainty=float(refl_tracking_u or 0.0)),
-        UncertaintyComponent(name="trans_tracking", std_uncertainty=float(trans_tracking_u or 0.0)),
-        UncertaintyComponent(name="noise_floor", std_uncertainty=noise_floor_u),
-        UncertaintyComponent(name="cable_drift", std_uncertainty=cable_drift_u),
+        UncertaintyComponent(
+            name="directivity",
+            std_uncertainty=float(directivity_u or 0.0),
+            sensitivity=sens["directivity"],
+        ),
+        UncertaintyComponent(
+            name="source_match",
+            std_uncertainty=float(source_match_u or 0.0),
+            sensitivity=sens["source_match"],
+        ),
+        UncertaintyComponent(
+            name="load_match",
+            std_uncertainty=float(load_match_u or 0.0),
+            sensitivity=sens["load_match"],
+        ),
+        UncertaintyComponent(
+            name="refl_tracking",
+            std_uncertainty=float(refl_tracking_u or 0.0),
+            sensitivity=sens["refl_tracking"],
+        ),
+        UncertaintyComponent(
+            name="trans_tracking",
+            std_uncertainty=float(trans_tracking_u or 0.0),
+            sensitivity=sens["trans_tracking"],
+        ),
+        UncertaintyComponent(
+            name="noise_floor",
+            std_uncertainty=noise_floor_u,
+            sensitivity=sens["noise_floor"],
+        ),
+        UncertaintyComponent(
+            name="cable_drift",
+            std_uncertainty=cable_drift_u,
+            sensitivity=sens["cable_drift"],
+        ),
         UncertaintyComponent(
             name="connector_repeat",
             std_uncertainty=connector_repeat_u,
+            sensitivity=sens["connector_repeat"],
             dof=5.0,
             kind="type_a",
         ),
     ]
     budget = UncertaintyBudget(components=comps, confidence_level=confidence_level)
     gum = propagate_gum_uncertainty(budget)
-    return {"status": "PASS", "standard": "EURAMET cg-12", "gum": gum, "derived": True}
+    return {
+        "status": "PASS",
+        "standard": "EURAMET cg-12",
+        "mode": mode,
+        "sensitivities": {k: round(v, 8) for k, v in sens.items()},
+        "gum": gum,
+        "derived": True,
+    }
 
 
 def build_ota_chamber_budget(
@@ -372,15 +467,20 @@ def evaluate_joint_corner_mc_yield(
     joint_yield = tot_pass / tot_n
     worst_yield = min(per_corner_yields)
     alpha = 1.0 - confidence_level
-    # Never inflate i.i.d. sample count by pooling correlated MC draws across distinct corners.
+    # Never inflate i.i.d. sample count by pooling correlated MC draws across distinct corners,
+    # and never apply floor() cliff-collapse on small corner counts (e.g. 2.99 -> 2).
     n_indep = int(arr.size)
+    k_corners_passed_mc = int(sum(1 for y in per_corner_yields if y >= min_yield))
     if u_c == 0.0:
-        k_indep = int(sum(1 for y in per_corner_yields if y >= 1.0 - 1e-12))
+        k_eff = float(sum(1 for y in per_corner_yields if y >= 1.0 - 1e-12))
+        cp_method = "exact_binomial_corners"
     else:
-        k_indep = int(math.floor(joint_yield * n_indep))
-    cp_lower = (
-        0.0 if k_indep == 0 else float(beta_dist.ppf(alpha, k_indep, n_indep - k_indep + 1))
-    )
+        k_eff = float(sum(per_corner_yields))
+        cp_method = "continuous_beta_corners"
+    if k_eff <= 0.0:
+        cp_lower = 0.0
+    else:
+        cp_lower = float(beta_dist.ppf(alpha, k_eff, max(n_indep - k_eff + 1.0, 1e-12)))
     passed = cp_lower >= min_yield
     return {
         "status": "PASS" if passed else "FAIL",
@@ -389,6 +489,9 @@ def evaluate_joint_corner_mc_yield(
         "n_samples_per_corner": int(n_samples),
         "u_c": round(u_c, 8),
         "per_corner_yields": per_corner_yields,
+        "k_corners_passed_mc": k_corners_passed_mc,
+        "k_effective_corners": round(k_eff, 6),
+        "clopper_pearson_method": cp_method,
         "worst_corner_yield": round(worst_yield, 6),
         "joint_yield": round(joint_yield, 6),
         "clopper_pearson_lower": round(cp_lower, 6),

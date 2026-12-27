@@ -6,45 +6,47 @@ from pathlib import Path
 from typing import Any
 
 from rfauto_contract.bounds.active_two_port import ActiveTwoPortRule
-from rfauto_contract.bounds.adc_enob import AdcEnobJitterRule
-from rfauto_contract.bounds.aperture_array import ApertureArrayRule
-from rfauto_contract.bounds.balun_cmrr import BalunCmrrRule
+from rfauto_contract.bounds.analytical_bounds import (
+    AdcEnobJitterRule,
+    AntennaFarFieldDistanceRule,
+    ApertureArrayRule,
+    BalunCmrrRule,
+    BondwireViaInductanceRule,
+    CavityQFactorRule,
+    ChuHarringtonRule,
+    CoaxTe11CutoffRule,
+    CohnFilterLossRule,
+    CouplerConservationRule,
+    DiffSkewModeConversionRule,
+    DohertyBackoffEfficiencyRule,
+    EvmSnrPhaseNoiseRule,
+    FriisNoiseRule,
+    HarmonicFilterOrderRule,
+    Iip3SfdrCascadeRule,
+    ImageRejectionIrrRule,
+    LinkBudgetShannonRule,
+    MicrostripModeRule,
+    MimoCapacitySvdRule,
+    MultisectionTransformerRule,
+    P1dbIip3CubicRule,
+    PaEfficiencyRule,
+    PaThermalJunctionRule,
+    PhaseNoiseLeesonJitterRule,
+    PowerHandlingBreakdownRule,
+    RadarRangeEquationRule,
+    RozanovAbsorberRule,
+    SkinEffectLossRule,
+    ThermalMdsSensitivityRule,
+    WaveguideCutoffRule,
+    WaveguideWallLossRule,
+)
 from rfauto_contract.bounds.bode_fano import BodeFanoCanonicalRule
-from rfauto_contract.bounds.bondwire_via import BondwireViaInductanceRule
-from rfauto_contract.bounds.cavity_q import CavityQFactorRule
-from rfauto_contract.bounds.chu_harrington import ChuHarringtonRule
-from rfauto_contract.bounds.coax_te11 import CoaxTe11CutoffRule
-from rfauto_contract.bounds.cohn_loss import CohnFilterLossRule
-from rfauto_contract.bounds.coupler_conservation import CouplerConservationRule
-from rfauto_contract.bounds.diff_skew import DiffSkewModeConversionRule
-from rfauto_contract.bounds.doherty_backoff import DohertyBackoffEfficiencyRule
-from rfauto_contract.bounds.evm_floor import EvmSnrPhaseNoiseRule
-from rfauto_contract.bounds.far_field import AntennaFarFieldDistanceRule
-from rfauto_contract.bounds.filter_order import HarmonicFilterOrderRule
 from rfauto_contract.bounds.foster_reactance import FosterReactanceRule
-from rfauto_contract.bounds.friis_noise import FriisNoiseRule
-from rfauto_contract.bounds.iip3_sfdr import Iip3SfdrCascadeRule
-from rfauto_contract.bounds.image_rejection import ImageRejectionIrrRule
-from rfauto_contract.bounds.link_budget import LinkBudgetShannonRule
-from rfauto_contract.bounds.microstrip_mode import MicrostripModeRule
-from rfauto_contract.bounds.mimo_capacity import MimoCapacitySvdRule
 from rfauto_contract.bounds.mimo_tarc_ecc import MimoTarcEccRule
-from rfauto_contract.bounds.multisection_transformer import MultisectionTransformerRule
 from rfauto_contract.bounds.network_axioms import LosslessReciprocal3PortRule
 from rfauto_contract.bounds.nevanlinna_pick import NevanlinnaPickRule
 from rfauto_contract.bounds.noise_circles import NoiseCirclesMatchRule
-from rfauto_contract.bounds.p1db_iip3 import P1dbIip3CubicRule
-from rfauto_contract.bounds.pa_efficiency import PaEfficiencyRule
-from rfauto_contract.bounds.pa_thermal import PaThermalJunctionRule
-from rfauto_contract.bounds.phase_noise_jitter import PhaseNoiseLeesonJitterRule
-from rfauto_contract.bounds.power_breakdown import PowerHandlingBreakdownRule
-from rfauto_contract.bounds.radar_range import RadarRangeEquationRule
-from rfauto_contract.bounds.rozanov_absorber import RozanovAbsorberRule
-from rfauto_contract.bounds.skin_effect_loss import SkinEffectLossRule
 from rfauto_contract.bounds.stability_circles import StabilityCirclesRule
-from rfauto_contract.bounds.thermal_mds import ThermalMdsSensitivityRule
-from rfauto_contract.bounds.waveguide_cutoff import WaveguideCutoffRule
-from rfauto_contract.bounds.waveguide_loss import WaveguideWallLossRule
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec
 from rfauto_contract.core.protocols import BoundRule

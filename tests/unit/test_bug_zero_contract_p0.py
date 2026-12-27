@@ -9,9 +9,11 @@ import numpy as np
 import pytest
 
 from rfauto_contract.bounds.active_two_port import compute_two_port_invariants
+from rfauto_contract.bounds.analytical_bounds import (
+    Iip3SfdrCascadeRule,
+    compute_mds_sensitivity_dbm,
+)
 from rfauto_contract.bounds.foster_reactance import FosterReactanceRule
-from rfauto_contract.bounds.iip3_sfdr import Iip3SfdrCascadeRule
-from rfauto_contract.bounds.thermal_mds import compute_mds_sensitivity_dbm
 from rfauto_contract.checks.fixture_forensics import check_fixture_2x_thru
 from rfauto_contract.checks.forensics import check_passivity, check_reciprocity
 from rfauto_contract.checks.pdn_signoff import PdnSignoffSpec, evaluate_pdn_signoff

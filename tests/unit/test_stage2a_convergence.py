@@ -9,10 +9,10 @@ import math
 from pathlib import Path
 
 import numpy as np
+from sympy_bounds_audit import run_b1_b40_sympy_audit
 from typer.testing import CliRunner
 
 from rfauto_contract import __version__
-from rfauto_contract.bounds.sympy_audit import run_b1_b40_sympy_audit
 from rfauto_contract.core.models import NetworkData
 from rfauto_contract.integrations import mcp_server
 from rfauto_contract.integrations.cli import app
@@ -24,7 +24,7 @@ _SRC_ROOT = REPO_ROOT / "src" / "rfauto_contract"
 
 
 def test_stage2a_40_bounds_sympy_audit_and_invariants() -> None:
-    assert __version__ == "1.4.4"
+    assert __version__ == "1.5.0"
     cat = RuleCatalogService().summary()
     assert cat["bounds_count"] == 40
     assert cat["core_rf_count"] == 30

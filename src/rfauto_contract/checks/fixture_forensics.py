@@ -1,7 +1,10 @@
-"""Read-only IEEE Std 370 2x-Thru fixture & de-embedding quality forensics.
+"""Read-only diagnostic fixture & de-embedding quality forensics (inspired by IEEE Std 370).
 
-Distinguishes fixture over-/under-de-embedding and asymmetry artifacts from
-genuine DUT defects without modifying source Touchstone files or enforcing passivity.
+Distinguishes fixture over-/under-de-embedding and asymmetry artifacts from genuine DUT
+defects using passivity, reciprocity, causality, symmetry, and TDR checks without modifying
+source Touchstone files or silently enforcing passivity. Note: this is a lightweight
+read-only diagnostic auditor, NOT a full certified IEEE Std 370-2020 Annex A/B/C
+error-box extraction or ZC-de-embedding engine.
 """
 
 from __future__ import annotations
@@ -160,7 +163,7 @@ def check_fixture_2x_thru(
         limit=symmetry_tol,
         margin=round(symmetry_tol - sym_diff, 6),
         units="|S11-S22|",
-        provenance="IEEE Std 370-2020 2x-Thru fixture quality forensics (read-only).",
+        provenance="IEEE Std 370-inspired 2x-Thru diagnostic checks (not Annex A/B/C extraction).",
         message=(
             f"IEEE 370 2x-Thru fixture [{fixture_code}]: max|S11-S22|={sym_diff:.4f}, "
             f"half-TDR diff={half_tdr_diff:.2f} Ohm, median|S21|={med_s21_db:.2f} dB."
@@ -276,7 +279,7 @@ def check_deembed_quality(
         limit=precursor_limit,
         margin=round(precursor_limit - max_prec, 6),
         units="ratio",
-        provenance="IEEE Std 370-2020 de-embedding quality forensics (read-only).",
+        provenance="IEEE Std 370-inspired de-embedding diagnostic checks (read-only).",
         message=(
             f"De-embedding audit [{classification}]: precursor={max_prec * 100:.2f}%, "
             f"launch_dev={launch_dev:.1f} Ohm, |S11-S22|={sym_diff:.4f}."
@@ -352,7 +355,7 @@ def check_fixture_1x_reflect(
             margin=round((1.0 + passivity_tol) - sigma_max, 6),
             units="|S11|",
             worst_freq_hz=float(ren_full.freq_hz[worst_idx]),
-            provenance="IEEE Std 370-2020 1x-Reflect fixture forensics (read-only).",
+            provenance="IEEE Std 370-inspired 1x-Reflect diagnostic checks (read-only).",
             message=(
                 f"HARD_VIOLATION: 1x-Reflect fixture violates passivity "
                 f"(max|S{port}{port}|={sigma_max:.6f} > {1.0 + passivity_tol:.4f}); "
@@ -372,7 +375,7 @@ def check_fixture_1x_reflect(
             limit=0.5,
             margin=round(med_s11_lin - 0.5, 6),
             units="|S11|",
-            provenance="IEEE Std 370-2020 1x-Reflect fixture forensics (read-only).",
+            provenance="IEEE Std 370-inspired 1x-Reflect diagnostic checks (read-only).",
             message=(
                 f"IEEE 370 1x-Reflect [FIXTURE_LOW_REFLECTIVITY]: "
                 f"median|S{port}{port}|={med_s11_lin:.4f} < 0.50 (matched/absorptive or zero)."
@@ -446,7 +449,7 @@ def check_fixture_1x_reflect(
         limit=max_one_way_loss_db,
         margin=round(max_one_way_loss_db - med_one_way_loss, 4),
         units="dB",
-        provenance="IEEE Std 370-2020 1x-Reflect fixture forensics (read-only).",
+        provenance="IEEE Std 370-inspired 1x-Reflect diagnostic checks (read-only).",
         message=(
             f"IEEE 370 1x-Reflect [{classification}] ({detected_kind}): "
             f"one-way loss={med_one_way_loss:.2f} dB, tau_rt={tau_rt * 1e12:.2f} ps, "
@@ -565,7 +568,7 @@ def check_fixture_4n(
         margin=round(scd21_limit_db - max_scd21_db, 4),
         units="dB",
         worst_freq_hz=float(ren.freq_hz[worst_scd_idx]),
-        provenance="IEEE Std 370-2020 4N differential fixture forensics (read-only).",
+        provenance="IEEE Std 370-inspired 4N differential diagnostic checks (read-only).",
         message=(
             f"IEEE 370 4N [{classification}]: max|SCD21|={max_scd21_db:.2f} dB, "
             f"skew={skew_ps:.2f} ps, passivity={r_pas.status.value}, "
@@ -684,7 +687,7 @@ def _check_fixture_2x_thru_diff_4p(
         limit=symmetry_tol,
         margin=round(symmetry_tol - worst_sym, 6),
         units="|S11-S22|",
-        provenance="IEEE Std 370-2020 4-port differential 2x-Thru forensics (DD/CC/CD).",
+        provenance="IEEE Std 370-inspired 4-port differential 2x-Thru diagnostics (DD/CC/CD).",
         message=(
             f"IEEE 370 4P diff 2x-Thru [{classification}]: "
             f"DD={r_dd.details.get('classification')}, CC={r_cc.details.get('classification')}, "

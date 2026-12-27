@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -234,3 +235,133 @@ def write_touchstone(
     if expected != target and expected.exists():
         expected.replace(target)
     return target
+
+
+def _format_ts_complex_pair(val: complex, fmt: str) -> str:
+    if fmt == "RI":
+        return f"{val.real:.10g} {val.imag:.10g}"
+    if fmt == "MA":
+        return f"{abs(val):.10g} {math.degrees(math.atan2(val.imag, val.real)):.10g}"
+    if fmt == "DB":
+        mag_db = 20.0 * math.log10(max(abs(val), 1e-15))
+        return f"{mag_db:.10g} {math.degrees(math.atan2(val.imag, val.real)):.10g}"
+    raise ValueError(f"Unsupported Touchstone format: {fmt!r}")
+
+
+def _write_ts_noise_block(
+    lines: list[str],
+    noise: Any,
+    raw_noise_lines: list[str] | None,
+) -> None:
+    if raw_noise_lines is not None:
+        lines.append("[Noise Data]")
+        lines.extend(raw_noise_lines)
+        return
+    if noise is None:
+        return
+    lines.append("[Noise Data]")
+    z0_n = float(noise.z0_ohm)
+    for i in range(noise.freq_hz.shape[0]):
+        f_ghz = float(noise.freq_hz[i]) / 1e9
+        nfmin = float(noise.nfmin_db[i])
+        g = complex(noise.gamma_opt[i])
+        g_mag = abs(g)
+        g_ang = math.degrees(math.atan2(g.imag, g.real))
+        rn_norm = float(noise.rn_ohm[i]) / z0_n
+        lines.append(
+            f"{f_ghz:.10g} {nfmin:.8g} {g_mag:.8g} {g_ang:.8g} {rn_norm:.8g}"
+        )
+
+
+def write_touchstone_file(
+    net: NetworkData,
+    out_path: str | Path,
+    *,
+    fmt: str = "RI",
+    touchstone_version: str = "1.0",
+    mixed_mode_order: list[str] | None = None,
+    mixed_mode_ref_ohm: list[float] | None = None,
+    raw_noise_lines: list[str] | None = None,
+    comment: str | None = None,
+    force: bool = False,
+    source_path: Path | None = None,
+) -> Path:
+    """Write a NetworkData object to a Touchstone 1.x or 2.1 file without touching source."""
+    dst = Path(out_path).resolve()
+    if source_path is not None and dst == Path(source_path).resolve():
+        raise ValueError(f"Refusing to overwrite input source file: {dst}")
+    if dst.exists() and not force:
+        raise FileExistsError(f"Refusing to overwrite existing file: {dst} (pass force=True).")
+
+    fmt_u = fmt.upper()
+    if fmt_u not in ("RI", "MA", "DB"):
+        raise ValueError(f"Unsupported format {fmt!r}; expected RI, MA, or DB.")
+
+    n_ports = net.n_ports
+    z0_row = net.z0_matrix()[0].real
+    z0_uniform = bool(np.allclose(z0_row, z0_row[0], atol=1e-9))
+    use_v21 = (
+        touchstone_version in ("2.0", "2.1")
+        or mixed_mode_order is not None
+        or mixed_mode_ref_ohm is not None
+        or not z0_uniform
+        or (net.noise is not None and n_ports == 2)
+        or raw_noise_lines is not None
+    )
+
+    lines: list[str] = []
+    if comment:
+        lines.append(f"! {comment}")
+
+    if use_v21:
+        ver = "2.1" if mixed_mode_order is not None or touchstone_version == "2.1" else "2.0"
+        lines.append(f"[Version] {ver}")
+        lines.append(f"# GHZ S {fmt_u} R 50")
+        lines.append(f"[Number of Ports] {n_ports}")
+        if n_ports == 2:
+            lines.append("[Two-Port Data Order] 21_12")
+        lines.append(f"[Number of Frequencies] {net.n_freqs}")
+        if net.noise is not None and n_ports == 2:
+            lines.append(f"[Number of Noise Frequencies] {net.noise.freq_hz.shape[0]}")
+        elif raw_noise_lines is not None and n_ports == 2:
+            lines.append(f"[Number of Noise Frequencies] {len(raw_noise_lines)}")
+        if mixed_mode_ref_ohm is not None:
+            refs_str = " ".join(f"{r:.8g}" for r in mixed_mode_ref_ohm)
+            lines.append(f"[Reference] {refs_str}")
+        else:
+            refs_str = " ".join(f"{float(r):.8g}" for r in z0_row)
+            lines.append(f"[Reference] {refs_str}")
+        if mixed_mode_order is not None:
+            lines.append(f"[Mixed-Mode Order] {' '.join(mixed_mode_order)}")
+        lines.append("[Matrix Format] Full")
+        lines.append("[Network Data]")
+    else:
+        lines.append(f"# GHZ S {fmt_u} R {float(z0_row[0]):.8g}")
+
+    for k in range(net.n_freqs):
+        f_ghz = float(net.freq_hz[k]) / 1e9
+        if n_ports == 2:
+            pairs = [
+                _format_ts_complex_pair(complex(net.s[k, 0, 0]), fmt_u),
+                _format_ts_complex_pair(complex(net.s[k, 1, 0]), fmt_u),
+                _format_ts_complex_pair(complex(net.s[k, 0, 1]), fmt_u),
+                _format_ts_complex_pair(complex(net.s[k, 1, 1]), fmt_u),
+            ]
+            lines.append(f"{f_ghz:.10g} " + " ".join(pairs))
+        else:
+            for r in range(n_ports):
+                row_pairs = [
+                    _format_ts_complex_pair(complex(net.s[k, r, c]), fmt_u)
+                    for c in range(n_ports)
+                ]
+                prefix = f"{f_ghz:.10g} " if r == 0 else "  "
+                lines.append(prefix + " ".join(row_pairs))
+
+    if use_v21 and (net.noise is not None or raw_noise_lines is not None):
+        _write_ts_noise_block(lines, net.noise, raw_noise_lines)
+    if use_v21:
+        lines.append("[End]")
+
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return dst

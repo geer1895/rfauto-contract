@@ -932,9 +932,50 @@ def check_intergrid_passivity(
         s_fit = renorm.s
     sl_fit = 1j * fn_fit
 
+    # Compute a unitary common/per-port delay-peeled matrix S_peeled(f) = D(f) S(f) D(f)
+    # (D(f) unitary => sigma_max(S_peeled(f)) == sigma_max(S(f)) at EVERY real frequency!).
+    # Both AAA pole discovery and the coupled MIMO state-space fit MUST operate on this
+    # exact same delay-peeled matrix so poles and transfer data stay mathematically aligned.
+    n_ports = renorm.n_ports
+    f_used_full = freqs
+    sub_idx = np.linspace(0, freqs.size - 1, 201, dtype=int) if freqs.size > 201 else None
+    f_used_fit = freqs[sub_idx] if sub_idx is not None else freqs
+
+    def _est_delay(sig: np.ndarray, f_arr: np.ndarray) -> float:
+        d_w = 2.0 * math.pi * np.diff(f_arr)
+        d_phi = np.angle(sig[1:] * np.conj(sig[:-1]))
+        valid_d = (np.abs(sig[1:]) > 1e-6) & (np.abs(sig[:-1]) > 1e-6) & (d_w > 0.0)
+        if int(np.sum(valid_d)) >= 3:
+            return max(0.0, -float(np.median(d_phi[valid_d] / d_w[valid_d])))
+        return 0.0
+
+    port_delays = np.zeros(n_ports, dtype=np.float64)
+    # Prefer off-diagonal transmission pair with highest energy for symmetric port delay split;
+    # for 2-port networks also check reflection delays when S11/S22 carry clear energy.
+    best_tx: tuple[float, int, int] | None = None
+    for i in range(n_ports):
+        for j in range(n_ports):
+            if i == j:
+                continue
+            e_ij = float(np.mean(np.abs(s_fit[:, i, j]) ** 2))
+            if e_ij > 1e-6 and (best_tx is None or e_ij > best_tx[0]):
+                best_tx = (e_ij, i, j)
+    if best_tx is not None:
+        tau_tx = _est_delay(s_fit[:, best_tx[1], best_tx[2]], f_used_fit)
+        port_delays[:] = 0.5 * tau_tx
+    elif n_ports >= 1:
+        for p_idx in range(n_ports):
+            if float(np.mean(np.abs(s_fit[:, p_idx, p_idx]) ** 2)) > 1e-6:
+                port_delays[p_idx] = 0.5 * _est_delay(s_fit[:, p_idx, p_idx], f_used_fit)
+
+    # Apply unitary diagonal delay peeling D(f) = diag(exp(+j 2 pi f tau_k))
+    d_full = np.exp(1j * 2.0 * math.pi * f_used_full[:, None] * port_delays[None, :])
+    s_peeled_full = renorm.s * d_full[:, :, None] * d_full[:, None, :]
+    s_peeled_fit = s_peeled_full[sub_idx] if sub_idx is not None else s_peeled_full
+    mimo_delay_peeled_ps = [round(float(t * 1e12), 4) for t in port_delays]
+
     # Collect strictly LHP poles from active channels via AAA barycentric fitting
     # on delay-peeled envelopes (captures sharp inter-grid bumps via Lorentzian tails).
-    n_ports = renorm.n_ports
     pole_candidates: list[complex] = []
     flat_channels = 0
     worst_grid_sigma = float(
@@ -943,26 +984,16 @@ def check_intergrid_passivity(
     pair_energies: list[tuple[float, int, int]] = []
     for i in range(n_ports):
         for j in range(n_ports):
-            e_ij = float(np.mean(np.abs(s_fit[:, i, j]) ** 2))
+            e_ij = float(np.mean(np.abs(s_peeled_fit[:, i, j]) ** 2))
             if e_ij > 1e-6:
                 pair_energies.append((e_ij, i, j))
     pair_energies.sort(reverse=True)
 
-    # First check individual channels directly (exact scalar Hamiltonian / SISO peak)
+    # Check active channels directly on the unitary delay-peeled matrix S_peeled(f)
     # and harvest LHP poles for the coupled MIMO state-space Hamiltonian pencil.
     siso_violations: list[dict[str, float | str]] = []
     for _, i, j in pair_energies[:8]:
-        hij = s_fit[:, i, j]
-        # Peel linear delay so low-order AAA focuses poles on resonances/bumps.
-        d_w = 2.0 * math.pi * np.diff(freqs[sub] if freqs.size > 201 else freqs)
-        d_phi = np.angle(hij[1:] * np.conj(hij[:-1]))
-        valid_d = (np.abs(hij[1:]) > 1e-6) & (np.abs(hij[:-1]) > 1e-6) & (d_w > 0.0)
-        if int(np.sum(valid_d)) >= 3:
-            tau_hat = -float(np.median(d_phi[valid_d] / d_w[valid_d]))
-        else:
-            tau_hat = 0.0
-        f_used = freqs[sub] if freqs.size > 201 else freqs
-        env = hij * np.exp(1j * 2.0 * math.pi * f_used * tau_hat)
+        env = s_peeled_fit[:, i, j]
         # Check if delay-peeled envelope is essentially constant (pure matched/delay line).
         env_mean = complex(np.mean(env))
         if float(np.max(np.abs(env - env_mean))) <= 1e-3 and abs(env_mean) < gamma:
@@ -979,7 +1010,6 @@ def check_intergrid_passivity(
             poles = aaa_poles(zj, wj)
         except Exception:
             continue
-        # Keep finite poles near the normalized band; flip tiny numerical RHP artifacts?
         # Never hide genuine RHP poles — only build stable Hamiltonian from LHP poles.
         env_fit_vals = np.array([], dtype=np.complex128)
         if zj.size >= 2:
@@ -1000,7 +1030,7 @@ def check_intergrid_passivity(
             and -0.05 <= p.imag <= 1.05
         ]
         # Build SISO state-space Hamiltonian directly on delay-peeled unitary envelope
-        # (delay exp(-j w tau) is unitary so |S_ij| == |env| everywhere!).
+        # (D(f) is unitary so |S_peeled_ij| == |S_ij| everywhere on real axis!).
         if lhp_ch and rel_err_ch <= fit_rel_tol:
             pole_candidates.extend(lhp_ch)
             n_p = len(lhp_ch)
@@ -1022,16 +1052,16 @@ def check_intergrid_passivity(
                 peak_mag = 0.0
                 for wh in w_hits:
                     if 0.005 < wh < 0.995:
-                        val = d_ch + np.sum(res_ch / (1j * wh - np.asarray(lhp_ch)))
-                        mag = float(abs(val))
+                        val_c = complex(d_ch + np.sum(res_ch / (1j * wh - np.asarray(lhp_ch))))
+                        mag = float(abs(val_c))
                         if mag > peak_mag:
                             peak_mag = mag
                             peak_w = wh
                 # Also probe midpoints near sharp LHP poles in case eigenvalue sat just above tol.
                 for p in lhp_ch:
                     if 0.005 < p.imag < 0.995:
-                        val = d_ch + np.sum(res_ch / (1j * p.imag - np.asarray(lhp_ch)))
-                        mag = float(abs(val))
+                        val_c = complex(d_ch + np.sum(res_ch / (1j * p.imag - np.asarray(lhp_ch))))
+                        mag = float(abs(val_c))
                         if mag > peak_mag:
                             peak_mag = mag
                             peak_w = float(p.imag)
@@ -1070,7 +1100,8 @@ def check_intergrid_passivity(
         phi = np.hstack([cauchy_m, np.ones((s_laplace.size, 1), dtype=np.complex128)])
         # Check conditioning honestly before trusting the coupled fit.
         if float(np.linalg.cond(phi)) < 1e9:
-            y_flat = renorm.s.reshape(s_laplace.size, n_ports * n_ports)
+            # Fit MIMO state-space on the SAME delay-peeled unitary matrix s_peeled_full!
+            y_flat = s_peeled_full.reshape(s_laplace.size, n_ports * n_ports)
             coef_m, _, _, _ = np.linalg.lstsq(phi, y_flat, rcond=None)
             pred_m = phi @ coef_m
             rel_m = float(np.linalg.norm(y_flat - pred_m)) / max(
@@ -1144,6 +1175,7 @@ def check_intergrid_passivity(
                 "mimo_fit_rel_err": round(mimo_fit_rel, 6) if mimo_fit_rel is not None else None,
                 "hamiltonian_hits_count": len(mimo_w_hits),
                 "poles_used": len(unique_poles),
+                "mimo_delay_peeled_ps": mimo_delay_peeled_ps,
             },
         )
 
@@ -1183,6 +1215,7 @@ def check_intergrid_passivity(
                 "mimo_fit_rel_err": round(mimo_fit_rel, 6) if mimo_fit_rel is not None else None,
                 "hamiltonian_hits_count": len(mimo_w_hits),
                 "poles_used": len(unique_poles),
+                "mimo_delay_peeled_ps": mimo_delay_peeled_ps,
             },
         )
 
@@ -1253,6 +1286,7 @@ def check_intergrid_passivity(
             "mimo_fit_rel_err": round(mimo_fit_rel, 6) if mimo_fit_rel is not None else None,
             "hamiltonian_hits_count": len(mimo_w_hits),
             "poles_used": len(unique_poles),
+            "mimo_delay_peeled_ps": mimo_delay_peeled_ps,
         },
     )
 

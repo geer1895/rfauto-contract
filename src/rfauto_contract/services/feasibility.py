@@ -11,13 +11,14 @@ from typing import Any
 import numpy as np
 from scipy.optimize import linprog
 
-from rfauto_contract.bounds.bode_fano import compute_bode_fano_min_gamma
-from rfauto_contract.bounds.chu_harrington import compute_chu_q, compute_max_fbw
-from rfauto_contract.bounds.cohn_loss import compute_cohn_il_db
-from rfauto_contract.bounds.friis_noise import (
+from rfauto_contract.bounds.analytical_bounds import (
+    compute_chu_q,
+    compute_cohn_il_db,
     compute_friis_nf_db,
+    compute_max_fbw,
     compute_passive_loss_noise_factor,
 )
+from rfauto_contract.bounds.bode_fano import compute_bode_fano_min_gamma
 from rfauto_contract.bounds.registry import create_default_bound_registry
 from rfauto_contract.core.enums import CheckStatus
 from rfauto_contract.core.models import ContractSpec
@@ -685,11 +686,12 @@ def compute_feasibility_map(
 
 
 def compute_minimal_relaxations(feas_result: dict[str, Any]) -> list[dict[str, Any]]:
-    """Compute Minimal Unsatisfiable Core (MUC) relaxations for coupled pre-flight bounds.
+    """Compute ranked constraint-relaxation hints for coupled pre-flight bounds.
 
     When one or more coupled bounds fail (e.g., Cohn loss vs loss_budget_db, Bode-Fano
     matching ceiling, or Chu-Harrington small-antenna ka), return ranked single-parameter
-    and pair-parameter relaxations that restore feasibility.
+    and pair-parameter relaxation suggestions that restore feasibility. Note: these are
+    analytical heuristic hints over the active bound formulas, not a formal SAT/SMT solver.
     """
     inp = feas_result.get("inputs") or {}
     axes = feas_result.get("axes") or {}
@@ -883,7 +885,11 @@ def compute_minimal_relaxations(feas_result: dict[str, Any]) -> list[dict[str, A
 
 
 def compute_report_muc_relaxations(results: list[Any]) -> list[dict[str, Any]]:
-    """Build structured minimal_relaxations summary from failed pre-flight bound CheckResults."""
+    """Build structured constraint-relaxation hints from failed pre-flight bound CheckResults.
+
+    Function name retained for backward compatibility; emits analytical margin-deficit hints
+    (not a formal SMT Minimal Unsatisfiable Core proof).
+    """
     relaxations: list[dict[str, Any]] = []
     failed_bounds = [
         r

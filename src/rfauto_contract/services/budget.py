@@ -19,25 +19,28 @@ import numpy as np
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from rfauto_contract.bounds.adc_enob import compute_adc_enob_ceiling
-from rfauto_contract.bounds.evm_floor import compute_evm_floor_pct
-from rfauto_contract.bounds.friis_noise import (
-    IEEE_T0_K,
-    compute_friis_nf_db,
-    compute_passive_loss_noise_factor,
-)
-from rfauto_contract.bounds.iip3_sfdr import compute_cascaded_iip3_dbm, compute_sfdr_db
-from rfauto_contract.bounds.link_budget import compute_fspl_db, compute_shannon_capacity_bps
-from rfauto_contract.bounds.p1db_iip3 import (
+from rfauto_contract.bounds.analytical_bounds import (
     EXACT_CUBIC_IIP3_MINUS_IP1DB_DB,
+    IEEE_T0_K,
+    compute_adc_enob_ceiling,
+    compute_cascaded_iip3_dbm,
     compute_cubic_iip3_from_p1db_dbm,
+    compute_evm_floor_pct,
+    compute_friis_nf_db,
+    compute_fspl_db,
+    compute_mds_sensitivity_dbm,
+    compute_passive_loss_noise_factor,
+    compute_sfdr_db,
+    compute_shannon_capacity_bps,
 )
-from rfauto_contract.bounds.thermal_mds import compute_mds_sensitivity_dbm
 from rfauto_contract.checks.uncertainty import (
     evaluate_joint_corner_mc_yield as evaluate_joint_corner_mc_yield,
 )
 from rfauto_contract.core.enums import CheckStatus, DeviceTopology, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec
+from rfauto_contract.core.network_math import (
+    redheffer_star_2port as redheffer_star_2port,
+)
 from rfauto_contract.core.renorm import renormalize_network
 from rfauto_contract.core.text_io import read_text_auto
 from rfauto_contract.core.units import (
@@ -792,34 +795,15 @@ def _ieee_noise_factor(
     return float(f_val)
 
 
-def evaluate_link_budget(
-    spec: LinkBudgetSpec,
-    *,
-    base_dir: str | Path | None = None,
-) -> LinkBudgetResult:
-    """Evaluate a cascaded RF link budget using existing SymPy-verified bound formulas."""
-    anchor_dir = (Path(base_dir) if base_dir is not None else Path.cwd()).resolve()
-    chain_assumptions: list[str] = [
-        f"chain_reference_temp_k = {spec.temp_k:.1f} K",
-        "matched available-gain cascade (IEEE T0 = 290 K noise factor reference)",
-    ]
-    bw_hz = _resolve_bandwidth_hz(spec.bandwidth, spec.band)
-    center_freq_hz = _resolve_center_freq_hz(spec.freq, spec.band)
-    if center_freq_hz is None and spec.rf_link is not None:
-        center_freq_hz = parse_frequency_hz(spec.rf_link.freq)
-    band_hz = parse_band_hz(spec.band) if spec.band is not None else None
-
-    # Pre-load any measured .sNp / .rfpack.zip stages and propagate cascaded Gamma_S / Gamma_in.
-    measured_data: list[dict[str, Any] | None] = [
-        _load_measured_stage(st, anchor_dir, center_freq_hz)
-        if (st.sparam_path is not None or st.rfpack_path is not None)
-        else None
-        for st in spec.stages
-    ]
+def _propagate_budget_gammas(
+    stages: list[StageSpec],
+    measured_data: list[dict[str, Any] | None],
+) -> tuple[list[complex], list[complex | None], list[complex | None]]:
+    """Propagate forward Gamma_S/Gamma_out and backward Gamma_in across measured 2-port stages."""
     gamma_s_list: list[complex] = []
     gamma_out_list: list[complex | None] = []
     g_s_cur: complex = 0.0 + 0.0j
-    for idx_m, (st_m, md) in enumerate(zip(spec.stages, measured_data, strict=True)):
+    for idx_m, (st_m, md) in enumerate(zip(stages, measured_data, strict=True)):
         if md is None:
             gamma_s_list.append(0.0 + 0.0j)
             gamma_out_list.append(None)
@@ -830,480 +814,189 @@ def evaluate_link_budget(
             g_s_cur = complex((st_m.z_source_ohm - 50.0) / (st_m.z_source_ohm + 50.0), 0.0)
         gamma_s_list.append(g_s_cur)
         denom_s = 1.0 - md["s11"] * g_s_cur
-        if abs(denom_s) > 1e-15:
-            g_out = md["s22"] + (md["s12"] * md["s21"] * g_s_cur) / denom_s
-        else:
-            g_out = None
+        g_out = (
+            md["s22"] + (md["s12"] * md["s21"] * g_s_cur) / denom_s
+            if abs(denom_s) > 1e-15
+            else None
+        )
         gamma_out_list.append(g_out)
         g_s_cur = g_out if (g_out is not None and math.isfinite(abs(g_out))) else 0.0 + 0.0j
 
-    gamma_in_list: list[complex | None] = [None] * len(spec.stages)
+    gamma_in_list: list[complex | None] = [None] * len(stages)
     g_l_cur: complex = 0.0 + 0.0j
-    for idx_m in range(len(spec.stages) - 1, -1, -1):
+    for idx_m in range(len(stages) - 1, -1, -1):
         md = measured_data[idx_m]
         if md is None:
             g_l_cur = 0.0 + 0.0j
             continue
         denom_l = 1.0 - md["s22"] * g_l_cur
-        if abs(denom_l) > 1e-15:
-            g_in = md["s11"] + (md["s12"] * md["s21"] * g_l_cur) / denom_l
-        else:
-            g_in = None
+        g_in = (
+            md["s11"] + (md["s12"] * md["s21"] * g_l_cur) / denom_l
+            if abs(denom_l) > 1e-15
+            else None
+        )
         gamma_in_list[idx_m] = g_in
         g_l_cur = g_in if (g_in is not None and math.isfinite(abs(g_in))) else 0.0 + 0.0j
+    return gamma_s_list, gamma_out_list, gamma_in_list
 
-    pre_checks: list[CheckResult] = []
-    rows: list[StageBudgetRow] = []
-    friis_tuples: list[tuple[float, float]] = []
-    delta_f_terms: list[float] = []
-    excess_f_terms: list[float] = []
-    g_lin_noise_before_list: list[float] = []
-    f_linear_list: list[float | None] = []
-    iip3_stage_dicts: list[dict[str, float]] = []
-    inv_iip3_terms: list[float | None] = []
-    sqrt_inv_iip3_sum = 0.0
-    inv_ip1db_sum = 0.0
-    ip1db_seen_any = False
 
-    gain_complete = True
-    nf_complete = True
-    iip3_complete = True
-    ip1db_complete = True
-    missing_nf_stages: list[str] = []
-    missing_iip3_stages: list[str] = []
-    missing_gain_stages: list[str] = []
+def _evaluate_measured_stage(
+    st: StageSpec,
+    md: dict[str, Any],
+    g_s_k: complex,
+    g_out_k: complex | None,
+    g_in_k: complex | None,
+    source_kind: str,
+    eval_freq_hz: float | None,
+    st_assumptions: list[str],
+    pre_checks: list[CheckResult],
+) -> tuple[float | None, float | None, float | None, float | None, float | None, float | None]:
+    """Compute VSWR, mismatch loss, available gain G_a, and enforce passive passivity gate."""
+    vswr_in: float | None = None
+    mismatch_loss_db: float | None = None
+    available_gain_db: float | None = None
+    gamma_in_mag: float | None = None
+    gamma_out_mag: float | None = None
+    g_a_lin: float | None = None
 
-    cum_g_db = 0.0
-    cum_g_lin_prev = 1.0
-    cum_g_noise_lin_prev = 1.0
-
-    adc_enob_last: float | None = None
-    adc_snr_last: float | None = None
-    adc_eq_nf_last: float | None = None
-    adc_headroom_last: float | None = None
-    adc_stage_name: str | None = None
-
-    p_in_ref_dbm: float | None = None
-    if spec.input_power_dbm is not None:
-        p_in_ref_dbm = _parse_dbm(spec.input_power_dbm)
-    elif spec.targets.max_input_power_dbm is not None:
-        p_in_ref_dbm = _parse_dbm(spec.targets.max_input_power_dbm)
-
-    for idx, st in enumerate(spec.stages):
-        st_temp_k = st.temp_k if st.temp_k is not None else spec.temp_k
-        st_assumptions: list[str] = []
-        md = measured_data[idx]
-        source_kind: Literal["scalar", "touchstone", "rfpack"] = (
-            md["source_kind"] if md is not None else "scalar"
+    if g_in_k is not None and math.isfinite(abs(g_in_k)):
+        gamma_in_mag = abs(g_in_k)
+        if gamma_in_mag < 1.0 - 1e-12:
+            vswr_in = (1.0 + gamma_in_mag) / (1.0 - gamma_in_mag)
+            if 1e-12 < abs(g_s_k) < 1.0 - 1e-12:
+                mm_num = (1.0 - abs(g_s_k) ** 2) * (1.0 - gamma_in_mag**2)
+                mm_den = abs(1.0 - g_s_k * g_in_k) ** 2
+                mismatch_loss_db = -10.0 * math.log10(max(mm_num / max(mm_den, 1e-30), 1e-30))
+            else:
+                mismatch_loss_db = -10.0 * math.log10(max(1.0 - gamma_in_mag**2, 1e-30))
+    if g_out_k is not None and math.isfinite(abs(g_out_k)):
+        gamma_out_mag = abs(g_out_k)
+    denom_s = 1.0 - md["s11"] * g_s_k
+    if (
+        g_out_k is not None
+        and gamma_out_mag is not None
+        and abs(g_s_k) < 1.0 - 1e-12
+        and gamma_out_mag < 1.0 - 1e-12
+        and abs(denom_s) > 1e-15
+    ):
+        num_ga = (abs(md["s21"]) ** 2) * (1.0 - abs(g_s_k) ** 2)
+        den_ga = (abs(denom_s) ** 2) * (1.0 - gamma_out_mag**2)
+        if num_ga > 0.0 and den_ga > 0.0:
+            g_a_lin = num_ga / den_ga
+            available_gain_db = linear_power_to_db(g_a_lin)
+    st_assumptions.append(
+        f"measured 2-port ({source_kind}, ports {st.in_port}->{st.out_port}) "
+        f"@ {eval_freq_hz / 1e9:.4g} GHz (50 Ohm power-wave renorm)"
+        if eval_freq_hz is not None
+        else f"measured 2-port ({source_kind})"
+    )
+    if st.kind in PASSIVE_STAGE_KINDS and (
+        (g_a_lin is not None and g_a_lin > 1.0 + 1e-6)
+        or (gamma_in_mag is not None and gamma_in_mag >= 1.0 + 1e-6)
+        or (gamma_out_mag is not None and gamma_out_mag >= 1.0 + 1e-6)
+    ):
+        is_gain_violation = g_a_lin is not None and g_a_lin > 1.0 + 1e-6
+        meas_val = (
+            available_gain_db
+            if (is_gain_violation and available_gain_db is not None)
+            else max(gamma_in_mag or 0.0, gamma_out_mag or 0.0)
         )
-        source_sha256: str | None = md["source_sha256"] if md is not None else None
-        eval_freq_hz: float | None = md["eval_freq_hz"] if md is not None else None
-        vswr_in: float | None = None
-        mismatch_loss_db: float | None = None
-        available_gain_db: float | None = None
-        gamma_in_mag: float | None = None
-        gamma_out_mag: float | None = None
-        g_a_lin: float | None = None
-        noise_model: (
-            Literal[
-                "scalar",
-                "passive_thermal",
-                "ieee_noise_data",
-                "adc_equivalent_nf",
-                "out_of_scope",
-            ]
-            | None
-        ) = None
-
-        if md is not None:
-            g_s_k = gamma_s_list[idx]
-            g_out_k = gamma_out_list[idx]
-            g_in_k = gamma_in_list[idx]
-            if g_in_k is not None and math.isfinite(abs(g_in_k)):
-                gamma_in_mag = abs(g_in_k)
-                if gamma_in_mag < 1.0 - 1e-12:
-                    vswr_in = (1.0 + gamma_in_mag) / (1.0 - gamma_in_mag)
-                    if abs(g_s_k) > 1e-12 and abs(g_s_k) < 1.0 - 1e-12:
-                        mm_num = (1.0 - abs(g_s_k) ** 2) * (1.0 - gamma_in_mag**2)
-                        mm_den = abs(1.0 - g_s_k * g_in_k) ** 2
-                        mm_ratio = mm_num / max(mm_den, 1e-30)
-                        mismatch_loss_db = -10.0 * math.log10(max(mm_ratio, 1e-30))
-                    else:
-                        mismatch_loss_db = -10.0 * math.log10(max(1.0 - gamma_in_mag**2, 1e-30))
-            if g_out_k is not None and math.isfinite(abs(g_out_k)):
-                gamma_out_mag = abs(g_out_k)
-            denom_s = 1.0 - md["s11"] * g_s_k
-            if (
-                g_out_k is not None
-                and gamma_out_mag is not None
-                and abs(g_s_k) < 1.0 - 1e-12
-                and gamma_out_mag < 1.0 - 1e-12
-                and abs(denom_s) > 1e-15
-            ):
-                num_ga = (abs(md["s21"]) ** 2) * (1.0 - abs(g_s_k) ** 2)
-                den_ga = (abs(denom_s) ** 2) * (1.0 - gamma_out_mag**2)
-                if num_ga > 0.0 and den_ga > 0.0:
-                    g_a_lin = num_ga / den_ga
-                    available_gain_db = linear_power_to_db(g_a_lin)
-            g_db: float | None = available_gain_db
-            st_assumptions.append(
-                f"measured 2-port ({source_kind}, ports {st.in_port}->{st.out_port}) "
-                f"@ {eval_freq_hz / 1e9:.4g} GHz (50 Ohm power-wave renorm)"
-                if eval_freq_hz is not None
-                else f"measured 2-port ({source_kind})"
-            )
-            # Hard passivity gate for passive measured stages (zero silent clamping).
-            if st.kind in PASSIVE_STAGE_KINDS and (
-                (g_a_lin is not None and g_a_lin > 1.0 + 1e-6)
-                or (gamma_in_mag is not None and gamma_in_mag >= 1.0 + 1e-6)
-                or (gamma_out_mag is not None and gamma_out_mag >= 1.0 + 1e-6)
-            ):
-                is_gain_violation = g_a_lin is not None and g_a_lin > 1.0 + 1e-6
-                meas_val = (
-                    available_gain_db
-                    if (is_gain_violation and available_gain_db is not None)
-                    else max(gamma_in_mag or 0.0, gamma_out_mag or 0.0)
-                )
-                ga_s = f"{available_gain_db:.4f} dB" if available_gain_db is not None else "N/A"
-                gi_s = f"{gamma_in_mag:.5f}" if gamma_in_mag is not None else "N/A"
-                go_s = f"{gamma_out_mag:.5f}" if gamma_out_mag is not None else "N/A"
-                pre_checks.append(
-                    CheckResult(
-                        rule_id=f"budget.passivity.{_slugify(st.name)}",
-                        category="link_budget",
-                        tier=VerdictTier.HARD_VIOLATION,
-                        status=CheckStatus.FAIL,
-                        measured=round(meas_val, 6),
-                        limit=0.0 if is_gain_violation else 1.0,
-                        margin=round(
-                            (0.0 - meas_val) if is_gain_violation else (1.0 - meas_val),
-                            6,
-                        ),
-                        units="dB" if is_gain_violation else "|Gamma|",
-                        worst_freq_hz=eval_freq_hz,
-                        provenance="conservation_of_energy (no silent passivity enforcement)",
-                        message=(
-                            f"Passive measured stage '{st.name}' violates passivity "
-                            f"(G_a={ga_s}, |Gamma_in|={gi_s}, |Gamma_out|={go_s})."
-                        ),
-                        remediation_hint=(
-                            "Re-export clean passive Touchstone data; do NOT silently clamp gain."
-                        ),
-                    )
-                )
-        else:
-            g_db = _resolve_stage_gain_db(st)
-        if g_db is None:
-            gain_complete = False
-            missing_gain_stages.append(st.name)
-        g_lin_before = cum_g_lin_prev
-        g_lin_noise_before = cum_g_noise_lin_prev
-        g_lin_noise_before_list.append(g_lin_noise_before)
-        cum_g_before_db = cum_g_db
-
-        # --- Noise Figure resolution ---
-        nf_db: float | None = None
-        nf_source: str | None = None
-        adc_snr_db: float | None = None
-        adc_enob: float | None = None
-        adc_eq_nf_db: float | None = None
-        adc_headroom_db: float | None = None
-
-        if st.kind == "adc":
-            adc_stage_name = st.name
-            if st.n_bits is not None:
-                f_in_hz = _resolve_center_freq_hz(st.f_in, st.band) or center_freq_hz
-                if f_in_hz is not None:
-                    jit_s = (
-                        st.jitter_s
-                        if st.jitter_s is not None
-                        else (parse_time_s(st.jitter) if st.jitter is not None else 0.0)
-                    )
-                    if st.jitter_s is None and st.jitter is None:
-                        st_assumptions.append("adc_jitter_s = 0.0 s (ideal clock)")
-                    _snr_q, _snr_j, enob = compute_adc_enob_ceiling(st.n_bits, f_in_hz, jit_s)
-                    adc_enob = enob
-                    adc_snr_db = 6.0206 * enob + 1.7609
-                    adc_enob_last = enob
-                    adc_snr_last = adc_snr_db
-                    st_assumptions.append(
-                        f"adc_enob = {enob:.2f} bits @ f_in={f_in_hz / 1e6:g} MHz, "
-                        f"jitter={jit_s * 1e15:.1f} fs"
-                    )
-            if st.full_scale_dbm is not None:
-                fs_dbm = _parse_dbm(st.full_scale_dbm)
-                if adc_snr_db is not None and bw_hz is not None:
-                    proc_gain_db = 0.0
-                    if st.f_s is not None:
-                        fs_hz = parse_frequency_hz(st.f_s)
-                        if fs_hz > 2.0 * bw_hz:
-                            proc_gain_db = 10.0 * math.log10((0.5 * fs_hz) / bw_hz)
-                    p_noise_adc_dbm = fs_dbm - adc_snr_db - proc_gain_db
-                    # IEEE noise factor is always referenced to T0 = 290 K.
-                    ktb_dbm = compute_mds_sensitivity_dbm(bw_hz, 0.0, 0.0, temp_k=IEEE_T0_K)
-                    f_adc = 1.0 + db_to_linear_power(p_noise_adc_dbm - ktb_dbm)
-                    adc_eq_nf_db = linear_power_to_db(f_adc)
-                    adc_eq_nf_last = adc_eq_nf_db
-                    st_assumptions.append(
-                        "adc_equivalent_nf = 10log10(1 + P_noise_adc / kT0B) (T0=290 K"
-                        + (f", PG={proc_gain_db:.2f} dB" if proc_gain_db > 0.0 else "")
-                        + ")"
-                    )
-                if p_in_ref_dbm is not None and gain_complete:
-                    adc_in_dbm = p_in_ref_dbm + cum_g_before_db
-                    adc_headroom_db = fs_dbm - adc_in_dbm
-                    adc_headroom_last = adc_headroom_db
-
-        if md is not None and md["noise"] is not None:
-            f_ieee = _ieee_noise_factor(md["noise"], gamma_s_list[idx])
-            if f_ieee is not None:
-                nf_db = linear_power_to_db(f_ieee)
-                nf_source = "ieee_noise_data"
-                noise_model = "ieee_noise_data"
-                st_assumptions.append(
-                    "IEEE NoiseData F(Gamma_S) evaluated from Fmin, Gamma_opt, Rn"
-                )
-            elif st.nf_db is not None:
-                nf_db = parse_db(st.nf_db)
-                nf_source = "explicit"
-                noise_model = "scalar"
-            else:
-                nf_complete = False
-                noise_model = "out_of_scope"
-                missing_nf_stages.append(st.name)
-        elif st.nf_db is not None:
-            nf_db = parse_db(st.nf_db)
-            nf_source = "explicit"
-            noise_model = "scalar"
-        elif st.kind in PASSIVE_STAGE_KINDS:
-            if md is not None:
-                if g_a_lin is not None and 0.0 < g_a_lin <= 1.0 + 1e-6:
-                    loss_val = max(0.0, -linear_power_to_db(g_a_lin))
-                    f_pass = compute_passive_loss_noise_factor(
-                        loss_val, physical_temp_k=st_temp_k
-                    )
-                    nf_db = linear_power_to_db(f_pass)
-                    nf_source = f"passive_thermal_{st_temp_k:g}K"
-                    noise_model = "passive_thermal"
-                    st_assumptions.append(
-                        f"passive thermal noise factor from measured G_a loss={loss_val:.3f} dB "
-                        f"at T={st_temp_k:.1f} K"
-                    )
-                else:
-                    nf_complete = False
-                    noise_model = "out_of_scope"
-                    missing_nf_stages.append(st.name)
-            else:
-                if st.loss_db is not None:
-                    loss_val = parse_db(st.loss_db)
-                elif g_db is not None and g_db < 0.0:
-                    loss_val = -g_db
-                else:
-                    loss_val = 0.0
-                f_pass = compute_passive_loss_noise_factor(loss_val, physical_temp_k=st_temp_k)
-                nf_db = linear_power_to_db(f_pass)
-                nf_source = f"passive_thermal_{st_temp_k:g}K"
-                noise_model = "passive_thermal"
-                st_assumptions.append(
-                    f"passive thermal noise factor F = 1 + (L - 1)*({st_temp_k:.1f} K / 290 K) "
-                    f"for loss={loss_val:.2f} dB"
-                )
-        elif st.kind == "adc" and adc_eq_nf_db is not None:
-            nf_db = adc_eq_nf_db
-            nf_source = "adc_equivalent_nf"
-            noise_model = "adc_equivalent_nf"
-        else:
-            nf_complete = False
-            noise_model = "out_of_scope"
-            missing_nf_stages.append(st.name)
-
-        # --- Linearity (IIP3 / IP1dB) resolution ---
-        iip3_dbm: float | None = None
-        iip3_source: str | None = None
-        if st.iip3_dbm is not None:
-            iip3_dbm = _parse_dbm(st.iip3_dbm)
-            iip3_source = "explicit_iip3"
-        elif st.oip3_dbm is not None and g_db is not None:
-            iip3_dbm = _parse_dbm(st.oip3_dbm) - g_db
-            iip3_source = "oip3_minus_gain"
-        elif st.memoryless_cubic_compressive and (
-            st.ip1db_dbm is not None or (st.op1db_dbm is not None and g_db is not None)
-        ):
-            ip1_src = (
-                _parse_dbm(st.ip1db_dbm)
-                if st.ip1db_dbm is not None
-                else _parse_dbm(st.op1db_dbm or 0.0) - (g_db or 0.0)
-            )
-            iip3_dbm = compute_cubic_iip3_from_p1db_dbm(ip1_src)
-            iip3_source = "cubic_from_ip1db"
-            st_assumptions.append(
-                f"IIP3 derived via memoryless compressive cubic identity "
-                f"(+{EXACT_CUBIC_IIP3_MINUS_IP1DB_DB:.4f} dB from IP1dB)"
-            )
-        elif st.kind in PASSIVE_STAGE_KINDS:
-            iip3_source = "passive_linear_ideal"
-            st_assumptions.append("passive linear stage assumed ideal linearity (1/IIP3 = 0)")
-        else:
-            iip3_complete = False
-            missing_iip3_stages.append(st.name)
-
-        ip1db_dbm: float | None = None
-        if st.ip1db_dbm is not None:
-            ip1db_dbm = _parse_dbm(st.ip1db_dbm)
-        elif st.op1db_dbm is not None and g_db is not None:
-            ip1db_dbm = _parse_dbm(st.op1db_dbm) - g_db
-        elif st.memoryless_cubic_compressive and iip3_dbm is not None:
-            ip1db_dbm = iip3_dbm - EXACT_CUBIC_IIP3_MINUS_IP1DB_DB
-
-        # --- Accumulate Gain, Friis NF, IIP3, IP1dB ---
-        row_cum_g_db: float | None = None
-        row_cum_nf_db: float | None = None
-        row_cum_iip3_dbm: float | None = None
-        row_cum_ip1db_dbm: float | None = None
-
-        # Passive antenna directivity boosts signal/EIRP gain but NEVER enters Friis denominator.
-        g_noise_db: float | None = g_db
-        if st.kind == "antenna" and g_db is not None:
-            if st.loss_db is not None:
-                g_noise_db = -parse_db(st.loss_db)
-            elif g_db > 0.0 and st.nf_db is not None:
-                # Ohmic loss on a directive passive antenna attenuates both signal and RX noise ref.
-                g_noise_db = -max(0.0, parse_db(st.nf_db))
-            else:
-                g_noise_db = min(0.0, g_db)
-            if g_db > 0.0:
-                st_assumptions.append(
-                    "passive antenna directivity excluded from Friis noise denominator "
-                    f"(ohmic gain_noise={g_noise_db:.2f} dB)"
-                )
-
-        if g_db is not None and gain_complete:
-            cum_g_db += g_db
-            cum_g_lin_prev *= db_to_linear_power(g_db)
-            gn_step = g_noise_db if g_noise_db is not None else 0.0
-            cum_g_noise_lin_prev *= db_to_linear_power(gn_step)
-            row_cum_g_db = cum_g_db
-
-        if nf_complete and gain_complete and nf_db is not None and g_noise_db is not None:
-            friis_tuples.append((nf_db, g_noise_db))
-            row_cum_nf_db = compute_friis_nf_db(friis_tuples)
-            f_i = db_to_linear_power(nf_db)
-            delta_f = f_i if idx == 0 else (f_i - 1.0) / g_lin_noise_before
-            excess_f = (f_i - 1.0) / g_lin_noise_before
-            delta_f_terms.append(delta_f)
-            excess_f_terms.append(excess_f)
-            f_linear_list.append(f_i)
-        else:
-            delta_f_terms.append(0.0)
-            excess_f_terms.append(0.0)
-            f_linear_list.append(None)
-
-        if iip3_complete and gain_complete and g_db is not None:
-            if iip3_dbm is not None:
-                iip3_stage_dicts.append({"gain_db": g_db, "iip3_dbm": iip3_dbm})
-                iip3_mw = db_to_linear_power(iip3_dbm)
-                inv_term = g_lin_before / iip3_mw
-                inv_iip3_terms.append(inv_term)
-                sqrt_inv_iip3_sum += math.sqrt(inv_term)
-            else:
-                # Ideal passive linear stage contributes 0 distortion; track its gain.
-                if iip3_stage_dicts:
-                    iip3_stage_dicts.append({"gain_db": g_db, "iip3_dbm": 200.0})
-                inv_iip3_terms.append(0.0)
-            if any(t is not None and t > 0.0 for t in inv_iip3_terms):
-                # Re-run exact helper over stages with real finite IIP3 entries only,
-                # shifting the result by any leading passive stage gain (g_lead_db).
-                all_pairs: list[tuple[float, float | None]] = [
-                    (prev_row.gain_db or 0.0, prev_row.iip3_dbm) for prev_row in rows
-                ] + [(g_db, iip3_dbm)]
-                nl_indices = [k for k, (_g, ip) in enumerate(all_pairs) if ip is not None]
-                if nl_indices:
-                    g_lead_db = sum(all_pairs[k][0] for k in range(nl_indices[0]))
-                    eff_stages: list[dict[str, float]] = []
-                    for pos, k_idx in enumerate(nl_indices):
-                        ip_val = all_pairs[k_idx][1]
-                        assert ip_val is not None
-                        if pos + 1 < len(nl_indices):
-                            seg_gain_db = sum(
-                                all_pairs[m][0] for m in range(k_idx, nl_indices[pos + 1])
-                            )
-                        else:
-                            seg_gain_db = 0.0
-                        eff_stages.append({"gain_db": seg_gain_db, "iip3_dbm": ip_val})
-                    row_cum_iip3_dbm = compute_cascaded_iip3_dbm(eff_stages) - g_lead_db
-        else:
-            inv_iip3_terms.append(None)
-
-        if ip1db_complete and gain_complete and g_db is not None:
-            if ip1db_dbm is not None:
-                ip1db_seen_any = True
-                inv_ip1db_sum += g_lin_before / db_to_linear_power(ip1db_dbm)
-            elif st.kind not in PASSIVE_STAGE_KINDS:
-                ip1db_complete = False
-            if ip1db_complete and ip1db_seen_any and inv_ip1db_sum > 0.0:
-                row_cum_ip1db_dbm = linear_power_to_db(1.0 / inv_ip1db_sum)
-
-        rows.append(
-            StageBudgetRow(
-                index=idx + 1,
-                name=st.name,
-                kind=st.kind,
-                temp_k=st_temp_k,
-                gain_db=round(g_db, 4) if g_db is not None else None,
-                nf_db=round(nf_db, 4) if nf_db is not None else None,
-                iip3_dbm=round(iip3_dbm, 4) if iip3_dbm is not None else None,
-                ip1db_dbm=round(ip1db_dbm, 4) if ip1db_dbm is not None else None,
-                cum_gain_db=round(row_cum_g_db, 4) if row_cum_g_db is not None else None,
-                cum_nf_db=round(row_cum_nf_db, 4) if row_cum_nf_db is not None else None,
-                cum_iip3_dbm=round(row_cum_iip3_dbm, 4) if row_cum_iip3_dbm is not None else None,
-                cum_ip1db_dbm=(
-                    round(row_cum_ip1db_dbm, 4) if row_cum_ip1db_dbm is not None else None
+        ga_s = f"{available_gain_db:.4f} dB" if available_gain_db is not None else "N/A"
+        gi_s = f"{gamma_in_mag:.5f}" if gamma_in_mag is not None else "N/A"
+        go_s = f"{gamma_out_mag:.5f}" if gamma_out_mag is not None else "N/A"
+        pre_checks.append(
+            CheckResult(
+                rule_id=f"budget.passivity.{_slugify(st.name)}",
+                category="link_budget",
+                tier=VerdictTier.HARD_VIOLATION,
+                status=CheckStatus.FAIL,
+                measured=round(meas_val, 6),
+                limit=0.0 if is_gain_violation else 1.0,
+                margin=round(
+                    (0.0 - meas_val) if is_gain_violation else (1.0 - meas_val), 6
                 ),
-                iip3_source=iip3_source,
-                nf_source=nf_source,
-                adc_snr_db=round(adc_snr_db, 4) if adc_snr_db is not None else None,
-                adc_enob=round(adc_enob, 4) if adc_enob is not None else None,
-                adc_eq_nf_db=round(adc_eq_nf_db, 4) if adc_eq_nf_db is not None else None,
-                adc_headroom_db=(
-                    round(adc_headroom_db, 4) if adc_headroom_db is not None else None
+                units="dB" if is_gain_violation else "|Gamma|",
+                worst_freq_hz=eval_freq_hz,
+                provenance="conservation_of_energy (no silent passivity enforcement)",
+                message=(
+                    f"Passive measured stage '{st.name}' violates passivity "
+                    f"(G_a={ga_s}, |Gamma_in|={gi_s}, |Gamma_out|={go_s})."
                 ),
-                source_kind=source_kind,
-                source_sha256=source_sha256,
-                eval_freq_hz=round(eval_freq_hz, 2) if eval_freq_hz is not None else None,
-                vswr_in=round(vswr_in, 4) if vswr_in is not None else None,
-                mismatch_loss_db=(
-                    round(mismatch_loss_db, 4) if mismatch_loss_db is not None else None
+                remediation_hint=(
+                    "Re-export clean passive Touchstone data; do NOT silently clamp gain."
                 ),
-                available_gain_db=(
-                    round(available_gain_db, 4) if available_gain_db is not None else None
-                ),
-                gamma_in_mag=round(gamma_in_mag, 6) if gamma_in_mag is not None else None,
-                gamma_out_mag=round(gamma_out_mag, 6) if gamma_out_mag is not None else None,
-                noise_model=noise_model,
-                assumptions_checked=st_assumptions,
             )
         )
-        chain_assumptions.extend(f"[{st.name}] {a}" for a in st_assumptions)
+    return vswr_in, mismatch_loss_db, available_gain_db, gamma_in_mag, gamma_out_mag, g_a_lin
 
-    # --- Attribution & Bottleneck analysis ---
-    total_gain_db = rows[-1].cum_gain_db if gain_complete else None
-    total_nf_db = rows[-1].cum_nf_db if (nf_complete and gain_complete) else None
-    total_iip3_dbm = (
-        rows[-1].cum_iip3_dbm
-        if (iip3_complete and gain_complete and rows[-1].cum_iip3_dbm is not None)
-        else None
-    )
-    coherent_iip3_dbm = (
-        round(-20.0 * math.log10(sqrt_inv_iip3_sum), 4)
-        if (iip3_complete and gain_complete and sqrt_inv_iip3_sum > 0.0)
-        else None
-    )
-    total_ip1db_dbm = (
-        rows[-1].cum_ip1db_dbm
-        if (ip1db_complete and gain_complete and ip1db_seen_any)
-        else None
-    )
 
+def _evaluate_adc_stage(
+    st: StageSpec,
+    center_freq_hz: float | None,
+    bw_hz: float | None,
+    p_in_ref_dbm: float | None,
+    gain_complete: bool,
+    cum_g_before_db: float,
+    st_assumptions: list[str],
+) -> tuple[float | None, float | None, float | None, float | None]:
+    """Compute ADC (enob, snr_db, eq_nf_db, headroom_db)."""
+    adc_snr_db: float | None = None
+    adc_enob: float | None = None
+    adc_eq_nf_db: float | None = None
+    adc_headroom_db: float | None = None
+    if st.n_bits is not None:
+        f_in_hz = _resolve_center_freq_hz(st.f_in, st.band) or center_freq_hz
+        if f_in_hz is not None:
+            jit_s = (
+                st.jitter_s
+                if st.jitter_s is not None
+                else (parse_time_s(st.jitter) if st.jitter is not None else 0.0)
+            )
+            if st.jitter_s is None and st.jitter is None:
+                st_assumptions.append("adc_jitter_s = 0.0 s (ideal clock)")
+            _snr_q, _snr_j, enob = compute_adc_enob_ceiling(st.n_bits, f_in_hz, jit_s)
+            adc_enob = enob
+            adc_snr_db = 6.0206 * enob + 1.7609
+            st_assumptions.append(
+                f"adc_enob = {enob:.2f} bits @ f_in={f_in_hz / 1e6:g} MHz, "
+                f"jitter={jit_s * 1e15:.1f} fs"
+            )
+    if st.full_scale_dbm is not None:
+        fs_dbm = _parse_dbm(st.full_scale_dbm)
+        if adc_snr_db is not None and bw_hz is not None:
+            proc_gain_db = 0.0
+            if st.f_s is not None:
+                fs_hz = parse_frequency_hz(st.f_s)
+                if fs_hz > 2.0 * bw_hz:
+                    proc_gain_db = 10.0 * math.log10((0.5 * fs_hz) / bw_hz)
+            p_noise_adc_dbm = fs_dbm - adc_snr_db - proc_gain_db
+            ktb_dbm = compute_mds_sensitivity_dbm(bw_hz, 0.0, 0.0, temp_k=IEEE_T0_K)
+            adc_eq_nf_db = linear_power_to_db(
+                1.0 + db_to_linear_power(p_noise_adc_dbm - ktb_dbm)
+            )
+            st_assumptions.append(
+                "adc_equivalent_nf = 10log10(1 + P_noise_adc / kT0B) (T0=290 K"
+                + (f", PG={proc_gain_db:.2f} dB" if proc_gain_db > 0.0 else "")
+                + ")"
+            )
+        if p_in_ref_dbm is not None and gain_complete:
+            adc_headroom_db = fs_dbm - (p_in_ref_dbm + cum_g_before_db)
+    return adc_enob, adc_snr_db, adc_eq_nf_db, adc_headroom_db
+
+
+def _compute_budget_attributions(
+    rows: list[StageBudgetRow],
+    *,
+    nf_complete: bool,
+    gain_complete: bool,
+    iip3_complete: bool,
+    delta_f_terms: list[float],
+    excess_f_terms: list[float],
+    g_lin_noise_before_list: list[float],
+    f_linear_list: list[float | None],
+    inv_iip3_terms: list[float | None],
+) -> tuple[str | None, str | None]:
+    """Populate per-stage NF & IIP3 contribution fractions and return bottleneck names."""
     nf_bottleneck_stage: str | None = None
     if nf_complete and gain_complete and delta_f_terms:
         f_tot_sum = sum(delta_f_terms)
@@ -1314,18 +1007,18 @@ def evaluate_link_budget(
         ):
             row.noise_contrib_frac = round(df_val / f_tot_sum, 6) if f_tot_sum > 0.0 else None
             row.excess_noise_contrib_frac = round(ef_val / exc_sum, 6) if exc_sum > 0.0 else 0.0
-            if f_k is not None and g_prev > 0.0 and f_tot_sum > 0.0:
-                row.d_nf_sys_db_per_db_nf = round(f_k / (g_prev * f_tot_sum), 12)
-            else:
-                row.d_nf_sys_db_per_db_nf = 0.0
+            row.d_nf_sys_db_per_db_nf = (
+                round(f_k / (g_prev * f_tot_sum), 12)
+                if (f_k is not None and g_prev > 0.0 and f_tot_sum > 0.0)
+                else 0.0
+            )
             if ef_val > best_exc:
                 best_exc = ef_val
                 nf_bottleneck_stage = row.name
 
     linearity_bottleneck_stage: str | None = None
     if iip3_complete and gain_complete:
-        finite_terms = [t for t in inv_iip3_terms if t is not None]
-        inv_sum = sum(finite_terms)
+        inv_sum = sum(t for t in inv_iip3_terms if t is not None)
         best_inv = 0.0
         if inv_sum > 0.0:
             inv_vals = [t if t is not None else 0.0 for t in inv_iip3_terms]
@@ -1342,8 +1035,18 @@ def evaluate_link_budget(
                 if inv_t > best_inv:
                     best_inv = inv_t
                     linearity_bottleneck_stage = row.name
+    return nf_bottleneck_stage, linearity_bottleneck_stage
 
-    # --- Chain-level thermal, SFDR, RF link, Shannon & EVM ---
+
+def _compute_chain_link_and_evm(
+    spec: LinkBudgetSpec,
+    *,
+    bw_hz: float | None,
+    total_nf_db: float | None,
+    total_iip3_dbm: float | None,
+    chain_assumptions: list[str],
+) -> dict[str, float | None]:
+    """Compute chain-level noise floor, MDS, SFDR, FSPL, RX power, SNR, Shannon & EVM floor."""
     noise_floor_dbm: float | None = None
     sfdr_db: float | None = None
     mds_dbm: float | None = None
@@ -1398,9 +1101,45 @@ def evaluate_link_budget(
         )
         evm_floor_pct = round(compute_evm_floor_pct(snr_db, rms_phase_noise_deg=pn_deg), 4)
 
-    # --- Target Checks ---
+    return {
+        "noise_floor_dbm": noise_floor_dbm,
+        "sfdr_db": sfdr_db,
+        "mds_dbm": mds_dbm,
+        "fspl_db": fspl_db,
+        "rx_power_dbm": rx_power_dbm,
+        "snr_db": snr_db,
+        "shannon_bps": shannon_bps,
+        "evm_floor_pct": evm_floor_pct,
+    }
+
+
+def _build_budget_target_checks(
+    spec: LinkBudgetSpec,
+    pre_checks: list[CheckResult],
+    *,
+    total_gain_db: float | None,
+    total_nf_db: float | None,
+    total_iip3_dbm: float | None,
+    coherent_iip3_dbm: float | None,
+    total_ip1db_dbm: float | None,
+    chain: dict[str, float | None],
+    adc_headroom_last: float | None,
+    nf_bottleneck_stage: str | None,
+    linearity_bottleneck_stage: str | None,
+    missing_nf_stages: list[str],
+    missing_iip3_stages: list[str],
+    missing_gain_stages: list[str],
+) -> list[CheckResult]:
+    """Assemble all link-budget target CheckResult assertions with honest OUT_OF_SCOPE guards."""
     checks: list[CheckResult] = list(pre_checks)
     t = spec.targets
+    noise_floor_dbm = chain["noise_floor_dbm"]
+    sfdr_db = chain["sfdr_db"]
+    mds_dbm = chain["mds_dbm"]
+    rx_power_dbm = chain["rx_power_dbm"]
+    snr_db = chain["snr_db"]
+    shannon_bps = chain["shannon_bps"]
+    evm_floor_pct = chain["evm_floor_pct"]
 
     if t.max_nf_db is not None:
         lim = parse_db(t.max_nf_db)
@@ -1454,13 +1193,12 @@ def evaluate_link_budget(
             )
         else:
             margin = total_gain_db - lim
-            passed = margin >= 0.0
             checks.append(
                 CheckResult(
                     rule_id="budget.min_gain_db",
                     category="link_budget",
                     tier=VerdictTier.SPEC_ASSERTION,
-                    status=CheckStatus.PASS if passed else CheckStatus.FAIL,
+                    status=CheckStatus.PASS if margin >= 0.0 else CheckStatus.FAIL,
                     measured=total_gain_db,
                     limit=lim,
                     margin=round(margin, 4),
@@ -1540,13 +1278,12 @@ def evaluate_link_budget(
             )
         else:
             margin = total_ip1db_dbm - lim
-            passed = margin >= 0.0
             checks.append(
                 CheckResult(
                     rule_id="budget.min_ip1db_dbm",
                     category="link_budget",
                     tier=VerdictTier.CONDITIONAL_BOUND,
-                    status=CheckStatus.PASS if passed else CheckStatus.FAIL,
+                    status=CheckStatus.PASS if margin >= 0.0 else CheckStatus.FAIL,
                     measured=total_ip1db_dbm,
                     limit=lim,
                     margin=round(margin, 4),
@@ -1643,13 +1380,12 @@ def evaluate_link_budget(
             )
         else:
             margin = snr_db - lim
-            passed = margin >= 0.0
             checks.append(
                 CheckResult(
                     rule_id="budget.min_snr_db",
                     category="link_budget",
                     tier=VerdictTier.SPEC_ASSERTION,
-                    status=CheckStatus.PASS if passed else CheckStatus.FAIL,
+                    status=CheckStatus.PASS if margin >= 0.0 else CheckStatus.FAIL,
                     measured=snr_db,
                     limit=lim,
                     margin=round(margin, 4),
@@ -1707,13 +1443,12 @@ def evaluate_link_budget(
             )
         else:
             margin = adc_headroom_last - lim
-            passed = margin >= 0.0
             checks.append(
                 CheckResult(
                     rule_id="budget.min_adc_headroom_db",
                     category="link_budget",
                     tier=VerdictTier.SPEC_ASSERTION,
-                    status=CheckStatus.PASS if passed else CheckStatus.FAIL,
+                    status=CheckStatus.PASS if margin >= 0.0 else CheckStatus.FAIL,
                     measured=round(adc_headroom_last, 4),
                     limit=lim,
                     margin=round(margin, 4),
@@ -1729,13 +1464,12 @@ def evaluate_link_budget(
         lim = _parse_dbm(t.max_input_power_dbm)
         if rx_power_dbm is not None:
             margin = lim - rx_power_dbm
-            passed = margin >= 0.0
             checks.append(
                 CheckResult(
                     rule_id="budget.max_input_power_dbm",
                     category="link_budget",
                     tier=VerdictTier.SPEC_ASSERTION,
-                    status=CheckStatus.PASS if passed else CheckStatus.FAIL,
+                    status=CheckStatus.PASS if margin >= 0.0 else CheckStatus.FAIL,
                     measured=rx_power_dbm,
                     limit=lim,
                     margin=round(margin, 4),
@@ -1767,13 +1501,12 @@ def evaluate_link_budget(
             )
         else:
             margin_mbps = (shannon_bps - tgt_bps) / 1e6
-            passed = shannon_bps >= tgt_bps
             checks.append(
                 CheckResult(
                     rule_id="budget.shannon_capacity",
                     category="link_budget",
                     tier=VerdictTier.HARD_VIOLATION,
-                    status=CheckStatus.PASS if passed else CheckStatus.FAIL,
+                    status=CheckStatus.PASS if shannon_bps >= tgt_bps else CheckStatus.FAIL,
                     measured=round(tgt_bps / 1e6, 4),
                     limit=round(shannon_bps / 1e6, 4),
                     margin=round(margin_mbps, 4),
@@ -1785,8 +1518,420 @@ def evaluate_link_budget(
                     ),
                 )
             )
+    return checks
 
-    # Determine overall bottleneck stage
+
+def evaluate_link_budget(
+    spec: LinkBudgetSpec,
+    *,
+    base_dir: str | Path | None = None,
+) -> LinkBudgetResult:
+    """Evaluate a cascaded RF link budget using existing SymPy-verified bound formulas."""
+    anchor_dir = (Path(base_dir) if base_dir is not None else Path.cwd()).resolve()
+    chain_assumptions: list[str] = [
+        f"chain_reference_temp_k = {spec.temp_k:.1f} K",
+        "matched available-gain cascade (IEEE T0 = 290 K noise factor reference)",
+    ]
+    bw_hz = _resolve_bandwidth_hz(spec.bandwidth, spec.band)
+    center_freq_hz = _resolve_center_freq_hz(spec.freq, spec.band)
+    if center_freq_hz is None and spec.rf_link is not None:
+        center_freq_hz = parse_frequency_hz(spec.rf_link.freq)
+    band_hz = parse_band_hz(spec.band) if spec.band is not None else None
+
+    measured_data: list[dict[str, Any] | None] = [
+        _load_measured_stage(st, anchor_dir, center_freq_hz)
+        if (st.sparam_path is not None or st.rfpack_path is not None)
+        else None
+        for st in spec.stages
+    ]
+    gamma_s_list, gamma_out_list, gamma_in_list = _propagate_budget_gammas(
+        spec.stages, measured_data
+    )
+
+    pre_checks: list[CheckResult] = []
+    rows: list[StageBudgetRow] = []
+    friis_tuples: list[tuple[float, float]] = []
+    delta_f_terms: list[float] = []
+    excess_f_terms: list[float] = []
+    g_lin_noise_before_list: list[float] = []
+    f_linear_list: list[float | None] = []
+    iip3_stage_dicts: list[dict[str, float]] = []
+    inv_iip3_terms: list[float | None] = []
+    sqrt_inv_iip3_sum = 0.0
+    inv_ip1db_sum = 0.0
+    ip1db_seen_any = False
+
+    gain_complete = True
+    nf_complete = True
+    iip3_complete = True
+    ip1db_complete = True
+    missing_nf_stages: list[str] = []
+    missing_iip3_stages: list[str] = []
+    missing_gain_stages: list[str] = []
+
+    cum_g_db = 0.0
+    cum_g_lin_prev = 1.0
+    cum_g_noise_lin_prev = 1.0
+
+    adc_enob_last: float | None = None
+    adc_snr_last: float | None = None
+    adc_eq_nf_last: float | None = None
+    adc_headroom_last: float | None = None
+    adc_stage_name: str | None = None
+
+    p_in_ref_dbm: float | None = None
+    if spec.input_power_dbm is not None:
+        p_in_ref_dbm = _parse_dbm(spec.input_power_dbm)
+    elif spec.targets.max_input_power_dbm is not None:
+        p_in_ref_dbm = _parse_dbm(spec.targets.max_input_power_dbm)
+
+    for idx, st in enumerate(spec.stages):
+        st_temp_k = st.temp_k if st.temp_k is not None else spec.temp_k
+        st_assumptions: list[str] = []
+        md = measured_data[idx]
+        source_kind: Literal["scalar", "touchstone", "rfpack"] = (
+            md["source_kind"] if md is not None else "scalar"
+        )
+        source_sha256: str | None = md["source_sha256"] if md is not None else None
+        eval_freq_hz: float | None = md["eval_freq_hz"] if md is not None else None
+        noise_model: (
+            Literal[
+                "scalar",
+                "passive_thermal",
+                "ieee_noise_data",
+                "adc_equivalent_nf",
+                "out_of_scope",
+            ]
+            | None
+        ) = None
+
+        if md is not None:
+            (
+                vswr_in,
+                mismatch_loss_db,
+                available_gain_db,
+                gamma_in_mag,
+                gamma_out_mag,
+                g_a_lin,
+            ) = _evaluate_measured_stage(
+                st,
+                md,
+                gamma_s_list[idx],
+                gamma_out_list[idx],
+                gamma_in_list[idx],
+                source_kind,
+                eval_freq_hz,
+                st_assumptions,
+                pre_checks,
+            )
+            g_db: float | None = available_gain_db
+        else:
+            vswr_in = mismatch_loss_db = available_gain_db = None
+            gamma_in_mag = gamma_out_mag = g_a_lin = None
+            g_db = _resolve_stage_gain_db(st)
+        if g_db is None:
+            gain_complete = False
+            missing_gain_stages.append(st.name)
+        g_lin_before = cum_g_lin_prev
+        g_lin_noise_before = cum_g_noise_lin_prev
+        g_lin_noise_before_list.append(g_lin_noise_before)
+        cum_g_before_db = cum_g_db
+
+        nf_db: float | None = None
+        nf_source: str | None = None
+        adc_enob = adc_snr_db = adc_eq_nf_db = adc_headroom_db = None
+        if st.kind == "adc":
+            adc_stage_name = st.name
+            adc_enob, adc_snr_db, adc_eq_nf_db, adc_headroom_db = _evaluate_adc_stage(
+                st,
+                center_freq_hz,
+                bw_hz,
+                p_in_ref_dbm,
+                gain_complete,
+                cum_g_before_db,
+                st_assumptions,
+            )
+            if adc_enob is not None:
+                adc_enob_last = adc_enob
+            if adc_snr_db is not None:
+                adc_snr_last = adc_snr_db
+            if adc_eq_nf_db is not None:
+                adc_eq_nf_last = adc_eq_nf_db
+            if adc_headroom_db is not None:
+                adc_headroom_last = adc_headroom_db
+
+        if md is not None and md["noise"] is not None:
+            f_ieee = _ieee_noise_factor(md["noise"], gamma_s_list[idx])
+            if f_ieee is not None:
+                nf_db = linear_power_to_db(f_ieee)
+                nf_source = "ieee_noise_data"
+                noise_model = "ieee_noise_data"
+                st_assumptions.append(
+                    "IEEE NoiseData F(Gamma_S) evaluated from Fmin, Gamma_opt, Rn"
+                )
+            elif st.nf_db is not None:
+                nf_db = parse_db(st.nf_db)
+                nf_source = "explicit"
+                noise_model = "scalar"
+            else:
+                nf_complete = False
+                noise_model = "out_of_scope"
+                missing_nf_stages.append(st.name)
+        elif st.nf_db is not None:
+            nf_db = parse_db(st.nf_db)
+            nf_source = "explicit"
+            noise_model = "scalar"
+        elif st.kind in PASSIVE_STAGE_KINDS:
+            if md is not None:
+                if g_a_lin is not None and 0.0 < g_a_lin <= 1.0 + 1e-6:
+                    loss_val = max(0.0, -linear_power_to_db(g_a_lin))
+                    nf_db = linear_power_to_db(
+                        compute_passive_loss_noise_factor(loss_val, physical_temp_k=st_temp_k)
+                    )
+                    nf_source = f"passive_thermal_{st_temp_k:g}K"
+                    noise_model = "passive_thermal"
+                    st_assumptions.append(
+                        f"passive thermal noise factor from measured G_a loss={loss_val:.3f} dB "
+                        f"at T={st_temp_k:.1f} K"
+                    )
+                else:
+                    nf_complete = False
+                    noise_model = "out_of_scope"
+                    missing_nf_stages.append(st.name)
+            else:
+                loss_val = (
+                    parse_db(st.loss_db)
+                    if st.loss_db is not None
+                    else (-g_db if (g_db is not None and g_db < 0.0) else 0.0)
+                )
+                nf_db = linear_power_to_db(
+                    compute_passive_loss_noise_factor(loss_val, physical_temp_k=st_temp_k)
+                )
+                nf_source = f"passive_thermal_{st_temp_k:g}K"
+                noise_model = "passive_thermal"
+                st_assumptions.append(
+                    f"passive thermal noise factor F = 1 + (L - 1)*({st_temp_k:.1f} K / 290 K) "
+                    f"for loss={loss_val:.2f} dB"
+                )
+        elif st.kind == "adc" and adc_eq_nf_db is not None:
+            nf_db = adc_eq_nf_db
+            nf_source = "adc_equivalent_nf"
+            noise_model = "adc_equivalent_nf"
+        else:
+            nf_complete = False
+            noise_model = "out_of_scope"
+            missing_nf_stages.append(st.name)
+
+        iip3_dbm: float | None = None
+        iip3_source: str | None = None
+        if st.iip3_dbm is not None:
+            iip3_dbm = _parse_dbm(st.iip3_dbm)
+            iip3_source = "explicit_iip3"
+        elif st.oip3_dbm is not None and g_db is not None:
+            iip3_dbm = _parse_dbm(st.oip3_dbm) - g_db
+            iip3_source = "oip3_minus_gain"
+        elif st.memoryless_cubic_compressive and (
+            st.ip1db_dbm is not None or (st.op1db_dbm is not None and g_db is not None)
+        ):
+            ip1_src = (
+                _parse_dbm(st.ip1db_dbm)
+                if st.ip1db_dbm is not None
+                else _parse_dbm(st.op1db_dbm or 0.0) - (g_db or 0.0)
+            )
+            iip3_dbm = compute_cubic_iip3_from_p1db_dbm(ip1_src)
+            iip3_source = "cubic_from_ip1db"
+            st_assumptions.append(
+                f"IIP3 derived via memoryless compressive cubic identity "
+                f"(+{EXACT_CUBIC_IIP3_MINUS_IP1DB_DB:.4f} dB from IP1dB)"
+            )
+        elif st.kind in PASSIVE_STAGE_KINDS:
+            iip3_source = "passive_linear_ideal"
+            st_assumptions.append("passive linear stage assumed ideal linearity (1/IIP3 = 0)")
+        else:
+            iip3_complete = False
+            missing_iip3_stages.append(st.name)
+
+        ip1db_dbm: float | None = None
+        if st.ip1db_dbm is not None:
+            ip1db_dbm = _parse_dbm(st.ip1db_dbm)
+        elif st.op1db_dbm is not None and g_db is not None:
+            ip1db_dbm = _parse_dbm(st.op1db_dbm) - g_db
+        elif st.memoryless_cubic_compressive and iip3_dbm is not None:
+            ip1db_dbm = iip3_dbm - EXACT_CUBIC_IIP3_MINUS_IP1DB_DB
+
+        row_cum_g_db: float | None = None
+        row_cum_nf_db: float | None = None
+        row_cum_iip3_dbm: float | None = None
+        row_cum_ip1db_dbm: float | None = None
+
+        g_noise_db: float | None = g_db
+        if st.kind == "antenna" and g_db is not None:
+            if st.loss_db is not None:
+                g_noise_db = -parse_db(st.loss_db)
+            elif g_db > 0.0 and st.nf_db is not None:
+                g_noise_db = -max(0.0, parse_db(st.nf_db))
+            else:
+                g_noise_db = min(0.0, g_db)
+            if g_db > 0.0:
+                st_assumptions.append(
+                    "passive antenna directivity excluded from Friis noise denominator "
+                    f"(ohmic gain_noise={g_noise_db:.2f} dB)"
+                )
+
+        if g_db is not None and gain_complete:
+            cum_g_db += g_db
+            cum_g_lin_prev *= db_to_linear_power(g_db)
+            g_noise_step = g_noise_db if g_noise_db is not None else 0.0
+            cum_g_noise_lin_prev *= db_to_linear_power(g_noise_step)
+            row_cum_g_db = cum_g_db
+
+        if nf_complete and gain_complete and nf_db is not None and g_noise_db is not None:
+            friis_tuples.append((nf_db, g_noise_db))
+            row_cum_nf_db = compute_friis_nf_db(friis_tuples)
+            f_i = db_to_linear_power(nf_db)
+            delta_f_terms.append(f_i if idx == 0 else (f_i - 1.0) / g_lin_noise_before)
+            excess_f_terms.append((f_i - 1.0) / g_lin_noise_before)
+            f_linear_list.append(f_i)
+        else:
+            delta_f_terms.append(0.0)
+            excess_f_terms.append(0.0)
+            f_linear_list.append(None)
+
+        if iip3_complete and gain_complete and g_db is not None:
+            if iip3_dbm is not None:
+                iip3_stage_dicts.append({"gain_db": g_db, "iip3_dbm": iip3_dbm})
+                inv_term = g_lin_before / db_to_linear_power(iip3_dbm)
+                inv_iip3_terms.append(inv_term)
+                sqrt_inv_iip3_sum += math.sqrt(inv_term)
+            else:
+                if iip3_stage_dicts:
+                    iip3_stage_dicts.append({"gain_db": g_db, "iip3_dbm": 200.0})
+                inv_iip3_terms.append(0.0)
+            if any(t is not None and t > 0.0 for t in inv_iip3_terms):
+                all_pairs: list[tuple[float, float | None]] = [
+                    (prev_row.gain_db or 0.0, prev_row.iip3_dbm) for prev_row in rows
+                ] + [(g_db, iip3_dbm)]
+                nl_indices = [k for k, (_g, ip) in enumerate(all_pairs) if ip is not None]
+                if nl_indices:
+                    g_lead_db = sum(all_pairs[k][0] for k in range(nl_indices[0]))
+                    eff_stages: list[dict[str, float]] = []
+                    for pos, k_idx in enumerate(nl_indices):
+                        ip_val = all_pairs[k_idx][1]
+                        assert ip_val is not None
+                        seg_gain_db = (
+                            sum(all_pairs[m][0] for m in range(k_idx, nl_indices[pos + 1]))
+                            if pos + 1 < len(nl_indices)
+                            else 0.0
+                        )
+                        eff_stages.append({"gain_db": seg_gain_db, "iip3_dbm": ip_val})
+                    row_cum_iip3_dbm = compute_cascaded_iip3_dbm(eff_stages) - g_lead_db
+        else:
+            inv_iip3_terms.append(None)
+
+        if ip1db_complete and gain_complete and g_db is not None:
+            if ip1db_dbm is not None:
+                ip1db_seen_any = True
+                inv_ip1db_sum += g_lin_before / db_to_linear_power(ip1db_dbm)
+            elif st.kind not in PASSIVE_STAGE_KINDS:
+                ip1db_complete = False
+            if ip1db_complete and ip1db_seen_any and inv_ip1db_sum > 0.0:
+                row_cum_ip1db_dbm = linear_power_to_db(1.0 / inv_ip1db_sum)
+
+        rows.append(
+            StageBudgetRow(
+                index=idx + 1,
+                name=st.name,
+                kind=st.kind,
+                temp_k=st_temp_k,
+                gain_db=round(g_db, 4) if g_db is not None else None,
+                nf_db=round(nf_db, 4) if nf_db is not None else None,
+                iip3_dbm=round(iip3_dbm, 4) if iip3_dbm is not None else None,
+                ip1db_dbm=round(ip1db_dbm, 4) if ip1db_dbm is not None else None,
+                cum_gain_db=round(row_cum_g_db, 4) if row_cum_g_db is not None else None,
+                cum_nf_db=round(row_cum_nf_db, 4) if row_cum_nf_db is not None else None,
+                cum_iip3_dbm=round(row_cum_iip3_dbm, 4) if row_cum_iip3_dbm is not None else None,
+                cum_ip1db_dbm=(
+                    round(row_cum_ip1db_dbm, 4) if row_cum_ip1db_dbm is not None else None
+                ),
+                iip3_source=iip3_source,
+                nf_source=nf_source,
+                adc_snr_db=round(adc_snr_db, 4) if adc_snr_db is not None else None,
+                adc_enob=round(adc_enob, 4) if adc_enob is not None else None,
+                adc_eq_nf_db=round(adc_eq_nf_db, 4) if adc_eq_nf_db is not None else None,
+                adc_headroom_db=(
+                    round(adc_headroom_db, 4) if adc_headroom_db is not None else None
+                ),
+                source_kind=source_kind,
+                source_sha256=source_sha256,
+                eval_freq_hz=round(eval_freq_hz, 2) if eval_freq_hz is not None else None,
+                vswr_in=round(vswr_in, 4) if vswr_in is not None else None,
+                mismatch_loss_db=(
+                    round(mismatch_loss_db, 4) if mismatch_loss_db is not None else None
+                ),
+                available_gain_db=(
+                    round(available_gain_db, 4) if available_gain_db is not None else None
+                ),
+                gamma_in_mag=round(gamma_in_mag, 6) if gamma_in_mag is not None else None,
+                gamma_out_mag=round(gamma_out_mag, 6) if gamma_out_mag is not None else None,
+                noise_model=noise_model,
+                assumptions_checked=st_assumptions,
+            )
+        )
+        chain_assumptions.extend(f"[{st.name}] {a}" for a in st_assumptions)
+
+    total_gain_db = rows[-1].cum_gain_db if gain_complete else None
+    total_nf_db = rows[-1].cum_nf_db if (nf_complete and gain_complete) else None
+    total_iip3_dbm = (
+        rows[-1].cum_iip3_dbm
+        if (iip3_complete and gain_complete and rows[-1].cum_iip3_dbm is not None)
+        else None
+    )
+    coherent_iip3_dbm = (
+        round(-20.0 * math.log10(sqrt_inv_iip3_sum), 4)
+        if (iip3_complete and gain_complete and sqrt_inv_iip3_sum > 0.0)
+        else None
+    )
+    total_ip1db_dbm = (
+        rows[-1].cum_ip1db_dbm
+        if (ip1db_complete and gain_complete and ip1db_seen_any)
+        else None
+    )
+
+    nf_bottleneck_stage, linearity_bottleneck_stage = _compute_budget_attributions(
+        rows,
+        nf_complete=nf_complete,
+        gain_complete=gain_complete,
+        iip3_complete=iip3_complete,
+        delta_f_terms=delta_f_terms,
+        excess_f_terms=excess_f_terms,
+        g_lin_noise_before_list=g_lin_noise_before_list,
+        f_linear_list=f_linear_list,
+        inv_iip3_terms=inv_iip3_terms,
+    )
+    chain = _compute_chain_link_and_evm(
+        spec,
+        bw_hz=bw_hz,
+        total_nf_db=total_nf_db,
+        total_iip3_dbm=total_iip3_dbm,
+        chain_assumptions=chain_assumptions,
+    )
+    checks = _build_budget_target_checks(
+        spec,
+        pre_checks,
+        total_gain_db=total_gain_db,
+        total_nf_db=total_nf_db,
+        total_iip3_dbm=total_iip3_dbm,
+        coherent_iip3_dbm=coherent_iip3_dbm,
+        total_ip1db_dbm=total_ip1db_dbm,
+        chain=chain,
+        adc_headroom_last=adc_headroom_last,
+        nf_bottleneck_stage=nf_bottleneck_stage,
+        linearity_bottleneck_stage=linearity_bottleneck_stage,
+        missing_nf_stages=missing_nf_stages,
+        missing_iip3_stages=missing_iip3_stages,
+        missing_gain_stages=missing_gain_stages,
+    )
+
     bottleneck_stage: str | None = None
     failed_ids = {r.rule_id for r in checks if r.status == CheckStatus.FAIL}
     if failed_ids & {"budget.max_nf_db", "budget.max_mds_dbm"} and nf_bottleneck_stage:
@@ -1812,6 +1957,7 @@ def evaluate_link_budget(
             bottleneck_stage = nf_bottleneck_stage or linearity_bottleneck_stage
 
     overall_status, exit_code, has_hard = _compute_exit_code_and_status(checks)
+    shannon_bps = chain["shannon_bps"]
 
     res = LinkBudgetResult(
         name=spec.name,
@@ -1828,14 +1974,14 @@ def evaluate_link_budget(
         total_iip3_dbm=round(total_iip3_dbm, 4) if total_iip3_dbm is not None else None,
         coherent_iip3_dbm=coherent_iip3_dbm,
         total_ip1db_dbm=round(total_ip1db_dbm, 4) if total_ip1db_dbm is not None else None,
-        noise_floor_dbm=noise_floor_dbm,
-        sfdr_db=sfdr_db,
-        mds_dbm=mds_dbm,
-        rx_power_dbm=rx_power_dbm,
-        fspl_db=fspl_db,
-        snr_db=snr_db,
+        noise_floor_dbm=chain["noise_floor_dbm"],
+        sfdr_db=chain["sfdr_db"],
+        mds_dbm=chain["mds_dbm"],
+        rx_power_dbm=chain["rx_power_dbm"],
+        fspl_db=chain["fspl_db"],
+        snr_db=chain["snr_db"],
         shannon_capacity_bps=round(shannon_bps, 2) if shannon_bps is not None else None,
-        evm_floor_pct=evm_floor_pct,
+        evm_floor_pct=chain["evm_floor_pct"],
         adc_enob=round(adc_enob_last, 4) if adc_enob_last is not None else None,
         adc_snr_db=round(adc_snr_last, 4) if adc_snr_last is not None else None,
         adc_eq_nf_db=round(adc_eq_nf_last, 4) if adc_eq_nf_last is not None else None,
@@ -2530,28 +2676,6 @@ applyLang('zh');
 </body>
 </html>
 """
-
-
-def redheffer_star_2port(
-    s_a: np.ndarray,
-    s_b: np.ndarray,
-) -> np.ndarray:
-    """Exact vectorized 2-port Redheffer star product S_A (*) S_B over shape (F, 2, 2).
-
-    Singularity-free at S21=0 (unlike T-matrix cascades).
-    """
-    a11, a12 = s_a[:, 0, 0], s_a[:, 0, 1]
-    a21, a22 = s_a[:, 1, 0], s_a[:, 1, 1]
-    b11, b12 = s_b[:, 0, 0], s_b[:, 0, 1]
-    b21, b22 = s_b[:, 1, 0], s_b[:, 1, 1]
-    denom = 1.0 - b11 * a22
-    safe_den = np.where(np.abs(denom) > 1e-15, denom, 1e-15 + 0j)
-    out = np.empty_like(s_a, dtype=np.complex128)
-    out[:, 0, 0] = a11 + (a12 * b11 * a21) / safe_den
-    out[:, 0, 1] = (a12 * b12) / safe_den
-    out[:, 1, 0] = (b21 * a21) / safe_den
-    out[:, 1, 1] = b22 + (b21 * a22 * b12) / safe_den
-    return out
 
 
 def _interp_complex_2port(

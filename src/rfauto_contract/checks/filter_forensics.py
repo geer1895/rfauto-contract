@@ -303,6 +303,120 @@ def _try_transversal_from_immittance(
     }
 
 
+def _estimate_oob_port_phase_loading(
+    freqs: npt.NDArray[np.float64],
+    omega: npt.NDArray[np.float64],
+    s_mat: npt.NDArray[np.complex128],
+    *,
+    oob_omega_min: float = 2.5,
+    min_refl_mag: float = 0.7,
+    min_points: int = 4,
+) -> dict[str, Any]:
+    """Estimate port phase-loading theta_k(f) = phi_0k + 2*pi*f*tau_k from far OOB S_kk.
+
+    Uses a contiguous far out-of-band segment (upper or lower stopband, never bridging
+    across the passband) where |S_kk| >= min_refl_mag so reflection phase accurately tracks
+    -2 * theta_k(f) mod pi. Falls back honestly if insufficient OOB points are present.
+    """
+    n_f = freqs.size
+    if n_f < min_points:
+        return {"available": False, "reason": "insufficient_oob_points"}
+
+    phis_0: list[float] = []
+    taus_s: list[float] = []
+    sides: list[str] = []
+    for p in range(2):
+        s_pp = s_mat[:, p, p]
+        mag = np.abs(s_pp)
+        lo_mask = (omega <= -oob_omega_min) & (mag >= min_refl_mag)
+        hi_mask = (omega >= oob_omega_min) & (mag >= min_refl_mag)
+        n_lo = int(np.sum(lo_mask))
+        n_hi = int(np.sum(hi_mask))
+        if max(n_lo, n_hi) < min_points:
+            return {
+                "available": False,
+                "reason": "insufficient_oob_points",
+                "port": p + 1,
+                "oob_low_count": n_lo,
+                "oob_high_count": n_hi,
+            }
+        # Pick the stopband side with more high-reflection samples.
+        if n_hi >= n_lo:
+            seg_mask = hi_mask
+            sides.append("upper")
+        else:
+            seg_mask = lo_mask
+            sides.append("lower")
+        f_seg = freqs[seg_mask]
+        om_seg = omega[seg_mask]
+        ph_seg = np.unwrap(np.angle(s_pp[seg_mask]))
+        # Exact closed-form linear least squares (zero nonlinear optimization, T-10 compliant):
+        #   angle(S_kk) ~= a + b * (f - f_c) + c * (1 / Omega)
+        # Separating the 1/Omega asymptotic filter reflection tail prevents slope bias from
+        # mis-estimating port line delay tau_k on finite stopbands.
+        f_span = float(f_seg[-1] - f_seg[0])
+        if f_span <= 0.0:
+            slope = 0.0
+            intercept = float(np.median(ph_seg))
+        elif f_seg.size >= 6 and np.all(np.abs(om_seg) > 1e-6):
+            f_center = float(np.mean(f_seg))
+            fc = (f_seg - f_center) / f_span
+            inv_om = 1.0 / om_seg
+            design = np.column_stack([np.ones_like(fc), fc, inv_om])
+            if float(np.linalg.cond(design)) < 1e6:
+                coef, *_ = np.linalg.lstsq(design, ph_seg, rcond=None)
+                slope = float(coef[1]) / f_span
+                intercept = float(coef[0]) - slope * f_center
+            else:
+                fc_raw = f_seg - f_center
+                denom = float(np.dot(fc_raw, fc_raw))
+                slope = float(np.dot(fc_raw, ph_seg - float(np.mean(ph_seg))) / denom)
+                intercept = float(np.mean(ph_seg)) - slope * f_center
+        else:
+            f_center = float(np.mean(f_seg))
+            fc_raw = f_seg - f_center
+            denom = float(np.dot(fc_raw, fc_raw))
+            slope = (
+                float(np.dot(fc_raw, ph_seg - float(np.mean(ph_seg))) / denom)
+                if denom > 0.0
+                else 0.0
+            )
+            intercept = float(np.mean(ph_seg)) - slope * f_center
+        tau_k = -slope / (4.0 * math.pi)
+        # Wrap phase offset at f=0 into (-pi/2, pi/2] (mod pi from S_kk -> +/-1 ambiguity).
+        phi_raw = -0.5 * intercept
+        phi_k = ((phi_raw + 0.5 * math.pi) % math.pi) - 0.5 * math.pi
+        phis_0.append(float(phi_k))
+        taus_s.append(float(tau_k))
+
+    max_phase_rad = max(abs(phis_0[0]), abs(phis_0[1]))
+    max_tau_ps = max(abs(taus_s[0]), abs(taus_s[1])) * 1e12
+    return {
+        "available": True,
+        "significant": bool(max_phase_rad > 0.05 or max_tau_ps > 0.5),
+        "phi0_rad": phis_0,
+        "phi0_deg": [round(math.degrees(v), 3) for v in phis_0],
+        "tau_ps": [round(v * 1e12, 4) for v in taus_s],
+        "tau_s": taus_s,
+        "sides_used": sides,
+    }
+
+
+def _apply_port_phase_deembed(
+    freqs: npt.NDArray[np.float64],
+    s_mat: npt.NDArray[np.complex128],
+    phi0_rad: list[float],
+    tau_s: list[float],
+) -> npt.NDArray[np.complex128]:
+    """Apply unitary port phase de-embedding D_inv(f) S(f) D_inv(f)."""
+    theta = (
+        np.asarray(phi0_rad, dtype=np.float64)[None, :]
+        + 2.0 * math.pi * freqs[:, None] * np.asarray(tau_s, dtype=np.float64)[None, :]
+    )
+    d_inv = np.exp(1j * theta)
+    return np.asarray(s_mat * d_inv[:, :, None] * d_inv[:, None, :], dtype=np.complex128)
+
+
 def _extract_cameron_transversal(
     omega: npt.NDArray[np.float64],
     s_band: npt.NDArray[np.complex128],
@@ -441,6 +555,7 @@ def audit_filter_network(
     fit_rmse_gate: float = 0.05,
     cond_gate: float = 1e8,
     z_ref_ohm: float = 50.0,
+    deembed_port_phases: bool = True,
 ) -> CheckResult:
     """Read-only filter forensics: poles/zeros, Q_u estimate, and gated Cameron N+2 matrix.
 
@@ -628,6 +743,72 @@ def audit_filter_network(
         explicit_order=n_order,
     )
 
+    # Optional/auto out-of-band port phase-loading de-embedding before Cameron N+2 extraction.
+    port_phase_deembed: dict[str, Any] = {"applied": False, "reason": "disabled"}
+    if deembed_port_phases:
+        est = _estimate_oob_port_phase_loading(freqs, omega, ren.s)
+        if not est.get("available"):
+            port_phase_deembed = {
+                "applied": False,
+                "reason": str(est.get("reason", "insufficient_oob_points")),
+            }
+        elif (not cameron["extracted"]) or est.get("significant"):
+            f_w = freqs[win_mask]
+            best_cam = cameron
+            best_meta: dict[str, Any] = {
+                "applied": False,
+                "reason": "raw_better_or_equal",
+                "estimated_phi0_deg": est["phi0_deg"],
+                "estimated_tau_ps": est["tau_ps"],
+                "sides_used": est["sides_used"],
+            }
+            base_phi = list(est["phi0_rad"])
+            base_tau = list(est["tau_s"])
+            raw_rmse = (
+                float(cameron["fit_rel_rmse"])
+                if cameron.get("extracted")
+                and isinstance(cameron.get("fit_rel_rmse"), (int, float))
+                else math.inf
+            )
+            # Test nominal phase estimate plus pi/2 branch for S_kk -> +/-1 ambiguity.
+            for shift_1 in (0.0, 0.5 * math.pi):
+                for shift_2 in (0.0, 0.5 * math.pi):
+                    cand_phi = [base_phi[0] + shift_1, base_phi[1] + shift_2]
+                    s_w_de = _apply_port_phase_deembed(f_w, s_w, cand_phi, base_tau)
+                    cand_cam = _extract_cameron_transversal(
+                        om_w,
+                        s_w_de,
+                        max_order=min(8, max(2, est_order)),
+                        fit_rmse_gate=fit_rmse_gate,
+                        cond_gate=cond_gate,
+                        explicit_order=n_order,
+                    )
+                    if cand_cam["extracted"]:
+                        cand_rmse = float(cand_cam["fit_rel_rmse"])
+                        if (not best_cam["extracted"]) or (cand_rmse < raw_rmse - 1e-4):
+                            best_cam = cand_cam
+                            raw_rmse = cand_rmse
+                            best_meta = {
+                                "applied": True,
+                                "reason": "oob_phase_loading_removed",
+                                "estimated_phi0_deg": [
+                                    round(math.degrees(cand_phi[0]), 3),
+                                    round(math.degrees(cand_phi[1]), 3),
+                                ],
+                                "estimated_tau_ps": est["tau_ps"],
+                                "sides_used": est["sides_used"],
+                                "fit_rel_rmse_after": cand_rmse,
+                            }
+            cameron = best_cam
+            port_phase_deembed = best_meta
+        else:
+            port_phase_deembed = {
+                "applied": False,
+                "reason": "no_significant_phase_loading",
+                "estimated_phi0_deg": est["phi0_deg"],
+                "estimated_tau_ps": est["tau_ps"],
+            }
+
     proto_diag = _compute_prototype_diagnostics(
         freqs,
         s21,
@@ -657,6 +838,7 @@ def audit_filter_network(
         "poles_proto": poles_out,
         "transmission_zeros_proto": zeros_out,
         "prototype_diagnostics": proto_diag,
+        "port_phase_deembed": port_phase_deembed,
         "cameron_extracted": bool(cameron["extracted"]),
         "cameron": cameron,
         "coupling_matrix": cameron.get("coupling_matrix"),

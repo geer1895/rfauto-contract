@@ -41,6 +41,45 @@ MU0_H_PER_M = 4.0e-7 * math.pi
 SIGMA_CU_S_PER_M = 5.8e7
 
 
+def compute_hammerstad_jensen_microstrip_z0(
+    w_over_h: float,
+    *,
+    eps_r: float | None = None,
+    eps_eff: float | None = None,
+) -> tuple[float, float]:
+    """Exact Hammerstad-Jensen microstrip Z0 (Ohm) and effective permittivity eps_eff.
+
+    Implements both narrow (W/h <= 1) logarithmic and wide (W/h > 1) branches
+    (Hammerstad 1975 / Pozar Eq. 3.195-3.196). Supply either bulk ``eps_r`` or
+    effective ``eps_eff``.
+    """
+    u = float(w_over_h)
+    if not math.isfinite(u) or u <= 0.0:
+        raise ValueError(f"w_over_h must be finite and > 0, got {w_over_h!r}")
+    if eps_r is not None:
+        er = float(eps_r)
+        if not math.isfinite(er) or er < 1.0:
+            raise ValueError(f"eps_r must be finite and >= 1.0, got {eps_r!r}")
+        base = (1.0 + 12.0 / u) ** (-0.5)
+        if u <= 1.0:
+            ee = 0.5 * (er + 1.0) + 0.5 * (er - 1.0) * (base + 0.04 * (1.0 - u) ** 2)
+        else:
+            ee = 0.5 * (er + 1.0) + 0.5 * (er - 1.0) * base
+    elif eps_eff is not None:
+        ee = float(eps_eff)
+        if not math.isfinite(ee) or ee < 1.0:
+            raise ValueError(f"eps_eff must be finite and >= 1.0, got {eps_eff!r}")
+    else:
+        raise ValueError("Specify either eps_r or eps_eff.")
+
+    sqrt_ee = math.sqrt(ee)
+    if u <= 1.0:
+        z0 = (60.0 / sqrt_ee) * math.log(8.0 / u + 0.25 * u)
+    else:
+        z0 = (120.0 * math.pi) / (sqrt_ee * (u + 1.393 + 0.667 * math.log(u + 1.444)))
+    return float(z0), float(ee)
+
+
 def _parse_strict_int(raw: Any, label: str, *, min_val: int = 0) -> int:
     if isinstance(raw, bool) or raw is None:
         raise ValueError(f"Invalid integer for {label}: {raw!r}")
@@ -873,11 +912,23 @@ def _check_stackup_dfm(spec: StackupDfmSpec) -> list[CheckResult]:
             w_eff_top = spec.trace_width_um - delta_w_um
         if w_eff_top is not None:
             w_eff_bot = spec.trace_width_um + delta_w_um
-            # Approximate microstrip impedance sensitivity: Z0 ~ 1 / sqrt(W_eff / h + 1.393)
             h = spec.substrate_height_um
-            z0_nom_proxy = 1.0 / math.sqrt(spec.trace_width_um / h + 1.393)
-            z0_hi = spec.z0_nominal_ohm * (1.0 / math.sqrt(w_eff_top / h + 1.393)) / z0_nom_proxy
-            z0_lo = spec.z0_nominal_ohm * (1.0 / math.sqrt(w_eff_bot / h + 1.393)) / z0_nom_proxy
+            u_nom = spec.trace_width_um / h
+            # Infer bulk eps_r from nominal (u_nom, eps_eff) so etch width corners capture
+            # both geometry and effective-permittivity shift via exact Hammerstad-Jensen.
+            q_nom = (1.0 + 12.0 / u_nom) ** (-0.5) + (
+                0.04 * (1.0 - u_nom) ** 2 if u_nom <= 1.0 else 0.0
+            )
+            er_inferred = max(1.0, (2.0 * spec.eps_eff - 1.0 + q_nom) / (1.0 + q_nom))
+            z0_hj_nom, _ = compute_hammerstad_jensen_microstrip_z0(u_nom, eps_r=er_inferred)
+            z0_hj_top, _ = compute_hammerstad_jensen_microstrip_z0(
+                w_eff_top / h, eps_r=er_inferred
+            )
+            z0_hj_bot, _ = compute_hammerstad_jensen_microstrip_z0(
+                w_eff_bot / h, eps_r=er_inferred
+            )
+            z0_hi = spec.z0_nominal_ohm * (z0_hj_top / z0_hj_nom)
+            z0_lo = spec.z0_nominal_ohm * (z0_hj_bot / z0_hj_nom)
             delta_z0_corner = 0.5 * (z0_hi - z0_lo)
 
             skin_depth_m = math.sqrt(

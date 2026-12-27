@@ -1654,7 +1654,11 @@ def tdr_cmd(
         typer.Option("--z-ref", help="Reference impedance in Ohm (defaults to port Z0)."),
     ] = None,
     method: Annotated[
-        str, typer.Option("--method", help="auto | hermitian_irfft | causal_deconv_tdr.")
+        str,
+        typer.Option(
+            "--method",
+            help="auto | hermitian_irfft | causal_windowed_tdr (alias: causal_deconv_tdr).",
+        ),
     ] = "auto",
     as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
 ) -> None:
@@ -1664,7 +1668,7 @@ def tdr_cmd(
     from rfauto_contract.checks.time_domain import check_tdr_profile
 
     m_low = method.strip().lower()
-    if m_low not in ("auto", "hermitian_irfft", "causal_deconv_tdr"):
+    if m_low not in ("auto", "hermitian_irfft", "causal_windowed_tdr", "causal_deconv_tdr"):
         typer.echo(f"Unsupported TDR method: {method!r}", err=True)
         raise typer.Exit(code=3)
     try:
@@ -1673,7 +1677,10 @@ def tdr_cmd(
             net,
             port=port,
             z_ref=z_ref_ohm,
-            method=cast(Literal["auto", "hermitian_irfft", "causal_deconv_tdr"], m_low),
+            method=cast(
+                Literal["auto", "hermitian_irfft", "causal_windowed_tdr", "causal_deconv_tdr"],
+                m_low,
+            ),
             eps_eff=eps_eff,
         )
     except (TouchstoneLoadError, ValueError, FileNotFoundError) as exc:

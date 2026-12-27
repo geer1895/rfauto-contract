@@ -12,416 +12,10 @@ import math
 from pathlib import Path
 from typing import Any
 
+from rfauto_contract.bounds.catalog_meta import BOUNDS_AUDIT_BY_RULE_ID as BOUNDS_AUDIT_BY_RULE_ID
+from rfauto_contract.bounds.catalog_meta import BOUNDS_AUDIT_CATALOG as BOUNDS_AUDIT_CATALOG
 from rfauto_contract.bounds.registry import create_default_bound_registry
 from rfauto_contract.services.presets import SYSTEM_KEYS
-
-# Exact 1:1 mapping in canonical registration order (B1..B40: 30 core_rf + 10 rf_system).
-BOUNDS_AUDIT_CATALOG: tuple[dict[str, str], ...] = (
-    {
-        "b_code": "B1",
-        "rule_id": "bounds.lossless_reciprocal_3port",
-        "short_key": "lossless_reciprocal_3port",
-        "pack": "core_rf",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1",
-        "sympy_proof_id": "sym_b01_unitary_3port_reflection",
-        "reference_citation": "Pozar §7.1: unitary symmetric 3-port impossibility.",
-    },
-    {
-        "b_code": "B2",
-        "rule_id": "bounds.bode_fano_canonical",
-        "short_key": "bode_fano_canonical",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 1/2",
-        "sympy_proof_id": "sym_b02_bode_fano_rc_integral",
-        "reference_citation": "Bode (1945) / Fano (1950): parallel-RC matching bound.",
-    },
-    {
-        "b_code": "B3",
-        "rule_id": "bounds.nevanlinna_pick",
-        "short_key": "nevanlinna_pick",
-        "pack": "core_rf",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1/2",
-        "sympy_proof_id": "sym_b03_pick_matrix_schwarz_lemma",
-        "reference_citation": "Pick (1916) / Helton (1981): PSD Pick matrix & Nehari SVD.",
-    },
-    {
-        "b_code": "B4",
-        "rule_id": "bounds.chu_harrington",
-        "short_key": "chu_harrington",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 2",
-        "sympy_proof_id": "sym_b04_chu_q_derivative",
-        "reference_citation": "Chu (1948) / McLean (1996): Q = 1/(ka)^3 + 1/(ka).",
-    },
-    {
-        "b_code": "B5",
-        "rule_id": "bounds.active_two_port",
-        "short_key": "active_two_port",
-        "pack": "core_rf",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1",
-        "sympy_proof_id": "sym_b05_rollett_k_delta_mu",
-        "reference_citation": "Edwards & Sinsky (1992): mu stability & Mason U.",
-    },
-    {
-        "b_code": "B6",
-        "rule_id": "bounds.friis_noise",
-        "short_key": "friis_noise",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 1/2",
-        "sympy_proof_id": "sym_b06_friis_cascade_linearity",
-        "reference_citation": "Friis (1944): F_tot = F1 + (F2-1)/G1.",
-    },
-    {
-        "b_code": "B7",
-        "rule_id": "bounds.cohn_filter_loss",
-        "short_key": "cohn_filter_loss",
-        "pack": "core_rf",
-        "fidelity_tier": "IDEAL_BENCHMARK",
-        "verdict_tier": "Tier 3",
-        "sympy_proof_id": "sym_b07_cohn_midband_il",
-        "reference_citation": "Cohn (1959): dissipation loss proportional to sum(g_k)/(FBW*Q_u).",
-    },
-    {
-        "b_code": "B8",
-        "rule_id": "bounds.foster_reactance",
-        "short_key": "foster_reactance",
-        "pack": "core_rf",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1",
-        "sympy_proof_id": "sym_b08_foster_reactance_slope",
-        "reference_citation": "Foster (1924): dX/domega > 0 for lossless LTI 1-port.",
-    },
-    {
-        "b_code": "B9",
-        "rule_id": "bounds.rozanov_absorber",
-        "short_key": "rozanov_absorber",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 1/2",
-        "sympy_proof_id": "sym_b09_rozanov_thickness_bound",
-        "reference_citation": "Rozanov (2000): integral ln|R| dlambda <= 2*pi^2*mu_s*d.",
-    },
-    {
-        "b_code": "B10",
-        "rule_id": "bounds.aperture_array",
-        "short_key": "aperture_array",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 2",
-        "sympy_proof_id": "sym_b10_aperture_gain_and_grating",
-        "reference_citation": "Balanis Ch. 6/12: G_max = 4*pi*A/lambda^2.",
-    },
-    {
-        "b_code": "B11",
-        "rule_id": "bounds.mimo_tarc_ecc",
-        "short_key": "mimo_tarc_ecc",
-        "pack": "core_rf",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1/3",
-        "sympy_proof_id": "sym_b11_tarc_unitary_power",
-        "reference_citation": "Manteghi & Rahmat-Samii (2005): TARC & lossless S-ECC.",
-    },
-    {
-        "b_code": "B12",
-        "rule_id": "bounds.pa_efficiency",
-        "short_key": "pa_efficiency",
-        "pack": "core_rf",
-        "fidelity_tier": "IDEAL_BENCHMARK",
-        "verdict_tier": "Tier 2/3",
-        "sympy_proof_id": "sym_b12_pa_conduction_angle_eta",
-        "reference_citation": "Cripps (2006): Fourier conduction-angle PA efficiency.",
-    },
-    {
-        "b_code": "B13",
-        "rule_id": "bounds.noise_circles_match",
-        "short_key": "noise_circles_match",
-        "pack": "core_rf",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1",
-        "sympy_proof_id": "sym_b13_noise_factor_fmin_lower",
-        "reference_citation": "Pozar §12.3: F(Gamma_s) >= F_min.",
-    },
-    {
-        "b_code": "B14",
-        "rule_id": "bounds.stability_circles",
-        "short_key": "stability_circles",
-        "pack": "core_rf",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1/2",
-        "sympy_proof_id": "sym_b14_mobius_stability_circle_radius",
-        "reference_citation": "Gonzalez Ch. 3: source/load stability circles.",
-    },
-    {
-        "b_code": "B15",
-        "rule_id": "bounds.skin_effect_loss",
-        "short_key": "skin_effect_loss",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 2/3",
-        "sympy_proof_id": "sym_b15_skin_depth_hammerstad",
-        "reference_citation": "Hammerstad & Jensen (1980): skin depth & roughness factor.",
-    },
-    {
-        "b_code": "B16",
-        "rule_id": "bounds.harmonic_filter_order",
-        "short_key": "harmonic_filter_order",
-        "pack": "core_rf",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1",
-        "sympy_proof_id": "sym_b16_butterworth_min_order",
-        "reference_citation": "Matthaei-Young-Jones: Butterworth/Chebyshev/Elliptic order.",
-    },
-    {
-        "b_code": "B17",
-        "rule_id": "bounds.link_budget_shannon",
-        "short_key": "link_budget_shannon",
-        "pack": "rf_system",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1",
-        "sympy_proof_id": "sym_b17_fspl_shannon_capacity",
-        "reference_citation": "Shannon (1948) / Friis (1946): C = B*log2(1+SNR).",
-    },
-    {
-        "b_code": "B18",
-        "rule_id": "bounds.coupled_line_directivity",
-        "short_key": "coupled_line_directivity",
-        "pack": "core_rf",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1",
-        "sympy_proof_id": "sym_b18_coupler_thru_conservation",
-        "reference_citation": "Pozar §7.5: |S21|^2 + |S31|^2 <= 1.",
-    },
-    {
-        "b_code": "B19",
-        "rule_id": "bounds.balun_phase_amp_balance",
-        "short_key": "balun_phase_amp_balance",
-        "pack": "core_rf",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1",
-        "sympy_proof_id": "sym_b19_balun_cmrr_identity",
-        "reference_citation": "Razavi: exact balun amplitude/phase CMRR.",
-    },
-    {
-        "b_code": "B20",
-        "rule_id": "bounds.waveguide_cutoff_mode",
-        "short_key": "waveguide_cutoff_mode",
-        "pack": "core_rf",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1",
-        "sympy_proof_id": "sym_b20_rect_wg_cutoff",
-        "reference_citation": "Pozar §3.3: TE_mn/TM_mn cutoff frequencies.",
-    },
-    {
-        "b_code": "B21",
-        "rule_id": "bounds.microstrip_dispersion_mode",
-        "short_key": "microstrip_dispersion_mode",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 2",
-        "sympy_proof_id": "sym_b21_microstrip_eps_eff_bounds",
-        "reference_citation": "Hammerstad-Jensen / Edwards: 1 < eps_eff < eps_r.",
-    },
-    {
-        "b_code": "B22",
-        "rule_id": "bounds.phase_noise_leeson_jitter",
-        "short_key": "phase_noise_leeson_jitter",
-        "pack": "rf_system",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 1/2",
-        "sympy_proof_id": "sym_b22_leeson_slope_and_jitter",
-        "reference_citation": "Leeson (1966): oscillator SSB phase noise.",
-    },
-    {
-        "b_code": "B23",
-        "rule_id": "bounds.iip3_sfdr_cascade",
-        "short_key": "iip3_sfdr_cascade",
-        "pack": "rf_system",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1/2",
-        "sympy_proof_id": "sym_b23_sfdr_two_thirds_law",
-        "reference_citation": "Razavi §2.4: SFDR = (2/3)*(IIP3 - N_floor).",
-    },
-    {
-        "b_code": "B24",
-        "rule_id": "bounds.radar_range_equation",
-        "short_key": "radar_range_equation",
-        "pack": "rf_system",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1",
-        "sympy_proof_id": "sym_b24_radar_r4_scaling",
-        "reference_citation": "Skolnik Ch. 2: monostatic radar R^-4 law.",
-    },
-    {
-        "b_code": "B25",
-        "rule_id": "bounds.mimo_capacity_svd",
-        "short_key": "mimo_capacity_svd",
-        "pack": "rf_system",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1",
-        "sympy_proof_id": "sym_b25_mimo_jensen_upper",
-        "reference_citation": "Foschini & Gans (1998): SVD capacity <= Jensen bound.",
-    },
-    {
-        "b_code": "B26",
-        "rule_id": "bounds.q_factor_resonator_cavity",
-        "short_key": "q_factor_resonator_cavity",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 2",
-        "sympy_proof_id": "sym_b26_cyl_tm010_qu_ratio",
-        "reference_citation": "Pozar §6.3: rectangular TE101 / cylindrical TM010 Q_u.",
-    },
-    {
-        "b_code": "B27",
-        "rule_id": "bounds.power_handling_breakdown",
-        "short_key": "power_handling_breakdown",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 1/2",
-        "sympy_proof_id": "sym_b27_coax_optimal_b_over_a",
-        "reference_citation": "Pozar §3.5: coax power optimum b/a = sqrt(e).",
-    },
-    {
-        "b_code": "B28",
-        "rule_id": "bounds.thermal_noise_adc_enob",
-        "short_key": "thermal_noise_adc_enob",
-        "pack": "rf_system",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1",
-        "sympy_proof_id": "sym_b28_adc_walden_enob",
-        "reference_citation": "Walden (1999): SNR = 6.02*N + 1.76 dB & aperture jitter.",
-    },
-    {
-        "b_code": "B29",
-        "rule_id": "bounds.multisection_transformer",
-        "short_key": "multisection_transformer",
-        "pack": "core_rf",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1/2",
-        "sympy_proof_id": "sym_b29_binomial_transformer_fbw",
-        "reference_citation": "Pozar §5.5-5.6: Binomial/Chebyshev transformer BW.",
-    },
-    {
-        "b_code": "B30",
-        "rule_id": "bounds.coax_te11_cutoff",
-        "short_key": "coax_te11_cutoff",
-        "pack": "core_rf",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1",
-        "sympy_proof_id": "sym_b30_coax_te11_bessel_root",
-        "reference_citation": "Pozar §3.5 / Marcuvitz: exact J1'Y1' TE11 cutoff root.",
-    },
-    {
-        "b_code": "B31",
-        "rule_id": "bounds.waveguide_wall_loss",
-        "short_key": "waveguide_wall_loss",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 2",
-        "sympy_proof_id": "sym_b31_wg_te10_wall_alpha",
-        "reference_citation": "Pozar §3.3: TE10 conductor attenuation constant.",
-    },
-    {
-        "b_code": "B32",
-        "rule_id": "bounds.diff_skew_mode_conversion",
-        "short_key": "diff_skew_mode_conversion",
-        "pack": "core_rf",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1",
-        "sympy_proof_id": "sym_b32_skew_sdd_scd_conservation",
-        "reference_citation": "IEEE 802.3: |SDD21|^2 + |SCD21|^2 = |S21|^2.",
-    },
-    {
-        "b_code": "B33",
-        "rule_id": "bounds.bondwire_via_inductance",
-        "short_key": "bondwire_via_inductance",
-        "pack": "core_rf",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 2",
-        "sympy_proof_id": "sym_b33_series_inductor_s11",
-        "reference_citation": "Grover (1946) / Goldfarb & Pucel (1991).",
-    },
-    {
-        "b_code": "B34",
-        "rule_id": "bounds.antenna_far_field_distance",
-        "short_key": "antenna_far_field_distance",
-        "pack": "core_rf",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1",
-        "sympy_proof_id": "sym_b34_fraunhofer_phase_taper",
-        "reference_citation": "Balanis §2.2.4: R >= 2*D^2/lambda (<= pi/8 phase error).",
-    },
-    {
-        "b_code": "B35",
-        "rule_id": "bounds.doherty_backoff_efficiency",
-        "short_key": "doherty_backoff_efficiency",
-        "pack": "core_rf",
-        "fidelity_tier": "IDEAL_BENCHMARK",
-        "verdict_tier": "Tier 2/3",
-        "sympy_proof_id": "sym_b35_doherty_6db_peak",
-        "reference_citation": "Raab (1987): ideal Doherty 6 dB OBO eta = pi/4.",
-    },
-    {
-        "b_code": "B36",
-        "rule_id": "bounds.pa_thermal_junction",
-        "short_key": "pa_thermal_junction",
-        "pack": "core_rf",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1/2",
-        "sympy_proof_id": "sym_b36_pa_energy_junction_temp",
-        "reference_citation": "Energy conservation: P_diss = P_dc - P_out + P_in.",
-    },
-    {
-        "b_code": "B37",
-        "rule_id": "bounds.image_rejection_irr",
-        "short_key": "image_rejection_irr",
-        "pack": "rf_system",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1",
-        "sympy_proof_id": "sym_b37_iq_irr_exact",
-        "reference_citation": "Razavi §4.2.3: exact quadrature image rejection ratio.",
-    },
-    {
-        "b_code": "B38",
-        "rule_id": "bounds.thermal_mds_sensitivity",
-        "short_key": "thermal_mds_sensitivity",
-        "pack": "rf_system",
-        "fidelity_tier": "AXIOM_VERIFIED",
-        "verdict_tier": "Tier 1",
-        "sympy_proof_id": "sym_b38_ktb_mds_floor",
-        "reference_citation": "Pozar §14.1: MDS = kTB + NF + SNR_min.",
-    },
-    {
-        "b_code": "B39",
-        "rule_id": "bounds.evm_snr_phase_noise",
-        "short_key": "evm_snr_phase_noise",
-        "pack": "rf_system",
-        "fidelity_tier": "CONDITIONAL_THEOREM",
-        "verdict_tier": "Tier 1/2",
-        "sympy_proof_id": "sym_b39_evm_gaussian_pn",
-        "reference_citation": "3GPP / IEEE 802.11: EVM = sqrt(1/SNR + 2(1 - exp(-sigma^2/2))).",
-    },
-    {
-        "b_code": "B40",
-        "rule_id": "bounds.p1db_iip3_cubic_relation",
-        "short_key": "p1db_iip3_cubic_relation",
-        "pack": "rf_system",
-        "fidelity_tier": "IDEAL_BENCHMARK",
-        "verdict_tier": "Tier 3",
-        "sympy_proof_id": "sym_b40_cubic_iip3_minus_ip1db",
-        "reference_citation": "Razavi §2.3: memoryless cubic IIP3-IP1dB = 9.636 dB.",
-    },
-)
-
-BOUNDS_AUDIT_BY_RULE_ID: dict[str, dict[str, str]] = {
-    entry["rule_id"]: entry for entry in BOUNDS_AUDIT_CATALOG
-}
 
 
 def _close(a: float, b: float, *, rel: float = 1e-9, abs_tol: float = 0.0) -> bool:
@@ -440,8 +34,10 @@ def _write_touchstone(path: Path, header: str, rows: list[list[float]], tail: st
 
 def _prove_all(sp: Any) -> dict[str, tuple[bool, str]]:
     """Symbolic (SymPy) proofs of the closed-form identity behind each bound."""
-    from rfauto_contract.bounds.friis_noise import compute_friis_nf_db
-    from rfauto_contract.bounds.p1db_iip3 import EXACT_CUBIC_IIP3_MINUS_IP1DB_DB
+    from rfauto_contract.bounds.analytical_bounds import (
+        EXACT_CUBIC_IIP3_MINUS_IP1DB_DB,
+        compute_friis_nf_db,
+    )
 
     x, y, a, b, c, d, f, g, r, t, w = sp.symbols("x y a b c d f g r t w", positive=True)
     p, q, s, z = sp.symbols("p q s z", positive=True)
@@ -827,7 +423,7 @@ def _live_impl_checks(  # noqa: C901
         )
 
     def b4() -> tuple[bool, str]:
-        from rfauto_contract.bounds.chu_harrington import (
+        from rfauto_contract.bounds.analytical_bounds import (
             compute_chu_q,
             compute_exact_rlc_fbw,
             compute_max_fbw,
@@ -916,7 +512,7 @@ def _live_impl_checks(  # noqa: C901
         return ok, f"K/mu/|Delta|/MSG/MAG/U vs SymPy on 2 bilateral + 1 unilateral ({n} values)"
 
     def b6() -> tuple[bool, str]:
-        from rfauto_contract.bounds.friis_noise import (
+        from rfauto_contract.bounds.analytical_bounds import (
             compute_friis_nf_db,
             compute_passive_loss_noise_factor,
         )
@@ -937,7 +533,7 @@ def _live_impl_checks(  # noqa: C901
         return ok, "3-stage Friis cascade + passive F=1+(L-1)T/290 x4 vs SymPy"
 
     def b7() -> tuple[bool, str]:
-        from rfauto_contract.bounds.cohn_loss import (
+        from rfauto_contract.bounds.analytical_bounds import (
             _DB_PER_NEPER,
             compute_cohn_il_db,
             prototype_g_sum,
@@ -1022,7 +618,7 @@ def _live_impl_checks(  # noqa: C901
         return ok, f"+L PASS (dphi/dw={meas_p:.3e}), -L FAIL (dphi/dw={meas_n:.3e}) vs SymPy"
 
     def b9() -> tuple[bool, str]:
-        from rfauto_contract.bounds.rozanov_absorber import compute_rozanov_min_thickness_m
+        from rfauto_contract.bounds.analytical_bounds import compute_rozanov_min_thickness_m
 
         fl, fh, rdb, mu = sp.symbols("f_l f_h R mu", positive=True)
         expr = (c0_s / fl - c0_s / fh) * (rdb * sp.log(10) / 20) / (2 * pi**2 * mu)
@@ -1040,7 +636,7 @@ def _live_impl_checks(  # noqa: C901
         return ok, "Rozanov d_min x3 vs SymPy"
 
     def b10() -> tuple[bool, str]:
-        from rfauto_contract.bounds.aperture_array import (
+        from rfauto_contract.bounds.analytical_bounds import (
             compute_max_aperture_gain_dbi,
             compute_max_grating_free_spacing_m,
         )
@@ -1126,7 +722,7 @@ def _live_impl_checks(  # noqa: C901
         return ok, f"rule sigma_max vs SymPy |a+-b| on 4 synthetic .s2p; statuses={statuses}"
 
     def b12() -> tuple[bool, str]:
-        from rfauto_contract.bounds.pa_efficiency import compute_pa_drain_efficiency_ceiling
+        from rfauto_contract.bounds.analytical_bounds import compute_pa_drain_efficiency_ceiling
 
         th, ph = sp.symbols("theta phi", positive=True)
         i_dc = sp.integrate(sp.cos(ph) - sp.cos(th), (ph, -th, th)) / (2 * pi)
@@ -1280,7 +876,7 @@ def _live_impl_checks(  # noqa: C901
         return ok, f"C_L/R_L/C_S/R_S/mu' vs SymPy; Mobius |Gin|=|Gout|=1 on circles ({n} pts)"
 
     def b15() -> tuple[bool, str]:
-        from rfauto_contract.bounds.skin_effect_loss import (
+        from rfauto_contract.bounds.analytical_bounds import (
             compute_dielectric_loss_db_per_m,
             compute_hammerstad_roughness_factor,
             compute_skin_depth_m,
@@ -1307,7 +903,7 @@ def _live_impl_checks(  # noqa: C901
         return ok, "skin depth, exact (20*pi/ln10) alpha_d, Hammerstad K_SR x3 vs SymPy"
 
     def b16() -> tuple[bool, str]:
-        from rfauto_contract.bounds.filter_order import compute_min_filter_order
+        from rfauto_contract.bounds.analytical_bounds import compute_min_filter_order
 
         ok = True
         n = 0
@@ -1333,7 +929,7 @@ def _live_impl_checks(  # noqa: C901
         return ok, f"Butterworth/Chebyshev/elliptic (SymPy elliptic_k) min order ({n} cases)"
 
     def b17() -> tuple[bool, str]:
-        from rfauto_contract.bounds.link_budget import (
+        from rfauto_contract.bounds.analytical_bounds import (
             compute_fspl_db,
             compute_shannon_capacity_bps,
         )
@@ -1351,7 +947,7 @@ def _live_impl_checks(  # noqa: C901
         return ok, "FSPL x3 + Shannon capacity x3 vs SymPy"
 
     def b18() -> tuple[bool, str]:
-        from rfauto_contract.bounds.coupler_conservation import compute_coupler_min_thru_loss_db
+        from rfauto_contract.bounds.analytical_bounds import compute_coupler_min_thru_loss_db
 
         cc = sp.symbols("C", positive=True)
         expr = -10 * sp.log(1 - 10 ** (-cc / 10), 10)
@@ -1363,7 +959,7 @@ def _live_impl_checks(  # noqa: C901
         return ok, "coupler thru-loss x5 vs SymPy + C=0 edge"
 
     def b19() -> tuple[bool, str]:
-        from rfauto_contract.bounds.balun_cmrr import compute_balun_cmrr_db
+        from rfauto_contract.bounds.analytical_bounds import compute_balun_cmrr_db
 
         al, dp = sp.symbols("alpha dphi", real=True)
         ej = sp.exp(sp.I * dp)
@@ -1376,7 +972,7 @@ def _live_impl_checks(  # noqa: C901
         return ok, "balun CMRR x4 vs SymPy + ideal-balance edge"
 
     def b20() -> tuple[bool, str]:
-        from rfauto_contract.bounds.waveguide_cutoff import (
+        from rfauto_contract.bounds.analytical_bounds import (
             compute_circ_wg_cutoff_hz,
             compute_rect_wg_cutoff_hz,
         )
@@ -1407,7 +1003,7 @@ def _live_impl_checks(  # noqa: C901
         return ok, "rect TE/TM_mn x3 + circular TE11/TM01/TE21 (SymPy nsolve Bessel roots)"
 
     def b21() -> tuple[bool, str]:
-        from rfauto_contract.bounds.microstrip_mode import (
+        from rfauto_contract.bounds.analytical_bounds import (
             compute_microstrip_eps_eff,
             compute_microstrip_higher_mode_cutoffs_hz,
         )
@@ -1437,7 +1033,7 @@ def _live_impl_checks(  # noqa: C901
         return ok, f"piecewise eps_eff incl. w/h<1 ({n} pts) + transverse/TE1 cutoffs x3"
 
     def b22() -> tuple[bool, str]:
-        from rfauto_contract.bounds.phase_noise_jitter import (
+        from rfauto_contract.bounds.analytical_bounds import (
             compute_leeson_phase_noise_dbc_hz,
             integrate_phase_noise_to_jitter_s,
         )
@@ -1478,7 +1074,10 @@ def _live_impl_checks(  # noqa: C901
         return ok, "Leeson x2 + log-log jitter integral (-10/-20/-30 dB/dec) vs SymPy integrate"
 
     def b23() -> tuple[bool, str]:
-        from rfauto_contract.bounds.iip3_sfdr import compute_cascaded_iip3_dbm, compute_sfdr_db
+        from rfauto_contract.bounds.analytical_bounds import (
+            compute_cascaded_iip3_dbm,
+            compute_sfdr_db,
+        )
 
         st = [
             {"gain_db": 15.0, "iip3_dbm": -5.0},
@@ -1500,7 +1099,7 @@ def _live_impl_checks(  # noqa: C901
         return ok, "3-stage cascaded IIP3 power sum + SFDR x3 vs SymPy"
 
     def b24() -> tuple[bool, str]:
-        from rfauto_contract.bounds.radar_range import compute_radar_rx_power_dbm
+        from rfauto_contract.bounds.analytical_bounds import compute_radar_rx_power_dbm
 
         ff, rr, pt, gt, gr, sg, ll = sp.symbols("f R Pt Gt Gr sigma L", real=True)
         lam = c0_s / ff
@@ -1524,7 +1123,7 @@ def _live_impl_checks(  # noqa: C901
         return ok, "monostatic radar Pr x2 + R^-4 (12.04 dB/octave) vs SymPy"
 
     def b25() -> tuple[bool, str]:
-        from rfauto_contract.bounds.mimo_capacity import (
+        from rfauto_contract.bounds.analytical_bounds import (
             compute_mimo_jensen_upper_bound_bps,
             compute_mimo_svd_capacity_bps,
         )
@@ -1551,7 +1150,10 @@ def _live_impl_checks(  # noqa: C901
         return ok, "SymPy SVD of H + Foschini capacity + Jensen bound (tight at equal sv)"
 
     def b26() -> tuple[bool, str]:
-        from rfauto_contract.bounds.cavity_q import compute_cyl_tm010_qu, compute_rect_te101_qu
+        from rfauto_contract.bounds.analytical_bounds import (
+            compute_cyl_tm010_qu,
+            compute_rect_te101_qu,
+        )
 
         xx = sp.symbols("x", positive=True)
         p01 = sp.nsolve(sp.besselj(0, xx), xx, 2.4, prec=30)
@@ -1582,7 +1184,7 @@ def _live_impl_checks(  # noqa: C901
     def b27() -> tuple[bool, str]:
         from scipy.optimize import minimize_scalar
 
-        from rfauto_contract.bounds.power_breakdown import (
+        from rfauto_contract.bounds.analytical_bounds import (
             compute_coax_max_power_w,
             compute_rect_wg_te10_max_power_w,
         )
@@ -1619,7 +1221,7 @@ def _live_impl_checks(  # noqa: C901
         return ok, "coax P_max x2, numeric argmax == SymPy b/a=sqrt(e), WR-90 TE10 P_max"
 
     def b28() -> tuple[bool, str]:
-        from rfauto_contract.bounds.adc_enob import compute_adc_enob_ceiling
+        from rfauto_contract.bounds.analytical_bounds import compute_adc_enob_ceiling
 
         nb, fin, tj = sp.symbols("N f tj", positive=True)
         snr_q = 20 * sp.log(2**nb, 10) + 10 * sp.log(sp.Rational(3, 2), 10)
@@ -1638,7 +1240,7 @@ def _live_impl_checks(  # noqa: C901
         return ok, "quantization/jitter SNR & ENOB x3 vs exact SymPy (Walden 4-dp constants)"
 
     def b29() -> tuple[bool, str]:
-        from rfauto_contract.bounds.multisection_transformer import compute_multisection_max_fbw
+        from rfauto_contract.bounds.analytical_bounds import compute_multisection_max_fbw
 
         gm, nn, zr = sp.symbols("Gm N r", positive=True)
         th_bin = sp.acos(sp.Rational(1, 2) * (gm / (2 ** (-(nn + 1)) * sp.log(zr))) ** (1 / nn))
@@ -1670,7 +1272,7 @@ def _live_impl_checks(  # noqa: C901
         return ok, "binomial/Chebyshev N=2..4 + single-section quarter-wave vs SymPy"
 
     def b30() -> tuple[bool, str]:
-        from rfauto_contract.bounds.coax_te11 import compute_coax_te11_cutoff_hz
+        from rfauto_contract.bounds.analytical_bounds import compute_coax_te11_cutoff_hz
 
         xx = sp.symbols("x", positive=True)
         j1p = sp.diff(sp.besselj(1, xx), xx)
@@ -1700,7 +1302,7 @@ def _live_impl_checks(  # noqa: C901
         )
 
     def b31() -> tuple[bool, str]:
-        from rfauto_contract.bounds.waveguide_loss import (
+        from rfauto_contract.bounds.analytical_bounds import (
             _NP_TO_DB,
             compute_rect_wg_te10_alpha_db_per_m,
         )
@@ -1727,7 +1329,7 @@ def _live_impl_checks(  # noqa: C901
         return ok, "Pozar Eq. 3.96 TE10 alpha_c x3 + evanescent edge vs SymPy"
 
     def b32() -> tuple[bool, str]:
-        from rfauto_contract.bounds.diff_skew import compute_skew_mode_conversion
+        from rfauto_contract.bounds.analytical_bounds import compute_skew_mode_conversion
 
         ff, tt, s21 = sp.symbols("f t S", nonnegative=True)
         sdd = s21 * sp.Abs(sp.cos(pi * ff * tt))
@@ -1742,7 +1344,7 @@ def _live_impl_checks(  # noqa: C901
         return ok, "|SDD21|,|SCD21| x3 vs SymPy + power conservation"
 
     def b33() -> tuple[bool, str]:
-        from rfauto_contract.bounds.bondwire_via import (
+        from rfauto_contract.bounds.analytical_bounds import (
             compute_bondwire_inductance_h,
             compute_series_inductor_s11_db,
             compute_via_inductance_h,
@@ -1785,7 +1387,7 @@ def _live_impl_checks(  # noqa: C901
         return ok, "Rosa/Grover bondwire (RF/DC) x2, Goldfarb-Pucel via x2, series-L |S11| x3"
 
     def b34() -> tuple[bool, str]:
-        from rfauto_contract.bounds.far_field import (
+        from rfauto_contract.bounds.analytical_bounds import (
             compute_field_boundaries_m,
             compute_spherical_phase_error_deg,
         )
@@ -1812,7 +1414,7 @@ def _live_impl_checks(  # noqa: C901
         return ok, f"near/far boundaries x3 (incl. D<lambda), exact taper at 2D^2/lam={err:.4f} deg"
 
     def b35() -> tuple[bool, str]:
-        from rfauto_contract.bounds.doherty_backoff import (
+        from rfauto_contract.bounds.analytical_bounds import (
             compute_class_b_backoff_efficiency,
             compute_doherty_efficiency,
         )
@@ -1835,7 +1437,7 @@ def _live_impl_checks(  # noqa: C901
         return ok, "Raab Doherty piecewise eta x5 + Class-B backoff x5 vs SymPy"
 
     def b36() -> tuple[bool, str]:
-        from rfauto_contract.bounds.pa_thermal import compute_pa_junction_temp_c
+        from rfauto_contract.bounds.analytical_bounds import compute_pa_junction_temp_c
 
         po, pae, gg, rth, ta, dc = sp.symbols("Po PAE G Rth Ta D", positive=True)
         p_in = po / gg
@@ -1855,7 +1457,7 @@ def _live_impl_checks(  # noqa: C901
         return bool(ok), "SymPy-derived P_diss = Pout(1-1/G)(1/PAE-1) + T_j x2"
 
     def b37() -> tuple[bool, str]:
-        from rfauto_contract.bounds.image_rejection import compute_irr_db
+        from rfauto_contract.bounds.analytical_bounds import compute_irr_db
 
         gg, dp = sp.symbols("g dphi", real=True)
         irr = 10 * sp.log((1 + 2 * gg * sp.cos(dp) + gg**2) / (1 - 2 * gg * sp.cos(dp) + gg**2), 10)
@@ -1867,7 +1469,7 @@ def _live_impl_checks(  # noqa: C901
         return ok, "Razavi IRR x4 vs SymPy + ideal-balance edge"
 
     def b38() -> tuple[bool, str]:
-        from rfauto_contract.bounds.thermal_mds import compute_mds_sensitivity_dbm
+        from rfauto_contract.bounds.analytical_bounds import compute_mds_sensitivity_dbm
 
         bb, nf, snr, tk = sp.symbols("B NF SNR T", positive=True)
         mds = 10 * sp.log(kb_s * (tk + (10 ** (nf / 10) - 1) * 290) * bb * 1000, 10) + snr
@@ -1890,7 +1492,7 @@ def _live_impl_checks(  # noqa: C901
         return ok, "MDS kTB x3 (incl. T != 290 K) + -173.98 dBm/Hz anchor vs SymPy"
 
     def b39() -> tuple[bool, str]:
-        from rfauto_contract.bounds.evm_floor import compute_evm_floor_pct
+        from rfauto_contract.bounds.analytical_bounds import compute_evm_floor_pct
 
         sg, ph, snr = sp.symbols("sigma phi snr", positive=True)
         pdf = sp.exp(-(ph**2) / (2 * sg**2)) / (sp.sqrt(2 * pi) * sg)
@@ -1909,7 +1511,7 @@ def _live_impl_checks(  # noqa: C901
         return ok, "exact Gaussian 100*sqrt(1/SNR + 2(1-exp(-sigma^2/2))) x4 + AWGN-only edge"
 
     def b40() -> tuple[bool, str]:
-        from rfauto_contract.bounds.p1db_iip3 import (
+        from rfauto_contract.bounds.analytical_bounds import (
             EXACT_CUBIC_IIP3_MINUS_IP1DB_DB,
             compute_cubic_iip3_from_p1db_dbm,
         )
@@ -2037,3 +1639,22 @@ def run_b1_b40_sympy_audit() -> dict[str, Any]:
         "coverage_ratio": verified / total if total else 0.0,
         "entries": entries,
     }
+
+
+if __name__ == "__main__":
+    import json
+
+    result = run_b1_b40_sympy_audit()
+    print(
+        json.dumps(
+            {
+                "total": result["total"],
+                "verified": result["verified"],
+                "symbolic_checked_count": result["symbolic_checked_count"],
+                "live_impl_checked_count": result["live_impl_checked_count"],
+                "failed": result["failed"],
+            },
+            indent=2,
+        )
+    )
+    raise SystemExit(0 if result["verified"] == result["total"] else 1)

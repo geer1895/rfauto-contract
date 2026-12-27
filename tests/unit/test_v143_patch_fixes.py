@@ -13,8 +13,7 @@ from typer.testing import CliRunner
 
 from rfauto_contract import __version__
 from rfauto_contract.bounds.active_two_port import ActiveTwoPortRule
-from rfauto_contract.bounds.bondwire_via import BondwireViaInductanceRule
-from rfauto_contract.bounds.chu_harrington import ChuHarringtonRule
+from rfauto_contract.bounds.analytical_bounds import BondwireViaInductanceRule, ChuHarringtonRule
 from rfauto_contract.bounds.stability_circles import StabilityCirclesRule
 from rfauto_contract.checks.arbitration import (
     _build_symmetric_overlap_grid,
@@ -90,7 +89,7 @@ def _make_basic_spec(
 
 
 def test_version_143_and_dual_skill_mirrors() -> None:
-    assert __version__ == "1.4.4"
+    assert __version__ == "1.5.0"
     assert I18N["foot_ver"]["en"] == f"v{__version__} · Bench Dark / Lab Paper"
     assert I18N["foot_ver"]["zh"] == f"v{__version__} · Bench Dark / Lab Paper"
     s1 = (REPO_ROOT / "skills" / "rfauto-contract" / "SKILL.md").read_bytes()

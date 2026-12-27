@@ -14,18 +14,20 @@ import yaml
 from typer.testing import CliRunner
 
 from rfauto_contract import __version__
-from rfauto_contract.bounds.aperture_array import ApertureArrayRule
-from rfauto_contract.bounds.chu_harrington import ChuHarringtonRule
-from rfauto_contract.bounds.doherty_backoff import DohertyBackoffEfficiencyRule
-from rfauto_contract.bounds.evm_floor import EvmSnrPhaseNoiseRule
-from rfauto_contract.bounds.iip3_sfdr import Iip3SfdrCascadeRule
-from rfauto_contract.bounds.link_budget import LinkBudgetShannonRule
-from rfauto_contract.bounds.p1db_iip3 import P1dbIip3CubicRule
-from rfauto_contract.bounds.pa_efficiency import PaEfficiencyRule
-from rfauto_contract.bounds.pa_thermal import PaThermalJunctionRule
-from rfauto_contract.bounds.phase_noise_jitter import PhaseNoiseLeesonJitterRule
-from rfauto_contract.bounds.radar_range import RadarRangeEquationRule
-from rfauto_contract.bounds.thermal_mds import ThermalMdsSensitivityRule
+from rfauto_contract.bounds.analytical_bounds import (
+    ApertureArrayRule,
+    ChuHarringtonRule,
+    DohertyBackoffEfficiencyRule,
+    EvmSnrPhaseNoiseRule,
+    Iip3SfdrCascadeRule,
+    LinkBudgetShannonRule,
+    P1dbIip3CubicRule,
+    PaEfficiencyRule,
+    PaThermalJunctionRule,
+    PhaseNoiseLeesonJitterRule,
+    RadarRangeEquationRule,
+    ThermalMdsSensitivityRule,
+)
 from rfauto_contract.checks.large_signal_forensics import audit_large_signal_file
 from rfauto_contract.checks.pdn_signoff import PdnSignoffSpec, evaluate_pdn_signoff
 from rfauto_contract.checks.time_domain import check_tdr_profile
@@ -748,7 +750,7 @@ def test_p2_regression_suite(tmp_path: Path) -> None:
     # P2-7: version banner uses __version__ (no stale v1.1.0)
     srv_src = Path(__file__).resolve().parents[2] / "src/rfauto_contract/web/server.py"
     assert "v1.1.0" not in srv_src.read_text(encoding="utf-8")
-    assert __version__ == "1.4.4"
+    assert __version__ == "1.5.0"
 
     # P2-8: TS 2.1 and CITIFILE preserve NaN S-parameters for forensics
     p_ts21_nan = tmp_path / "nan_v21.ts"

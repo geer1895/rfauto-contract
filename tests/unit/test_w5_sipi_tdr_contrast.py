@@ -69,7 +69,7 @@ def _contrast_ratio(fg: str, bg: str) -> float:
 
 
 def test_w5_sipi_touchstone_and_spice_subckt(tmp_path: Path) -> None:
-    assert __version__ == "1.4.4"
+    assert __version__ == "1.5.0"
     freqs = np.linspace(0.0, 20.0e9, 401)
     ch2 = _make_channel_2port(freqs)
     res_se = evaluate_si_pi_channel(
@@ -182,7 +182,7 @@ def test_w5_nondc_tdr_positive_and_negative_controls() -> None:
 
     p_kaiser = compute_tdr_profile(net_pos, port=1, method="hermitian_irfft")
     p_deconv = compute_tdr_profile(net_pos, port=1, method="causal_deconv_tdr")
-    assert p_deconv.method_used == "causal_deconv_tdr"
+    assert p_deconv.method_used == "causal_windowed_tdr"
     assert p_deconv.precursor_energy_ratio <= p_kaiser.precursor_energy_ratio
     assert p_deconv.precursor_energy_ratio < 0.02
     assert check_tdr_profile(net_pos, method="auto").status == CheckStatus.PASS

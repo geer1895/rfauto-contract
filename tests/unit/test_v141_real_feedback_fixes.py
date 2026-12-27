@@ -13,9 +13,11 @@ from typer.testing import CliRunner
 
 from rfauto_contract import __version__
 from rfauto_contract.benchmark.scoring import score_runs_dir
-from rfauto_contract.bounds.cavity_q import CavityQFactorRule
-from rfauto_contract.bounds.power_breakdown import PowerHandlingBreakdownRule
-from rfauto_contract.bounds.waveguide_cutoff import WaveguideCutoffRule
+from rfauto_contract.bounds.analytical_bounds import (
+    CavityQFactorRule,
+    PowerHandlingBreakdownRule,
+    WaveguideCutoffRule,
+)
 from rfauto_contract.checks.cam_signoff import CamSignoffManifest, evaluate_cam_signoff
 from rfauto_contract.checks.filter_forensics import audit_filter_network
 from rfauto_contract.checks.fixture_forensics import (
@@ -72,7 +74,7 @@ def _encode_utf16_le_bom(text: str) -> bytes:
 
 
 def test_version_141() -> None:
-    assert __version__ == "1.4.4"
+    assert __version__ == "1.5.0"
 
 
 def test_text_io_bom_and_multi_format_utf16_le(tmp_path: Path) -> None:

@@ -29,6 +29,288 @@ _FREQ_SCALES = {
 
 _X_S_RE = re.compile(r"^xs(\d)(\d)_(re|im)$")
 _X_T_RE = re.compile(r"^xt(\d)(\d)_(re|im)$")
+_MDIF_VAR_RE = re.compile(
+    r"^VAR\s+(\S+)\s*(?:\(\s*(real|int|integer|string)\s*\))?\s*=\s*(.+)$",
+    re.IGNORECASE,
+)
+_MDIF_XS_COL_RE = re.compile(r"^x[_]?s(?:\[?(\d+)[_,](\d+)\]?|(\d)(\d))$", re.IGNORECASE)
+_MDIF_XT_COL_RE = re.compile(r"^x[_]?t(?:\[?(\d+)[_,](\d+)\]?|(\d)(\d))$", re.IGNORECASE)
+_MDIF_S_COL_RE = re.compile(r"^s\[(\d+),(\d+)\]$", re.IGNORECASE)
+
+
+def _pair_to_complex(a: float, b: float, fmt: str) -> complex:
+    if fmt == "RI":
+        return complex(a, b)
+    if fmt == "MA":
+        rad = math.radians(b)
+        return complex(a * math.cos(rad), a * math.sin(rad))
+    if fmt == "DB":
+        mag = 10.0 ** (a / 20.0)
+        rad = math.radians(b)
+        return complex(mag * math.cos(rad), mag * math.sin(rad))
+    raise ValueError(f"Unsupported complex format {fmt!r}; expected RI, MA, or DB.")
+
+
+def _parse_mdif_xnp_text(text: str, src: Path) -> dict[str, Any]:
+    """Parse Keysight MDIF-formatted ``.xnp`` (``VAR`` / ``BEGIN`` / ``END`` blocks)."""
+    f_scale = 1.0
+    z0_val = 50.0
+    data_fmt = "RI"
+    pending_vars: dict[str, Any] = {}
+    in_block = False
+    block_name = ""
+    header_cols: list[str] = []
+    block_rows: list[list[float]] = []
+    points: list[dict[str, Any]] = []
+
+    def _flush_block() -> None:
+        nonlocal header_cols, block_rows, block_name
+        if not block_rows:
+            return
+        # Map header columns (handling % freq(real) XS[1,1](complex) ... style)
+        clean_cols: list[tuple[str, str]] = []
+        for raw_c in header_cols:
+            low = raw_c.lower()
+            kind = "complex" if "(complex)" in low else "real"
+            base = re.sub(r"\([^)]*\)", "", raw_c).strip()
+            clean_cols.append((base, kind))
+
+        freq_off: int | None = None
+        local_f_scale = f_scale
+        pin_off: int | None = None
+        opt_offs: dict[str, int] = {}
+        xs_pairs: dict[tuple[int, int], tuple[int, int]] = {}
+        xt_pairs: dict[tuple[int, int], tuple[int, int]] = {}
+        xs_ri: dict[tuple[int, int, str], int] = {}
+        xt_ri: dict[tuple[int, int, str], int] = {}
+        harm_off: int | None = None
+
+        cur_off = 0
+        idx_c = 0
+        while idx_c < len(clean_cols):
+            base, kind = clean_cols[idx_c]
+            norm = _norm_key(base)
+            b_low = base.lower()
+            if norm in ("freq_hz", "f_hz"):
+                freq_off = cur_off
+                local_f_scale = 1.0
+                cur_off += 1
+                idx_c += 1
+                continue
+            if norm in ("freq_ghz", "f_ghz"):
+                freq_off = cur_off
+                local_f_scale = 1e9
+                cur_off += 1
+                idx_c += 1
+                continue
+            if norm in ("freq_mhz", "f_mhz"):
+                freq_off = cur_off
+                local_f_scale = 1e6
+                cur_off += 1
+                idx_c += 1
+                continue
+            if norm in ("freq", "frequency", "fund_1", "f0"):
+                freq_off = cur_off
+                cur_off += 1
+                idx_c += 1
+                continue
+            if norm in ("pin_dbm", "pin", "pavs_dbm", "power_dbm"):
+                pin_off = cur_off
+                cur_off += 1
+                idx_c += 1
+                continue
+            if norm in ("harm", "harmonic", "h", "order"):
+                harm_off = cur_off
+                cur_off += 1
+                idx_c += 1
+                continue
+            if norm in ("pout_dbm", "pdc_w", "pdiss_w", "pae_pct", "drain_eff_pct", "imd3_dbc"):
+                opt_offs[norm] = cur_off
+                cur_off += 1
+                idx_c += 1
+                continue
+
+            m_xs = _MDIF_XS_COL_RE.match(b_low) or _MDIF_S_COL_RE.match(b_low)
+            m_xt = _MDIF_XT_COL_RE.match(b_low)
+            if m_xs and kind == "complex":
+                g = m_xs.groups()
+                r = int(g[0] or g[2]) - 1
+                c = int(g[1] or g[3]) - 1
+                xs_pairs[(r, c)] = (cur_off, cur_off + 1)
+                cur_off += 2
+                idx_c += 1
+                continue
+            if m_xt and kind == "complex":
+                g = m_xt.groups()
+                r = int(g[0] or g[2]) - 1
+                c = int(g[1] or g[3]) - 1
+                xt_pairs[(r, c)] = (cur_off, cur_off + 1)
+                cur_off += 2
+                idx_c += 1
+                continue
+            ms_ri = _X_S_RE.match(norm)
+            if ms_ri:
+                xs_ri[(int(ms_ri.group(1)) - 1, int(ms_ri.group(2)) - 1, ms_ri.group(3))] = cur_off
+                cur_off += 1
+                idx_c += 1
+                continue
+            mt_ri = _X_T_RE.match(norm)
+            if mt_ri:
+                xt_ri[(int(mt_ri.group(1)) - 1, int(mt_ri.group(2)) - 1, mt_ri.group(3))] = cur_off
+                cur_off += 1
+                idx_c += 1
+                continue
+            cur_off += 2 if kind == "complex" else 1
+            idx_c += 1
+
+        var_freq: float | None = None
+        for vk in ("freq_hz", "freq_ghz", "freq", "fund_1", "f0"):
+            if vk in pending_vars:
+                raw_vf = pending_vars[vk]
+                if isinstance(raw_vf, (int, float)):
+                    var_freq = float(raw_vf) * (1e9 if vk == "freq_ghz" else f_scale)
+                    break
+        var_pin: float | None = None
+        for pk in ("pin_dbm", "pin", "pavs_dbm", "drive_dbm"):
+            if pk in pending_vars and isinstance(pending_vars[pk], (int, float)):
+                var_pin = float(pending_vars[pk])
+                break
+
+        if xs_pairs:
+            n_ports = max(max(r, c) for r, c in xs_pairs) + 1
+        elif xs_ri:
+            n_ports = max(max(r, c) for r, c, _ in xs_ri) + 1
+        else:
+            # Skip non-X-parameter MDIF metadata blocks (e.g. DC/bias tables)
+            return
+
+        for row in block_rows:
+            if harm_off is not None and harm_off < len(row) and int(round(row[harm_off])) != 1:
+                continue
+            if freq_off is not None and freq_off < len(row):
+                f_hz = row[freq_off] * local_f_scale
+            elif var_freq is not None:
+                f_hz = var_freq
+            else:
+                raise ValueError(
+                    f"MDIF .xnp block {block_name!r} missing frequency column or VAR freq."
+                )
+            x_s = [
+                [
+                    _pair_to_complex(row[xs_pairs[(r, c)][0]], row[xs_pairs[(r, c)][1]], data_fmt)
+                    if (r, c) in xs_pairs
+                    else complex(
+                        row[xs_ri[(r, c, "re")]] if (r, c, "re") in xs_ri else 0.0,
+                        row[xs_ri[(r, c, "im")]] if (r, c, "im") in xs_ri else 0.0,
+                    )
+                    for c in range(n_ports)
+                ]
+                for r in range(n_ports)
+            ]
+            x_t: list[list[complex]] | None = None
+            if xt_pairs or xt_ri:
+                x_t = [
+                    [
+                        _pair_to_complex(
+                            row[xt_pairs[(r, c)][0]], row[xt_pairs[(r, c)][1]], data_fmt
+                        )
+                        if (r, c) in xt_pairs
+                        else complex(
+                            row[xt_ri[(r, c, "re")]] if (r, c, "re") in xt_ri else 0.0,
+                            row[xt_ri[(r, c, "im")]] if (r, c, "im") in xt_ri else 0.0,
+                        )
+                        for c in range(n_ports)
+                    ]
+                    for r in range(n_ports)
+                ]
+            pin_val = (
+                row[pin_off] if (pin_off is not None and pin_off < len(row)) else var_pin
+            )
+            rec: dict[str, Any] = {
+                "freq_hz": f_hz,
+                "pin_dbm": pin_val,
+                "x_s": x_s,
+                "x_t": x_t,
+            }
+            for opt_k, off in opt_offs.items():
+                if off < len(row):
+                    rec[opt_k] = row[off]
+            points.append(rec)
+
+    for lineno, raw_line in enumerate(text.splitlines(), start=1):
+        line = raw_line.split("!", 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith("#"):
+            toks = line[1:].upper().split()
+            i = 0
+            while i < len(toks):
+                tok = toks[i]
+                if tok in _FREQ_SCALES:
+                    f_scale = _FREQ_SCALES[tok]
+                elif tok in ("RI", "MA", "DB"):
+                    data_fmt = tok
+                elif tok == "R" and i + 1 < len(toks):
+                    z0_val = _parse_float(toks[i + 1], f"line {lineno} R")
+                    i += 1
+                i += 1
+            continue
+        m_var = _MDIF_VAR_RE.match(line)
+        if m_var:
+            vname = _norm_key(m_var.group(1))
+            vkind = (m_var.group(2) or "real").lower()
+            vraw = m_var.group(3).strip()
+            if vkind == "string":
+                pending_vars[vname] = vraw.strip('"')
+            elif vkind in ("int", "integer"):
+                pending_vars[vname] = int(float(vraw))
+            else:
+                try:
+                    pending_vars[vname] = float(vraw)
+                except ValueError:
+                    pending_vars[vname] = vraw
+            continue
+        up = line.upper()
+        if up.startswith("BEGIN"):
+            in_block = True
+            block_name = line.split(None, 1)[1].strip() if len(line.split()) > 1 else "XDATA"
+            header_cols = []
+            block_rows = []
+            continue
+        if up == "END" or up.startswith("END "):
+            if in_block:
+                _flush_block()
+                in_block = False
+                pending_vars = {}
+            continue
+        if in_block:
+            if line.startswith("%"):
+                header_cols = line[1:].replace(",", " ").replace("\t", " ").split()
+                # Rejoin tokens like S[1,1](complex) if split at comma inside brackets
+                merged: list[str] = []
+                for tok in header_cols:
+                    if merged and "[" in merged[-1] and "]" not in merged[-1]:
+                        merged[-1] = merged[-1] + "," + tok
+                    else:
+                        merged.append(tok)
+                header_cols = merged
+                continue
+            vals_raw = line.replace(",", " ").replace("\t", " ").split()
+            try:
+                block_rows.append([_parse_float(v, f"line {lineno}") for v in vals_raw])
+            except ValueError:
+                continue
+
+    if in_block and block_rows:
+        _flush_block()
+    if not points:
+        raise ValueError(f"MDIF .xnp file contains no X-parameter data points: {src}")
+    return {
+        "format": "xnp_mdif",
+        "source_path": str(src),
+        "z0_ohm": z0_val,
+        "points": points,
+    }
 
 
 def _finite_or_none(val: float | None, digits: int = 8) -> float | None:
@@ -207,6 +489,10 @@ def parse_xnp_file(path: str | Path) -> dict[str, Any]:
             return _parse_phd_x_parameters_doc(doc, src, z0)
 
         raise ValueError("JSON .xnp must contain a non-empty 'points' array.")
+
+    # Detect Keysight MDIF .xnp format (VAR / BEGIN / END blocks).
+    if re.search(r"^\s*(?:VAR\s+|BEGIN\s+)", text, flags=re.IGNORECASE | re.MULTILINE):
+        return _parse_mdif_xnp_text(text, src)
 
     # Text tabular .xnp parser with optional # <UNIT> ... R <Z0> line.
     f_scale = 1.0

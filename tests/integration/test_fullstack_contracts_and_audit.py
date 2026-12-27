@@ -8,7 +8,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from rfauto_contract.bounds.coax_te11 import compute_coax_z0_ohm
+from rfauto_contract.bounds.analytical_bounds import compute_coax_z0_ohm
 from rfauto_contract.bounds.registry import create_default_bound_registry
 from rfauto_contract.core.enums import CheckStatus
 from rfauto_contract.core.models import ContractSpec

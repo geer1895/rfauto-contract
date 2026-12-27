@@ -133,7 +133,7 @@ def run_referee_self_test() -> dict[str, Any]:
         }
     )
 
-    # 6. Clean causal RC lowpass line MUST PASS causality (or abstain cleanly if narrow)
+    # 6. Clean causal RC lowpass line MUST strictly PASS causality
     f_c = np.linspace(0.05e9, 20e9, 101)
     w_c = 2 * math.pi * f_c
     tau_rc = 25e-12
@@ -144,7 +144,7 @@ def run_referee_self_test() -> dict[str, Any]:
     s_rc[:, 0, 0] = 1.0 - h_rc
     s_rc[:, 1, 1] = 1.0 - h_rc
     r_rc = check_causality(NetworkData(freq_hz=f_c, s=s_rc, z0=z0), mode="warn", is_passive=True)
-    rc_ok = r_rc.status in (CheckStatus.PASS, CheckStatus.OUT_OF_SCOPE)
+    rc_ok = r_rc.status == CheckStatus.PASS
     controls.append(
         {
             "id": "clean_causal_rc",

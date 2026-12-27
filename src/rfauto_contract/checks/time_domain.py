@@ -12,9 +12,9 @@ import numpy.typing as npt
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, NetworkData
 
-TdrMethod = Literal["auto", "hermitian_irfft", "causal_deconv_tdr"]
+TdrMethod = Literal["auto", "hermitian_irfft", "causal_windowed_tdr", "causal_deconv_tdr"]
 
-
+_MAX_TDR_GRID_POINTS = 8192
 _C0_M_PER_S = 299_792_458.0
 
 
@@ -32,6 +32,8 @@ class TdrProfile:
     precursor_energy_ratio: float
     est_delay_s: float
     method_used: str = "hermitian_irfft"
+    clamped_from_freqs: int | None = None
+    warning: str | None = None
 
 
 def localize_tdr_fault(
@@ -160,14 +162,29 @@ def compute_tdr_profiles_batch(
     f_max = float(freqs[-1])
     if method == "auto":
         eff_method = (
-            "causal_deconv_tdr"
+            "causal_windowed_tdr"
             if f_min > 0.0 and (f_min / max(f_max, 1.0)) > 0.02
             else "hermitian_irfft"
         )
+    elif method == "causal_deconv_tdr":
+        # Deprecated alias kept for backward compatibility: performs causal DC
+        # extrapolation + Blackman-Harris windowed zero-padded IRFFT, NOT inverse-filter
+        # deconvolution.
+        eff_method = "causal_windowed_tdr"
     else:
         eff_method = method
 
-    n_u = min(max(net.n_freqs, 64), 1024)
+    clamped_from_freqs: int | None = None
+    tdr_warning: str | None = None
+    if net.n_freqs > _MAX_TDR_GRID_POINTS:
+        n_u = _MAX_TDR_GRID_POINTS
+        clamped_from_freqs = int(net.n_freqs)
+        tdr_warning = (
+            f"Input sweep ({net.n_freqs} points) resampled to {_MAX_TDR_GRID_POINTS} uniform "
+            "points for TDR IRFFT; inspect high-delay aliasing if time window is tight."
+        )
+    else:
+        n_u = max(net.n_freqs, 64)
     f_u = np.linspace(0.0, f_max, n_u)
     df = float(f_u[1] - f_u[0])
     n_p = len(port_list)
@@ -186,7 +203,7 @@ def compute_tdr_profiles_batch(
                 slope = float(
                     np.median(np.diff(ph_lo) / np.maximum(np.diff(f_lo_seg), 1.0))
                 )
-                if eff_method == "causal_deconv_tdr":
+                if eff_method in ("causal_windowed_tdr", "causal_deconv_tdr"):
                     mag_seg = np.abs(s_pp[: f_lo_seg.size])
                     dmag_df = float(
                         np.median(np.diff(mag_seg) / np.maximum(np.diff(f_lo_seg), 1.0))
@@ -216,7 +233,7 @@ def compute_tdr_profiles_batch(
         s_im[0] = 0.0
         s_u[idx_k] = s_re + 1j * s_im
 
-    if eff_method == "causal_deconv_tdr":
+    if eff_method in ("causal_windowed_tdr", "causal_deconv_tdr"):
         win = _blackman_harris_half_window(n_u)
     else:
         win = np.kaiser(2 * n_u - 1, 6.0)[n_u - 1 :]
@@ -280,6 +297,8 @@ def compute_tdr_profiles_batch(
                 precursor_energy_ratio=float(prec_e / total_e),
                 est_delay_s=est_delay,
                 method_used=eff_method,
+                clamped_from_freqs=clamped_from_freqs,
+                warning=tdr_warning,
             )
         )
     return profiles
@@ -351,10 +370,13 @@ def check_tdr_profile(
     status = CheckStatus.WARN if issues else CheckStatus.PASS
     margin = max_precursor_ratio - prof.precursor_energy_ratio
     prov = (
-        "Artifact-resistant non-DC Blackman-Harris TDR step response."
-        if prof.method_used == "causal_deconv_tdr"
+        "Causal low-frequency extrapolation + Blackman-Harris windowed zero-padded IRFFT TDR "
+        "(NOT inverse-filter deconvolution)."
+        if prof.method_used in ("causal_windowed_tdr", "causal_deconv_tdr")
         else "Windowed Hermitian IRFFT TDR step response (Kaiser beta=6)."
     )
+    if prof.warning:
+        issues.append(prof.warning)
     dist_note = (
         f" (~{loc['distance_mm']} mm at eps_eff={eps_eff:g}, {loc['polarity']})"
         if loc["distance_mm"] is not None
@@ -386,6 +408,9 @@ def check_tdr_profile(
             "precursor_energy_ratio": prof.precursor_energy_ratio,
             "est_delay_ps": prof.est_delay_s * 1e12,
             "method_used": prof.method_used,
+            "clamped_from_freqs": prof.clamped_from_freqs,
+            "warning": prof.warning,
+            "is_inverse_deconvolution": False,
             "fault_localization": loc,
         },
     )

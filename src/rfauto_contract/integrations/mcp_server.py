@@ -433,7 +433,7 @@ def rf_audit_fixture(
 
 def rf_resource_bounds_catalog() -> str:
     """Return JSON catalog of all 40 RF-Bounds rules (30 core_rf + 10 rf_system) and presets."""
-    from rfauto_contract.bounds.sympy_audit import BOUNDS_AUDIT_BY_RULE_ID
+    from rfauto_contract.bounds.catalog_meta import BOUNDS_AUDIT_BY_RULE_ID
 
     summary = RuleCatalogService().summary()
     enriched: list[dict[str, Any]] = []
@@ -704,7 +704,7 @@ def create_mcp_server() -> Any:
             "Optional MCP dependency is not installed. "
             'Install it with: pip install -e ".[mcp]" '
             "(or from GitHub Release / "
-            "git+https://github.com/geer1895/rfauto-contract.git@v1.4.4#egg=rfauto-contract[mcp])"
+            "git+https://github.com/geer1895/rfauto-contract.git@v1.5.0#egg=rfauto-contract[mcp])"
         ) from exc
 
     server = FastMCP("rfauto-contract")
