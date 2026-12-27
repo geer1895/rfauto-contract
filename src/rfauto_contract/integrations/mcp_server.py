@@ -590,8 +590,14 @@ def rf_audit_filter(
     except (TouchstoneLoadError, ValueError, FileNotFoundError) as exc:
         return {"error": str(exc), "exit_code": 3, "is_error": True}
     out = res.model_dump(mode="json")
-    out["exit_code"] = 1 if res.status == CheckStatus.FAIL else 0
-    out["is_error"] = res.status == CheckStatus.FAIL
+    out["exit_code"] = (
+        2
+        if res.status == CheckStatus.FAIL and res.tier.value == "HARD_VIOLATION"
+        else 1
+        if res.status == CheckStatus.FAIL
+        else 0
+    )
+    out["is_error"] = out["exit_code"] != 0
     json.dumps(out, allow_nan=False)
     return out
 
@@ -641,8 +647,9 @@ def rf_plan_spurious(
 
 
 def rf_audit_cam_signoff(
-    manifest_json: str | dict[str, Any],
+    manifest_json: str | dict[str, Any] | None = None,
     *,
+    cam_equiv_json: str | dict[str, Any] | list[str | dict[str, Any]] | None = None,
     ipc356_path: str | None = None,
     cad_snp_path: str | None = None,
     cam_snp_path: str | None = None,
@@ -653,17 +660,33 @@ def rf_audit_cam_signoff(
     from rfauto_contract.checks.cam_signoff import CamSignoffManifest, evaluate_cam_signoff
 
     try:
-        raw_doc: Any = (
-            json.loads(manifest_json) if isinstance(manifest_json, str) else manifest_json
-        )
+        if manifest_json is None and cam_equiv_json is None:
+            raise ValueError("Provide manifest_json or cam_equiv_json.")
+        if manifest_json is None:
+            raw_doc: Any = {}
+        else:
+            raw_doc = (
+                json.loads(manifest_json) if isinstance(manifest_json, str) else manifest_json
+            )
         if not isinstance(raw_doc, dict):
             raise ValueError("manifest_json must decode to a JSON object.")
+
+        eq_docs: list[dict[str, Any]] = []
+        if cam_equiv_json is not None:
+            items = cam_equiv_json if isinstance(cam_equiv_json, list) else [cam_equiv_json]
+            for item in items:
+                dec: Any = json.loads(item) if isinstance(item, str) else item
+                if not isinstance(dec, dict):
+                    raise ValueError("cam_equiv_json entries must decode to JSON objects.")
+                eq_docs.append(dec)
+
         parsed = CamSignoffManifest.model_validate(raw_doc)
         out = evaluate_cam_signoff(
             parsed,
             ipc356_path=ipc356_path,
             cad_snp_path=cad_snp_path,
             cam_snp_path=cam_snp_path,
+            cam_equiv_docs=eq_docs or None,
         )
     except (ValidationError, json.JSONDecodeError, OSError, ValueError) as exc:
         return {"error": str(exc), "exit_code": 3, "is_error": True}
@@ -681,7 +704,7 @@ def create_mcp_server() -> Any:
             "Optional MCP dependency is not installed. "
             'Install it with: pip install -e ".[mcp]" '
             "(or from GitHub Release / "
-            "git+https://github.com/geer1895/rfauto-contract.git@v1.4.3#egg=rfauto-contract[mcp])"
+            "git+https://github.com/geer1895/rfauto-contract.git@v1.4.4#egg=rfauto-contract[mcp])"
         ) from exc
 
     server = FastMCP("rfauto-contract")

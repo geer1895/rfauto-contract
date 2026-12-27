@@ -1942,7 +1942,11 @@ def emit_stage_contracts(result: LinkBudgetResult, out_dir: str | Path) -> list[
         validated = ContractSpec.model_validate(doc)
         out_path = dest / f"{row.index:02d}_{_slugify(row.name)}.yaml"
         out_path.write_text(
-            yaml.safe_dump(validated.model_dump(mode="json", exclude_none=True), sort_keys=False),
+            yaml.safe_dump(
+                validated.model_dump(mode="json", exclude_none=True),
+                sort_keys=False,
+                allow_unicode=True,
+            ),
             encoding="utf-8",
         )
         written.append(out_path)

@@ -112,49 +112,101 @@ def parse_xnp_file(path: str | Path) -> dict[str, Any]:
             raise ValueError("JSON .xnp root must be an object.")
         z0 = _parse_float(doc.get("z0_ohm", 50.0), "z0_ohm")
         raw_pts = doc.get("points")
-        if not isinstance(raw_pts, list) or not raw_pts:
-            raise ValueError("JSON .xnp must contain a non-empty 'points' array.")
-        points: list[dict[str, Any]] = []
-        for idx, pt in enumerate(raw_pts):
-            if not isinstance(pt, dict):
-                raise ValueError(f".xnp point {idx} must be an object.")
-            if "freq_hz" in pt:
-                f_hz = _parse_float(pt["freq_hz"], f"points[{idx}].freq_hz")
-            elif "freq_ghz" in pt:
-                f_hz = _parse_float(pt["freq_ghz"], f"points[{idx}].freq_ghz") * 1e9
-            else:
-                raise ValueError(f".xnp point {idx} missing freq_hz / freq_ghz.")
-            pin_dbm = (
-                _parse_float(pt["pin_dbm"], f"points[{idx}].pin_dbm")
-                if pt.get("pin_dbm") is not None
-                else None
+        if isinstance(raw_pts, list) and raw_pts:
+            points: list[dict[str, Any]] = []
+            for idx, pt in enumerate(raw_pts):
+                if not isinstance(pt, dict):
+                    raise ValueError(f".xnp point {idx} must be an object.")
+                if "freq_hz" in pt:
+                    f_hz = _parse_float(pt["freq_hz"], f"points[{idx}].freq_hz")
+                elif "freq_ghz" in pt:
+                    f_hz = _parse_float(pt["freq_ghz"], f"points[{idx}].freq_ghz") * 1e9
+                else:
+                    raise ValueError(f".xnp point {idx} missing freq_hz / freq_ghz.")
+                pin_dbm = (
+                    _parse_float(pt["pin_dbm"], f"points[{idx}].pin_dbm")
+                    if pt.get("pin_dbm") is not None
+                    else None
+                )
+                if "x_s" in pt:
+                    x_s = _parse_matrix(pt["x_s"], f"points[{idx}].x_s")
+                elif "x_s_re" in pt:
+                    xs_re = np.asarray(pt["x_s_re"], dtype=np.float64)
+                    xs_im = np.asarray(pt.get("x_s_im", np.zeros_like(xs_re)), dtype=np.float64)
+                    if (
+                        xs_re.shape != xs_im.shape
+                        or xs_re.ndim != 2
+                        or xs_re.shape[0] != xs_re.shape[1]
+                    ):
+                        raise ValueError(
+                            f".xnp point {idx} x_s_re/x_s_im must be square 2D arrays."
+                        )
+                    x_s = [
+                        [
+                            complex(float(xs_re[r, c]), float(xs_im[r, c]))
+                            for c in range(xs_re.shape[1])
+                        ]
+                        for r in range(xs_re.shape[0])
+                    ]
+                else:
+                    raise ValueError(f".xnp point {idx} missing 'x_s' matrix.")
+                if pt.get("x_t") is not None:
+                    x_t: list[list[complex]] | None = _parse_matrix(pt["x_t"], f"points[{idx}].x_t")
+                elif pt.get("x_t_re") is not None:
+                    xt_re = np.asarray(pt["x_t_re"], dtype=np.float64)
+                    xt_im = np.asarray(pt.get("x_t_im", np.zeros_like(xt_re)), dtype=np.float64)
+                    if (
+                        xt_re.shape != xt_im.shape
+                        or xt_re.ndim != 2
+                        or xt_re.shape[0] != xt_re.shape[1]
+                    ):
+                        raise ValueError(
+                            f".xnp point {idx} x_t_re/x_t_im must be square 2D arrays."
+                        )
+                    x_t = [
+                        [
+                            complex(float(xt_re[r, c]), float(xt_im[r, c]))
+                            for c in range(xt_re.shape[1])
+                        ]
+                        for r in range(xt_re.shape[0])
+                    ]
+                else:
+                    x_t = None
+                if x_t is not None and len(x_t) != len(x_s):
+                    raise ValueError(f".xnp point {idx} x_t shape must match x_s shape.")
+                rec: dict[str, Any] = {
+                    "freq_hz": f_hz,
+                    "pin_dbm": pin_dbm,
+                    "x_s": x_s,
+                    "x_t": x_t,
+                }
+                for opt_k in (
+                    "pout_dbm",
+                    "pdc_w",
+                    "pdiss_w",
+                    "pae_pct",
+                    "drain_eff_pct",
+                    "imd3_dbc",
+                ):
+                    if pt.get(opt_k) is not None:
+                        rec[opt_k] = _parse_float(pt[opt_k], f"points[{idx}].{opt_k}")
+                points.append(rec)
+            fmt_tag = (
+                "phd_x_parameters"
+                if doc.get("model_kind") == "phd_x_parameters"
+                else "xnp_json"
             )
-            if "x_s" not in pt:
-                raise ValueError(f".xnp point {idx} missing 'x_s' matrix.")
-            x_s = _parse_matrix(pt["x_s"], f"points[{idx}].x_s")
-            x_t = (
-                _parse_matrix(pt["x_t"], f"points[{idx}].x_t")
-                if pt.get("x_t") is not None
-                else None
-            )
-            if x_t is not None and len(x_t) != len(x_s):
-                raise ValueError(f".xnp point {idx} x_t shape must match x_s shape.")
-            rec: dict[str, Any] = {
-                "freq_hz": f_hz,
-                "pin_dbm": pin_dbm,
-                "x_s": x_s,
-                "x_t": x_t,
+            return {
+                "format": fmt_tag,
+                "source_path": str(src),
+                "z0_ohm": z0,
+                "points": points,
             }
-            for opt_k in ("pout_dbm", "pdc_w", "pdiss_w", "pae_pct", "drain_eff_pct", "imd3_dbc"):
-                if pt.get(opt_k) is not None:
-                    rec[opt_k] = _parse_float(pt[opt_k], f"points[{idx}].{opt_k}")
-            points.append(rec)
-        return {
-            "format": "xnp_json",
-            "source_path": str(src),
-            "z0_ohm": z0,
-            "points": points,
-        }
+
+        if doc.get("model_kind") == "phd_x_parameters" or "x_s_re" in doc:
+            return _parse_phd_x_parameters_doc(doc, src, z0)
+
+        raise ValueError("JSON .xnp must contain a non-empty 'points' array.")
 
     # Text tabular .xnp parser with optional # <UNIT> ... R <Z0> line.
     f_scale = 1.0
@@ -268,6 +320,108 @@ def parse_xnp_file(path: str | Path) -> dict[str, Any]:
         "format": "xnp_text",
         "source_path": str(src),
         "z0_ohm": z0_val,
+        "points": points,
+    }
+
+
+def _parse_phd_x_parameters_doc(doc: dict[str, Any], src: Path, z0: float) -> dict[str, Any]:
+    """Parse ``rfauto-helm`` ``model_kind == 'phd_x_parameters'`` 4D X_S/X_T JSON arrays."""
+    if "x_s_re" not in doc:
+        raise ValueError("phd_x_parameters JSON missing required 'x_s_re' array.")
+    xs_re = np.asarray(doc["x_s_re"], dtype=np.float64)
+    xs_im = np.asarray(doc.get("x_s_im", np.zeros_like(xs_re)), dtype=np.float64)
+    if xs_re.shape != xs_im.shape:
+        raise ValueError(
+            f"phd_x_parameters x_s_re shape {xs_re.shape} != x_s_im shape {xs_im.shape}."
+        )
+    xs_c = xs_re + 1j * xs_im
+
+    xt_c: np.ndarray | None = None
+    if doc.get("x_t_re") is not None:
+        xt_re = np.asarray(doc["x_t_re"], dtype=np.float64)
+        xt_im = np.asarray(doc.get("x_t_im", np.zeros_like(xt_re)), dtype=np.float64)
+        if xt_re.shape != xt_im.shape or xt_re.shape != xs_re.shape:
+            raise ValueError("phd_x_parameters x_t_re/x_t_im shapes must match x_s_re.")
+        xt_c = xt_re + 1j * xt_im
+
+    n_ports_hint = doc.get("n_ports")
+    n_ports_int = int(n_ports_hint) if isinstance(n_ports_hint, (int, float)) else None
+
+    if "f0_hz" in doc and doc["f0_hz"] is not None:
+        freqs = [_parse_float(doc["f0_hz"], "f0_hz")]
+    elif "freq_hz" in doc and doc["freq_hz"] is not None:
+        freqs = [_parse_float(doc["freq_hz"], "freq_hz")]
+    elif "f0_ghz" in doc and doc["f0_ghz"] is not None:
+        freqs = [_parse_float(doc["f0_ghz"], "f0_ghz") * 1e9]
+    elif isinstance(doc.get("freqs_hz"), list) and doc["freqs_hz"]:
+        freqs = [_parse_float(v, f"freqs_hz[{i}]") for i, v in enumerate(doc["freqs_hz"])]
+    else:
+        raise ValueError("phd_x_parameters JSON missing f0_hz / freq_hz / freqs_hz.")
+
+    def _to_2d_list(mat: np.ndarray) -> list[list[complex]]:
+        return [
+            [complex(mat[r, c]) for c in range(mat.shape[1])]
+            for r in range(mat.shape[0])
+        ]
+
+    xs_mats: list[np.ndarray]
+    xt_mats: list[np.ndarray | None]
+    if xs_c.ndim == 2 and xs_c.shape[0] == xs_c.shape[1]:
+        xs_mats = [xs_c]
+        xt_mats = [xt_c] if xt_c is not None else [None]
+    elif xs_c.ndim == 4:
+        n1, _n2, n3, n4 = xs_c.shape
+        if (n_ports_int is not None and (n1, n3) == (n_ports_int, n_ports_int)) or (
+            n_ports_int is None and n1 == n3 and n3 != n4
+        ):
+            # (n_ports, n_harm, n_ports, n_harm) -> fundamental harmonic index 0
+            xs_mats = [xs_c[:, 0, :, 0]]
+            xt_mats = [xt_c[:, 0, :, 0]] if xt_c is not None else [None]
+        elif (n_ports_int is not None and (n3, n4) == (n_ports_int, n_ports_int)) or (
+            n3 == n4
+        ):
+            # (n_pts_or_ports, n_harm, n_ports, n_ports)
+            if len(freqs) > 1 and n1 == len(freqs):
+                xs_mats = [xs_c[i, 0, :, :] for i in range(n1)]
+                xt_mats = (
+                    [xt_c[i, 0, :, :] for i in range(n1)]
+                    if xt_c is not None
+                    else [None] * n1
+                )
+            else:
+                xs_mats = [xs_c[0, 0, :, :]]
+                xt_mats = [xt_c[0, 0, :, :]] if xt_c is not None else [None]
+        else:
+            raise ValueError(f"Unsupported 4D phd_x_parameters shape: {xs_c.shape}")
+    else:
+        raise ValueError(f"Unsupported phd_x_parameters x_s_re shape: {xs_c.shape}")
+
+    raw_pin = doc.get("pin_dbm")
+    points: list[dict[str, Any]] = []
+    for idx, x_s_mat in enumerate(xs_mats):
+        f_hz = freqs[idx] if idx < len(freqs) else freqs[0]
+        if isinstance(raw_pin, list):
+            pin_val = _parse_float(raw_pin[idx], f"pin_dbm[{idx}]") if idx < len(raw_pin) else None
+        elif raw_pin is not None:
+            pin_val = _parse_float(raw_pin, "pin_dbm")
+        else:
+            pin_val = None
+        x_t_mat = xt_mats[idx]
+        rec: dict[str, Any] = {
+            "freq_hz": f_hz,
+            "pin_dbm": pin_val,
+            "x_s": _to_2d_list(x_s_mat),
+            "x_t": _to_2d_list(x_t_mat) if x_t_mat is not None else None,
+        }
+        for opt_k in ("pout_dbm", "pdc_w", "pdiss_w", "pae_pct", "drain_eff_pct", "imd3_dbc"):
+            if doc.get(opt_k) is not None and not isinstance(doc[opt_k], (list, dict)):
+                rec[opt_k] = _parse_float(doc[opt_k], opt_k)
+        points.append(rec)
+
+    return {
+        "format": "phd_x_parameters",
+        "source_path": str(src),
+        "z0_ohm": z0,
         "points": points,
     }
 
@@ -430,6 +584,8 @@ def parse_load_pull_file(path: str | Path, *, z0_ohm: float = 50.0) -> dict[str,
             raw_states = doc
             local_z0 = z0_ohm
         elif isinstance(doc, dict):
+            if isinstance(doc.get("load_pull_receipt"), dict):
+                doc = doc["load_pull_receipt"]
             local_z0 = _parse_float(doc.get("z0_ohm", z0_ohm), "z0_ohm")
             states_val = doc.get("states")
             if not isinstance(states_val, list):
@@ -909,7 +1065,11 @@ def audit_large_signal_file(
             doc = json.loads(read_text_auto(src, errors="replace"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise ValueError(f"Invalid JSON in {src}: {exc}") from exc
-        if isinstance(doc, dict) and "points" in doc and "states" not in doc:
+        if isinstance(doc, dict) and (
+            doc.get("model_kind") == "phd_x_parameters"
+            or "x_s_re" in doc
+            or ("points" in doc and "states" not in doc and "load_pull_receipt" not in doc)
+        ):
             parsed = parse_xnp_file(src)
             return _audit_xnp(
                 parsed,

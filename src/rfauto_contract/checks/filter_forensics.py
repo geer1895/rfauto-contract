@@ -67,32 +67,73 @@ def _aaa_zeros(
 def _detect_passband(
     freqs: npt.NDArray[np.float64],
     s21: npt.NDArray[np.complex128],
+    s11: npt.NDArray[np.complex128] | None = None,
     *,
     f0_hz: float | None = None,
     bw_hz: float | None = None,
-) -> tuple[float, float, float, float, npt.NDArray[np.bool_]]:
-    """Return (f0, bw, f_lo, f_hi, passband_mask) using explicit spec or -3 dB window."""
-    if f0_hz is not None and bw_hz is not None and bw_hz > 0.0:
-        f_lo = f0_hz - 0.5 * bw_hz
-        f_hi = f0_hz + 0.5 * bw_hz
-        mask = (freqs >= f_lo) & (freqs <= f_hi)
-        return float(f0_hz), float(bw_hz), float(f_lo), float(f_hi), mask
+    passband_rl_gate_db: float = 8.0,
+) -> tuple[float, float, float, float, npt.NDArray[np.bool_], str, float]:
+    """Return (f0, bw, f_lo, f_hi, pb_mask, mode, bw_3db_hz).
+
+    In auto mode, scans contiguously left/right from peak S21 along the -3 dB main lobe
+    (avoiding bridging harmonic passbands). Inside that lobe, trims to the outer span
+    where RL >= passband_rl_gate_db when >= 2 matched points exist ("auto_rl_window"),
+    preserving any mid-band RL < gate hump so the T-10 gate still abstains honestly.
+    """
+    if (f0_hz is None) != (bw_hz is None):
+        raise ValueError("Specify both f0_hz and bw_hz, or omit both.")
+    if bw_hz is not None and (not math.isfinite(bw_hz) or bw_hz <= 0.0):
+        raise ValueError(f"bw_hz must be finite and > 0, got {bw_hz!r}.")
+    if f0_hz is not None and (not math.isfinite(f0_hz) or f0_hz <= 0.0):
+        raise ValueError(f"f0_hz must be finite and > 0, got {f0_hz!r}.")
 
     s21_db = 20.0 * np.log10(np.maximum(np.abs(s21), 1e-15))
     peak_idx = int(np.argmax(s21_db))
-    peak_db = float(s21_db[peak_idx])
-    thresh = peak_db - 3.0
-    above = np.where(s21_db >= thresh)[0]
-    if above.size >= 2:
-        f_lo = float(freqs[above[0]])
-        f_hi = float(freqs[above[-1]])
+    thresh = float(s21_db[peak_idx]) - 3.0
+    lo_idx = peak_idx
+    while lo_idx > 0 and float(s21_db[lo_idx - 1]) >= thresh:
+        lo_idx -= 1
+    hi_idx = peak_idx
+    while hi_idx + 1 < freqs.size and float(s21_db[hi_idx + 1]) >= thresh:
+        hi_idx += 1
+    if hi_idx > lo_idx:
+        f3_lo = float(freqs[lo_idx])
+        f3_hi = float(freqs[hi_idx])
     else:
-        f_lo = float(freqs[0])
-        f_hi = float(freqs[-1])
+        f3_lo = float(freqs[0])
+        f3_hi = float(freqs[-1])
+    bw_3db_hz = max(f3_hi - f3_lo, 1.0)
+
+    if f0_hz is not None and bw_hz is not None:
+        f_lo = f0_hz - 0.5 * bw_hz
+        f_hi = f0_hz + 0.5 * bw_hz
+        mask = (freqs >= f_lo) & (freqs <= f_hi)
+        return (
+            float(f0_hz),
+            float(bw_hz),
+            float(f_lo),
+            float(f_hi),
+            mask,
+            "explicit",
+            float(bw_3db_hz),
+        )
+
+    mode = "auto_3db_fallback"
+    f_lo, f_hi = f3_lo, f3_hi
+    if s11 is not None and hi_idx > lo_idx:
+        lobe_freqs = freqs[lo_idx : hi_idx + 1]
+        lobe_s11_db = 20.0 * np.log10(np.maximum(np.abs(s11[lo_idx : hi_idx + 1]), 1e-15))
+        rl_db = -lobe_s11_db
+        matched = np.where(rl_db >= passband_rl_gate_db)[0]
+        if matched.size >= 2 and float(lobe_freqs[matched[-1]]) > float(lobe_freqs[matched[0]]):
+            f_lo = float(lobe_freqs[matched[0]])
+            f_hi = float(lobe_freqs[matched[-1]])
+            mode = "auto_rl_window"
+
     bw_est = max(f_hi - f_lo, 1.0)
     f0_est = math.sqrt(max(f_lo * f_hi, 1.0)) if f_lo > 0.0 else 0.5 * (f_lo + f_hi)
     mask = (freqs >= f_lo) & (freqs <= f_hi)
-    return float(f0_est), float(bw_est), f_lo, f_hi, mask
+    return float(f0_est), float(bw_est), f_lo, f_hi, mask, mode, float(bw_3db_hz)
 
 
 def _try_transversal_from_immittance(
@@ -299,7 +340,95 @@ def _extract_cameron_transversal(
     )
     if res_z["extracted"]:
         return res_z
+    rmse_y = res_y.get("fit_rel_rmse")
+    rmse_z = res_z.get("fit_rel_rmse")
+    if isinstance(rmse_y, (int, float)) and isinstance(rmse_z, (int, float)):
+        return res_z if float(rmse_z) < float(rmse_y) else res_y
+    if not isinstance(rmse_y, (int, float)) and isinstance(rmse_z, (int, float)):
+        return res_z
     return res_y
+
+
+def _compute_prototype_diagnostics(
+    freqs: npt.NDArray[np.float64],
+    s21: npt.NDArray[np.complex128],
+    s11: npt.NDArray[np.complex128],
+    pb_mask: npt.NDArray[np.bool_],
+    *,
+    f0: float,
+    bw: float,
+    est_order: int,
+    poles_proto: list[list[float]],
+) -> dict[str, Any]:
+    """Read-only analytical prototype diagnostics (zero nonlinear optimization)."""
+    pb_idx = np.where(pb_mask)[0]
+    s11_mag = np.abs(s11)
+    s21_mag = np.abs(s21)
+
+    refl_zeros_hz: list[float] = []
+    s21_peaks_hz: list[float] = []
+    if pb_idx.size >= 3:
+        for k in range(1, pb_idx.size - 1):
+            i_prev, i_cur, i_next = int(pb_idx[k - 1]), int(pb_idx[k]), int(pb_idx[k + 1])
+            mc = float(s11_mag[i_cur])
+            ml = float(s11_mag[i_prev])
+            mr = float(s11_mag[i_next])
+            if mc <= ml and mc <= mr and (mc < ml or mc < mr):
+                refl_zeros_hz.append(round(float(freqs[i_cur]), 2))
+            pc = float(s21_mag[i_cur])
+            pl = float(s21_mag[i_prev])
+            pr = float(s21_mag[i_next])
+            if pc >= pl and pc >= pr and (pc > pl or pc > pr):
+                s21_peaks_hz.append(round(float(freqs[i_cur]), 2))
+
+    # Group delay across passband (center & edge).
+    qe_estimate: float | None = None
+    gd_center_ns: float | None = None
+    gd_edge_ns: float | None = None
+    if freqs.size >= 3 and pb_idx.size >= 2:
+        phase_rad = np.unwrap(np.angle(s21))
+        omega_rad = 2.0 * np.pi * freqs
+        gd_s = -np.gradient(phase_rad, omega_rad)
+        f_pb = freqs[pb_idx]
+        gd_pb = gd_s[pb_idx]
+        gd_center_s = float(np.interp(f0, f_pb, gd_pb))
+        gd_edge_s = float(0.5 * (gd_pb[0] + gd_pb[-1]))
+        if math.isfinite(gd_center_s):
+            gd_center_ns = round(gd_center_s * 1e9, 4)
+        if math.isfinite(gd_edge_s):
+            gd_edge_ns = round(gd_edge_s * 1e9, 4)
+        if math.isfinite(gd_center_s) and gd_center_s > 0.0 and est_order >= 1:
+            qe_estimate = round((2.0 * math.pi * f0 * gd_center_s) / max(est_order, 1), 4)
+
+    # Inter-resonator coupling coefficient k_m estimate (zero nonlinear optimization).
+    km_estimate: float | None = None
+    km_method: str | None = None
+    fbw = bw / max(f0, 1.0)
+    if len(s21_peaks_hz) >= 2 and s21_peaks_hz[1] > s21_peaks_hz[0]:
+        f1, f2 = s21_peaks_hz[0], s21_peaks_hz[1]
+        km_estimate = round((f2 * f2 - f1 * f1) / max(f2 * f2 + f1 * f1, 1.0), 6)
+        km_method = "s21_peak_splitting"
+    elif len(refl_zeros_hz) >= 2 and refl_zeros_hz[1] > refl_zeros_hz[0]:
+        f1, f2 = refl_zeros_hz[0], refl_zeros_hz[1]
+        km_estimate = round((f2 * f2 - f1 * f1) / max(f2 * f2 + f1 * f1, 1.0), 6)
+        km_method = "reflection_zero_splitting"
+    elif len(poles_proto) >= 2:
+        imags = sorted(float(p[1]) for p in poles_proto)
+        diffs = [imags[i + 1] - imags[i] for i in range(len(imags) - 1) if imags[i + 1] > imags[i]]
+        if diffs:
+            km_estimate = round(fbw * (sum(diffs) / len(diffs)), 6)
+            km_method = "aaa_pole_spacing"
+
+    return {
+        "derived": True,
+        "optimization_used": False,
+        "reflection_zeros_hz": refl_zeros_hz,
+        "qe_estimate": qe_estimate,
+        "km_estimate": km_estimate,
+        "km_method": km_method,
+        "gd_center_ns": gd_center_ns,
+        "gd_edge_ns": gd_edge_ns,
+    }
 
 
 def audit_filter_network(
@@ -367,7 +496,14 @@ def audit_filter_network(
     freqs = ren.freq_hz
     s21 = ren.s[:, 1, 0]
     s11 = ren.s[:, 0, 0]
-    f0, bw, f_lo, f_hi, pb_mask = _detect_passband(freqs, s21, f0_hz=f0_hz, bw_hz=bw_hz)
+    f0, bw, f_lo, f_hi, pb_mask, pb_mode, bw_3db_hz = _detect_passband(
+        freqs,
+        s21,
+        s11,
+        f0_hz=f0_hz,
+        bw_hz=bw_hz,
+        passband_rl_gate_db=passband_rl_gate_db,
+    )
     if not bool(np.any(pb_mask)):
         return CheckResult(
             rule_id=rule_id,
@@ -406,6 +542,8 @@ def audit_filter_network(
             ),
             details={
                 "reason_code": "FILTER_MISMATCHED_RL_LT_8DB",
+                "passband_detection_mode": pb_mode,
+                "bw_3db_hz": round(bw_3db_hz, 2),
                 "f0_hz": round(f0, 2),
                 "bw_hz": round(bw, 2),
                 "fbw": round(fbw, 6),
@@ -490,7 +628,20 @@ def audit_filter_network(
         explicit_order=n_order,
     )
 
+    proto_diag = _compute_prototype_diagnostics(
+        freqs,
+        s21,
+        s11,
+        pb_mask,
+        f0=f0,
+        bw=bw,
+        est_order=est_order,
+        poles_proto=poles_out,
+    )
+
     details: dict[str, Any] = {
+        "passband_detection_mode": pb_mode,
+        "bw_3db_hz": round(bw_3db_hz, 2),
         "f0_hz": round(f0, 2),
         "bw_hz": round(bw, 2),
         "f_low_hz": round(f_lo, 2),
@@ -505,6 +656,7 @@ def audit_filter_network(
         "pruned_froissart_count": pruned_froissart_count,
         "poles_proto": poles_out,
         "transmission_zeros_proto": zeros_out,
+        "prototype_diagnostics": proto_diag,
         "cameron_extracted": bool(cameron["extracted"]),
         "cameron": cameron,
         "coupling_matrix": cameron.get("coupling_matrix"),

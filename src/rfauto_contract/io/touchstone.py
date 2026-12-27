@@ -190,7 +190,7 @@ def load_touchstone(path: str | Path) -> NetworkData:
 
         from rfauto_contract.core.text_io import read_text_auto
 
-        buf = io.StringIO(read_text_auto(file_path))
+        buf = io.StringIO(read_text_auto(file_path, errors="replace"))
         buf.name = str(file_path)
         ntwk = skrf.Network(buf)
     except Exception as exc:

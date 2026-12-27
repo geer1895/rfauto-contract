@@ -1,6 +1,6 @@
 # `rfauto-contract` Technical Guide: Pre-Simulation Physical Bounds, S-Parameter Checks, and PCB Signoff
 
-**Version:** `1.4.3` · **License:** Apache-2.0 · **Stack:** Python 3.11+ (`NumPy`, `SciPy`, `Pydantic v2`; optional `FastMCP` & `SymPy`) · **简体中文:** [TECHNICAL_OVERVIEW_zh.md](TECHNICAL_OVERVIEW_zh.md)
+**Version:** `1.4.4` · **License:** Apache-2.0 · **Stack:** Python 3.11+ (`NumPy`, `SciPy`, `Pydantic v2`; optional `FastMCP` & `SymPy`) · **简体中文:** [TECHNICAL_OVERVIEW_zh.md](TECHNICAL_OVERVIEW_zh.md)
 
 ## What This Tool Solves
 
@@ -19,7 +19,7 @@ Every run returns one of four fixed exit codes (`0 / 1 / 2 / 3`), honestly repor
     <img alt="rfauto-contract overall architecture" src="../assets/contract-architecture-light.svg" width="100%" />
   </picture>
 </p>
-<p align="center"><em>Fig. 1. Overall layout of <code>rfauto-contract</code> (v1.4.3): strict YAML inputs and pre-flight bounds on the left, fast read-only network loaders and physical checks in the middle, and deterministic exit codes, HTML reports, and <code>.rfpack.zip</code> outputs on the right.</em></p>
+<p align="center"><em>Fig. 1. Overall layout of <code>rfauto-contract</code> (v1.4.4): strict YAML inputs and pre-flight bounds on the left, fast read-only network loaders and physical checks in the middle, and deterministic exit codes, HTML reports, and <code>.rfpack.zip</code> outputs on the right.</em></p>
 
 ---
 
@@ -172,6 +172,6 @@ flowchart TD
 
 ## 7. Current Status & Further Reading
 
-- **Status — Feature-Complete (`v1.4.3`, Maintenance Mode)**: The 40 bounds and post-simulation checks cover day-to-day passive, active, phased-array, packaging, large-signal, and pre-fabrication workflows. Rather than growing into an endless formula catalog, future updates are limited to bug fixes and instrument file compatibility.
+- **Status — Feature-Complete (`v1.4.4`, Maintenance Mode)**: The 40 bounds and post-simulation checks cover day-to-day passive, active, phased-array, packaging, large-signal, and pre-fabrication workflows. Rather than growing into an endless formula catalog, future updates are limited to bug fixes and instrument file compatibility.
 - **Scope limits**: `si-pi` `COM/ERL` values are simplified analytical estimates, not full IEEE 802.3 certification simulations. Input files (`.sNp`, `.cti`, `.mdf`, `.xnp`, `.lp`, `.d356`, `.rfpack.zip`) are never altered in place. Zero LLM runtime dependency and zero reverse `import rfauto`.
 - **More docs**: [`FIDELITY.md`](FIDELITY.md) (assumptions & blind spots for B1–B40) · [`MATHEMATICAL_SPEC.md`](MATHEMATICAL_SPEC.md) · [`TUTORIAL.md`](TUTORIAL.md) · [`GITHUB_ACTION.md`](GITHUB_ACTION.md) · [`DOCS_SPEC.md`](DOCS_SPEC.md).

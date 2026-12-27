@@ -227,13 +227,64 @@ def load_rfpack(zip_path: str | Path) -> dict[str, Any]:
         raw_files = manifest.get("files") or {}
         if not isinstance(raw_files, dict):
             raise ValueError("Manifest 'files' field must be an object.")
+        raw_files_sha = manifest.get("files_sha256")
+        if raw_files_sha is not None and not isinstance(raw_files_sha, dict):
+            raise ValueError("Manifest 'files_sha256' field must be an object.")
+        verified_sha_keys: set[str] = set()
         payloads: dict[str, Any] = {}
         for key, rel_member in raw_files.items():
             member = _validate_rel_member_path(str(rel_member))
             if member not in safe_names:
                 raise ValueError(f"Manifest file entry {key!r} ({member!r}) missing from archive.")
-            parsed = json.loads(decode_text_bytes(zf.read(member)))
-            payloads[str(key)] = parsed
+            raw_bytes = zf.read(member)
+            member_sha = hashlib.sha256(raw_bytes).hexdigest()
+            if isinstance(raw_files_sha, dict):
+                sha_key: str | None = None
+                if str(key) in raw_files_sha:
+                    sha_key = str(key)
+                elif member in raw_files_sha:
+                    sha_key = member
+                if sha_key is not None:
+                    expected_fsha = str(raw_files_sha[sha_key]).strip().lower()
+                    if not _HEX64_RE.match(expected_fsha):
+                        raise ValueError(
+                            f"Invalid files_sha256 digest for {sha_key!r}: {expected_fsha!r}"
+                        )
+                    if member_sha != expected_fsha:
+                        raise ValueError(
+                            f"RFPack file SHA-256 mismatch for {key!r} ({member!r}): "
+                            f"expected {expected_fsha}, got {member_sha}."
+                        )
+                    verified_sha_keys.add(sha_key)
+            if member.lower().endswith(".json"):
+                payloads[str(key)] = json.loads(decode_text_bytes(raw_bytes))
+            else:
+                payloads[str(key)] = {
+                    "member": member,
+                    "size_bytes": len(raw_bytes),
+                    "sha256": member_sha,
+                    "is_json": False,
+                }
+        if isinstance(raw_files_sha, dict):
+            for sha_key, raw_exp in raw_files_sha.items():
+                if sha_key in verified_sha_keys:
+                    continue
+                member = _validate_rel_member_path(str(sha_key))
+                if member not in safe_names:
+                    raise ValueError(
+                        f"Manifest files_sha256 entry {sha_key!r} missing from archive."
+                    )
+                expected_fsha = str(raw_exp).strip().lower()
+                if not _HEX64_RE.match(expected_fsha):
+                    raise ValueError(
+                        f"Invalid files_sha256 digest for {sha_key!r}: {expected_fsha!r}"
+                    )
+                member_sha = hashlib.sha256(zf.read(member)).hexdigest()
+                if member_sha != expected_fsha:
+                    raise ValueError(
+                        f"RFPack file SHA-256 mismatch for {member!r}: "
+                        f"expected {expected_fsha}, got {member_sha}."
+                    )
 
     return {
         "manifest": manifest,

@@ -17,6 +17,7 @@ Performs 4 deterministic read-only checks without mutating CAD/CAM/Touchstone in
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -24,7 +25,10 @@ from typing import Any
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from rfauto_contract.checks.arbitration import _build_symmetric_overlap_grid
+from rfauto_contract.checks.arbitration import (
+    _build_symmetric_overlap_grid,
+    _calibrate_port_offsets_and_polarity,
+)
 from rfauto_contract.checks.time_domain import compute_tdr_profiles_batch
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, NetworkData
@@ -35,6 +39,172 @@ from rfauto_contract.io.touchstone import TouchstoneLoadError, load_touchstone
 C0_M_PER_S = 299_792_458.0
 MU0_H_PER_M = 4.0e-7 * math.pi
 SIGMA_CU_S_PER_M = 5.8e7
+
+
+def _parse_strict_int(raw: Any, label: str, *, min_val: int = 0) -> int:
+    if isinstance(raw, bool) or raw is None:
+        raise ValueError(f"Invalid integer for {label}: {raw!r}")
+    if isinstance(raw, float) and not math.isfinite(raw):
+        raise ValueError(f"Non-finite integer for {label}: {raw!r}")
+    try:
+        val = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid integer for {label}: {raw!r}") from exc
+    if isinstance(raw, float) and float(val) != raw:
+        raise ValueError(f"Expected integer for {label}, got {raw!r}")
+    if val < min_val:
+        raise ValueError(f"{label} must be >= {min_val}, got {val}")
+    return val
+
+
+def _parse_strict_float(
+    raw: Any, label: str, *, min_val: float | None = None, gt_zero: bool = False
+) -> float:
+    if isinstance(raw, bool) or raw is None:
+        raise ValueError(f"Invalid float for {label}: {raw!r}")
+    try:
+        val = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid float for {label}: {raw!r}") from exc
+    if not math.isfinite(val):
+        raise ValueError(f"Non-finite float for {label}: {raw!r}")
+    if gt_zero and val <= 0.0:
+        raise ValueError(f"{label} must be > 0, got {val}")
+    if min_val is not None and val < min_val:
+        raise ValueError(f"{label} must be >= {min_val}, got {val}")
+    return val
+
+
+def _helm_cam_equiv_to_fields(doc: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Translate an ``rfauto-helm cam-equiv`` JSON dict into GeometricEquivSpec fields + dc_lvs."""
+    if not isinstance(doc, dict):
+        raise ValueError("helm cam-equiv payload must be a JSON object.")
+
+    inner = doc.get("geometric_equiv_spec")
+    if inner is not None and not isinstance(inner, dict):
+        raise ValueError("geometric_equiv_spec must be a JSON object.")
+    src: dict[str, Any] = inner if isinstance(inner, dict) else doc
+
+    raw_lvs = doc.get("dc_lvs")
+    if raw_lvs is None and inner is not None:
+        raw_lvs = src.get("dc_lvs")
+    dc_lvs: dict[str, Any] | None = raw_lvs if isinstance(raw_lvs, dict) else None
+
+    if "expected_layer_count" in src and "ref_copper_layers" not in src:
+        exp_layers = _parse_strict_int(
+            src["expected_layer_count"], "expected_layer_count", min_val=1
+        )
+    else:
+        raw_ref = src.get("ref_copper_layers")
+        exp_layers = max(1, _parse_strict_int(raw_ref, "ref_copper_layers", min_val=0))
+
+    if "actual_layer_count" in src and "cand_copper_layers" not in src:
+        act_layers = _parse_strict_int(src["actual_layer_count"], "actual_layer_count", min_val=0)
+    else:
+        raw_cand = src.get("cand_copper_layers")
+        act_layers = _parse_strict_int(raw_cand, "cand_copper_layers", min_val=0)
+
+    if "max_hausdorff_um" in doc and "tol_hausdorff_um" in doc and inner is None:
+        hausdorff_um = _parse_strict_float(
+            src.get("max_hausdorff_um", 0.0), "max_hausdorff_um", min_val=0.0
+        )
+        tol_hausdorff_um = _parse_strict_float(
+            src.get("tol_hausdorff_um", 5.0), "tol_hausdorff_um", min_val=0.0
+        )
+    elif "hausdorff_um" in src and "max_hausdorff_um" in src and "tol_hausdorff_um" not in src:
+        hausdorff_um = _parse_strict_float(
+            src.get("hausdorff_um", 0.0), "hausdorff_um", min_val=0.0
+        )
+        tol_hausdorff_um = _parse_strict_float(
+            src.get("max_hausdorff_um", 5.0), "max_hausdorff_um", min_val=0.0
+        )
+    else:
+        hausdorff_um = _parse_strict_float(
+            src.get("max_hausdorff_um", src.get("hausdorff_um", 0.0)),
+            "max_hausdorff_um",
+            min_val=0.0,
+        )
+        tol_hausdorff_um = _parse_strict_float(
+            src.get("tol_hausdorff_um", 5.0),
+            "tol_hausdorff_um",
+            min_val=0.0,
+        )
+
+    if "xor_ratio" in src and "max_xor_ratio" in src and "tol_xor_ratio" not in src:
+        xor_ratio = min(
+            _parse_strict_float(src.get("xor_ratio", 0.0), "xor_ratio", min_val=0.0), 1.0
+        )
+        tol_xor_ratio = min(
+            _parse_strict_float(src.get("max_xor_ratio", 0.005), "max_xor_ratio", min_val=0.0),
+            1.0,
+        )
+    else:
+        xor_ratio = min(
+            _parse_strict_float(
+                src.get("max_xor_ratio", src.get("xor_ratio", 0.0)),
+                "max_xor_ratio",
+                min_val=0.0,
+            ),
+            1.0,
+        )
+        tol_xor_ratio = min(
+            _parse_strict_float(
+                src.get("tol_xor_ratio", 0.005), "tol_xor_ratio", min_val=0.0
+            ),
+            1.0,
+        )
+
+    raw_chir = src.get(
+        "chirality_determinant",
+        src.get("chirality_det", doc.get("chirality_determinant", 1.0)),
+    )
+    chirality_det = _parse_strict_float(raw_chir, "chirality_determinant")
+
+    axis_scales: list[float] = []
+    for sk in ("scale_x", "scale_y", "scale_z"):
+        sv = src.get(sk, doc.get(sk) if inner is not None else None)
+        if sv is not None:
+            axis_scales.append(_parse_strict_float(sv, sk, gt_zero=True))
+    if axis_scales:
+        # Pick the axis deviating most from 1.0 so anisotropic 2x / 0.5x never cancels.
+        scale_factor = max(axis_scales, key=lambda v: abs(v - 1.0))
+    elif src.get("scale_factor") is not None:
+        scale_factor = _parse_strict_float(src["scale_factor"], "scale_factor", gt_zero=True)
+    else:
+        scale_factor = 1.0
+
+    scale_match = src.get("scale_match", doc.get("scale_match"))
+    if scale_match is True:
+        scale_tol = max(0.02, abs(scale_factor - 1.0) + 1.0e-6)
+    elif scale_match is False:
+        scale_tol = 1.0e-6
+    elif src.get("scale_tol") is not None:
+        scale_tol = _parse_strict_float(src["scale_tol"], "scale_tol", gt_zero=True)
+    else:
+        scale_tol = 1.0e-6
+
+    fields: dict[str, Any] = {
+        "expected_layer_count": exp_layers,
+        "actual_layer_count": act_layers,
+        "scale_factor": scale_factor,
+        "chirality_det": chirality_det,
+        "hausdorff_um": hausdorff_um,
+        "xor_ratio": xor_ratio,
+        "scale_tol": scale_tol,
+        "max_hausdorff_um": tol_hausdorff_um,
+        "max_xor_ratio": tol_xor_ratio,
+    }
+    if src.get("transform_matrix_2x2") is not None:
+        fields["transform_matrix_2x2"] = src["transform_matrix_2x2"]
+    return fields, dc_lvs
+
+
+def convert_helm_cam_equiv(
+    doc: dict[str, Any],
+) -> tuple[GeometricEquivSpec, dict[str, Any] | None]:
+    """Convert an ``rfauto-helm cam-equiv`` JSON dict into (GeometricEquivSpec, dc_lvs)."""
+    fields, dc_lvs = _helm_cam_equiv_to_fields(doc)
+    return GeometricEquivSpec.model_validate(fields), dc_lvs
 
 
 class GeometricEquivSpec(BaseModel):
@@ -52,6 +222,19 @@ class GeometricEquivSpec(BaseModel):
     scale_tol: float = Field(default=1.0e-6, gt=0.0)
     max_hausdorff_um: float = Field(default=5.0, ge=0.0)
     max_xor_ratio: float = Field(default=0.005, ge=0.0, le=1.0)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _coerce_helm_cam_equiv(cls, data: Any) -> Any:
+        if isinstance(data, dict) and (
+            "geometric_equiv_spec" in data
+            or {"ref_copper_layers", "cand_copper_layers", "tol_hausdorff_um"}.issubset(
+                data.keys()
+            )
+        ):
+            fields, _ = _helm_cam_equiv_to_fields(data)
+            return fields
+        return data
 
 
 class StackupDfmSpec(BaseModel):
@@ -109,6 +292,18 @@ class SnpArbitrationThresholds(BaseModel):
     z_ref_ohm: float = Field(default=50.0, gt=0.0)
 
 
+class SubBoardSignoffSpec(BaseModel):
+    """Per-sub-board CAM signoff specification (strict, non-recursive)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1)
+    geometric_equiv: GeometricEquivSpec | None = None
+    lvs: LvsExpectationSpec | None = None
+    stackup_dfm: StackupDfmSpec | None = None
+    snp_thresholds: SnpArbitrationThresholds | None = None
+
+
 class CamSignoffManifest(BaseModel):
     """Strict input manifest for `rfauto-contract cam-signoff`."""
 
@@ -120,6 +315,7 @@ class CamSignoffManifest(BaseModel):
     lvs: LvsExpectationSpec | None = None
     stackup_dfm: StackupDfmSpec | None = None
     snp_thresholds: SnpArbitrationThresholds = Field(default_factory=SnpArbitrationThresholds)
+    sub_boards: list[SubBoardSignoffSpec] | None = None
 
     @model_validator(mode="after")
     def _check_non_empty_name(self) -> CamSignoffManifest:
@@ -898,9 +1094,54 @@ def _check_cad_cam_snp_arbitration(
     worst_idx = int(np.unravel_index(int(np.argmax(diff)), diff.shape)[0])
     worst_freq_hz = float(f_cmp[worst_idx])
 
+    mag_diff = float(np.max(np.abs(np.abs(s_cam_cmp) - np.abs(cad_s_cmp))))
+    phase_offset_suspected = False
+    est_delays_ps: list[float] | None = None
+    est_polarity: list[int] | None = None
+    remediation_hint: str | None = None
+
+    def _diagnose_phase_hint() -> None:
+        nonlocal phase_offset_suspected, est_delays_ps, est_polarity, remediation_hint
+        if f_cmp.size >= 3 and max_delta_s > thresholds.max_delta_s_abs:
+            denom = max(float(np.linalg.norm(cad_s_cmp)), float(np.linalg.norm(s_cam_cmp)), 1e-9)
+            raw_rms = float(np.linalg.norm(cad_s_cmp - s_cam_cmp) / denom)
+            _, delays_s, pol, aligned_rms = _calibrate_port_offsets_and_polarity(
+                f_cmp,
+                cad_s_cmp,
+                s_cam_cmp,
+                max_delay_s=50e-12,
+                allow_polarity_flip=True,
+            )
+            est_delays_ps = [round(d * 1e12, 4) for d in delays_s]
+            est_polarity = [int(p) for p in pol]
+            pol_flipped = any(p != 1 for p in pol)
+            delay_nonzero = any(abs(d) > 1e-13 for d in delays_s)
+            mag_much_smaller = mag_diff <= max(thresholds.max_delta_s_abs, 0.25 * max_delta_s)
+            rms_improved = raw_rms > 0.0 and aligned_rms < 0.5 * raw_rms
+            if mag_much_smaller or rms_improved or pol_flipped:
+                phase_offset_suspected = True
+                extra = []
+                if delay_nonzero:
+                    extra.append(f"est_delays_ps={est_delays_ps}")
+                if pol_flipped:
+                    extra.append(f"est_port_polarity={est_polarity}")
+                suffix = f" ({', '.join(extra)})" if extra else ""
+                remediation_hint = (
+                    f"Large complex |S_CAM-S_CAD|={max_delta_s:.4g} vs smaller magnitude delta "
+                    f"{mag_diff:.4g} indicates a likely phase/reference-plane or port-polarity "
+                    f"offset{suffix}. Verify a common CAD/CAM reference plane and de-embedding "
+                    "state before signoff."
+                )
+        if remediation_hint is None:
+            remediation_hint = (
+                "Inspect CAD vs CAM geometry, dielectric stackup, port reference planes, "
+                "and de-embedding state to reconcile S-parameter and TDR discrepancies."
+            )
+
     details: dict[str, Any] = {
         "max_delta_s_abs": max_delta_s,
         "max_delta_s_db": 20.0 * math.log10(max(max_delta_s, 1e-15)),
+        "max_mag_delta_abs": mag_diff,
         "worst_freq_hz": worst_freq_hz,
         "overlap_grid_points": int(f_cmp.size),
         "only_in_cad_count": int(only_in_cad),
@@ -913,6 +1154,13 @@ def _check_cad_cam_snp_arbitration(
         details["tdr_status"] = "OUT_OF_SCOPE"
         details["tdr_reason"] = tdr_reason
         s_exceeded = max_delta_s > thresholds.max_delta_s_abs
+        if s_exceeded:
+            _diagnose_phase_hint()
+            details["phase_offset_suspected"] = phase_offset_suspected
+            if est_delays_ps is not None:
+                details["estimated_port_delays_ps"] = est_delays_ps
+            if est_polarity is not None:
+                details["estimated_port_polarity"] = est_polarity
         return CheckResult(
             rule_id="checks.cam.snp_arbitration",
             category="cam",
@@ -923,6 +1171,7 @@ def _check_cad_cam_snp_arbitration(
             margin=thresholds.max_delta_s_abs - max_delta_s,
             units="abs",
             worst_freq_hz=worst_freq_hz,
+            remediation_hint=remediation_hint if s_exceeded else None,
             message=(
                 f"CAD vs CAM .s{cad_ren.n_ports}p arbitration: "
                 f"max|S_CAM-S_CAD|={max_delta_s:.4g} "
@@ -935,6 +1184,13 @@ def _check_cad_cam_snp_arbitration(
     max_tdr_delta_z0 = _compute_max_tdr_delta_z0(cad_ren, cam_ren, thresholds.z_ref_ohm)
     tdr_ok = max_tdr_delta_z0 <= thresholds.max_tdr_delta_z0_ohm
     ok = max_delta_s <= thresholds.max_delta_s_abs and tdr_ok
+    if not ok:
+        _diagnose_phase_hint()
+        details["phase_offset_suspected"] = phase_offset_suspected
+        if est_delays_ps is not None:
+            details["estimated_port_delays_ps"] = est_delays_ps
+        if est_polarity is not None:
+            details["estimated_port_polarity"] = est_polarity
     details["max_tdr_delta_z0_ohm"] = max_tdr_delta_z0
     details["tdr_status"] = "PASS" if tdr_ok else "FAIL"
     return CheckResult(
@@ -947,6 +1203,7 @@ def _check_cad_cam_snp_arbitration(
         margin=thresholds.max_delta_s_abs - max_delta_s,
         units="abs",
         worst_freq_hz=worst_freq_hz,
+        remediation_hint=None if ok else remediation_hint,
         message=(
             f"CAD vs CAM .s{cad_ren.n_ports}p arbitration: "
             f"max|S_CAM-S_CAD|={max_delta_s:.4g} "
@@ -984,18 +1241,105 @@ def _compute_max_tdr_delta_z0(
     return max_dz
 
 
+def _check_helm_dc_lvs(
+    dc_lvs: dict[str, Any],
+    *,
+    source_label: str | None = None,
+) -> CheckResult:
+    def _count(val: Any) -> int:
+        if val is None:
+            return 0
+        if isinstance(val, bool):
+            return 1 if val else 0
+        if isinstance(val, (int, float)):
+            return int(val)
+        if isinstance(val, (list, tuple, set, dict)):
+            return len(val)
+        return 0
+
+    n_shorts = _count(dc_lvs.get("shorts"))
+    n_opens = _count(dc_lvs.get("opens"))
+    n_swaps = _count(dc_lvs.get("port_swaps"))
+    passed_flag = dc_lvs.get("passed")
+    total_faults = n_shorts + n_opens + n_swaps
+    details: dict[str, Any] = {
+        "shorts": dc_lvs.get("shorts", 0),
+        "opens": dc_lvs.get("opens", 0),
+        "port_swaps": dc_lvs.get("port_swaps", 0),
+        "passed": passed_flag,
+        "source": "helm_cam_equiv",
+    }
+    if source_label:
+        details["source_label"] = source_label
+
+    if total_faults > 0 or passed_flag is False:
+        return CheckResult(
+            rule_id="checks.cam.helm_dc_lvs",
+            category="cam",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.FAIL,
+            measured=float(total_faults),
+            limit=0.0,
+            margin=-float(max(total_faults, 1)),
+            units="count",
+            message=(
+                f"Helm DC-LVS HARD_VIOLATION: shorts={n_shorts}, opens={n_opens}, "
+                f"port_swaps={n_swaps}, passed={passed_flag}."
+            ),
+            remediation_hint=(
+                "Resolve all DC-LVS shorts, opens, and swapped RF ports reported by "
+                "rfauto-helm cam-equiv before fabrication release."
+            ),
+            details=details,
+        )
+    if passed_flag is True or any(
+        k in dc_lvs for k in ("shorts", "opens", "port_swaps")
+    ):
+        return CheckResult(
+            rule_id="checks.cam.helm_dc_lvs",
+            category="cam",
+            tier=VerdictTier.SPEC_ASSERTION,
+            status=CheckStatus.PASS,
+            measured=0.0,
+            limit=0.0,
+            margin=0.0,
+            units="count",
+            message="Helm DC-LVS PASS (0 shorts, 0 opens, 0 port swaps).",
+            details=details,
+        )
+    return CheckResult(
+        rule_id="checks.cam.helm_dc_lvs",
+        category="cam",
+        tier=VerdictTier.SPEC_ASSERTION,
+        status=CheckStatus.OUT_OF_SCOPE,
+        message="Helm DC-LVS payload contains no connectivity verdict fields.",
+        details=details,
+    )
+
+
 def evaluate_cam_signoff(
     manifest: CamSignoffManifest,
     *,
     ipc356_path: str | Path | None = None,
     cad_snp_path: str | Path | None = None,
     cam_snp_path: str | Path | None = None,
+    cam_equiv_docs: Sequence[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Run all configured read-only CAM signoff sub-checks and return JSON-safe report."""
     results: list[CheckResult] = []
 
     if manifest.geometric_equiv is not None:
         results.append(_check_geometric_equiv(manifest.geometric_equiv))
+
+    for idx, eq_doc in enumerate(cam_equiv_docs or ()):
+        geom_spec, dc_lvs = convert_helm_cam_equiv(eq_doc)
+        label = str(eq_doc.get("design_name") or eq_doc.get("name") or f"cam_equiv_{idx}")
+        r_geom = _check_geometric_equiv(geom_spec)
+        r_geom.details["source"] = "helm_cam_equiv"
+        r_geom.details["source_label"] = label
+        results.append(r_geom)
+        if dc_lvs is not None:
+            results.append(_check_helm_dc_lvs(dc_lvs, source_label=label))
 
     if ipc356_path is not None:
         try:
@@ -1007,6 +1351,38 @@ def evaluate_cam_signoff(
 
     if manifest.stackup_dfm is not None:
         results.extend(_check_stackup_dfm(manifest.stackup_dfm))
+
+    sub_board_summaries: list[dict[str, Any]] = []
+    if manifest.sub_boards:
+        for sb in manifest.sub_boards:
+            sb_results: list[CheckResult] = []
+            if sb.geometric_equiv is not None:
+                r_sb_g = _check_geometric_equiv(sb.geometric_equiv)
+                r_sb_g.details["sub_board"] = sb.name
+                sb_results.append(r_sb_g)
+            if sb.stackup_dfm is not None:
+                for r_sb_d in _check_stackup_dfm(sb.stackup_dfm):
+                    r_sb_d.details["sub_board"] = sb.name
+                    sb_results.append(r_sb_d)
+            results.extend(sb_results)
+            sb_hard = any(
+                r.status == CheckStatus.FAIL and r.tier == VerdictTier.HARD_VIOLATION
+                for r in sb_results
+            )
+            sb_fail = any(r.status == CheckStatus.FAIL for r in sb_results)
+            sb_pass = any(r.status == CheckStatus.PASS for r in sb_results)
+            sub_board_summaries.append(
+                {
+                    "name": sb.name,
+                    "status": (
+                        "HARD_VIOLATION"
+                        if sb_hard
+                        else ("FAIL" if sb_fail else ("PASS" if sb_pass else "OUT_OF_SCOPE"))
+                    ),
+                    "passed_count": sum(1 for r in sb_results if r.status == CheckStatus.PASS),
+                    "failed_count": sum(1 for r in sb_results if r.status == CheckStatus.FAIL),
+                }
+            )
 
     if (cad_snp_path is None) != (cam_snp_path is None):
         raise ValueError("Provide both cad_snp_path and cam_snp_path, or omit both.")
@@ -1051,7 +1427,7 @@ def evaluate_cam_signoff(
         overall = "OUT_OF_SCOPE"
         exit_code = 0
 
-    return {
+    report: dict[str, Any] = {
         "schema_version": manifest.schema_version,
         "design_name": manifest.design_name,
         "overall_status": overall,
@@ -1061,3 +1437,6 @@ def evaluate_cam_signoff(
         "out_of_scope_count": sum(1 for r in results if r.status == CheckStatus.OUT_OF_SCOPE),
         "results": [r.model_dump(mode="json") for r in results],
     }
+    if sub_board_summaries:
+        report["sub_boards"] = sub_board_summaries
+    return report

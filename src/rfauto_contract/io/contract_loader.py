@@ -34,7 +34,10 @@ def resolve_glob_paths(patterns: Sequence[str], base_dir: Path) -> list[Path]:
     """Expand glob patterns or explicit paths anchored to base_dir, sorted and deduplicated."""
     resolved: dict[Path, None] = {}
     for pattern in patterns:
-        if any(ch in pattern for ch in _GLOB_CHARS):
+        literal = resolve_relative_path(pattern, base_dir)
+        if literal.exists() and not any(ch in pattern for ch in "*?"):
+            resolved[literal] = None
+        elif any(ch in pattern for ch in _GLOB_CHARS):
             pat_path = Path(pattern)
             if pat_path.is_absolute():
                 anchor = Path(pat_path.anchor)
@@ -45,7 +48,7 @@ def resolve_glob_paths(patterns: Sequence[str], base_dir: Path) -> list[Path]:
             for match in matches:
                 resolved[match] = None
         else:
-            resolved[resolve_relative_path(pattern, base_dir)] = None
+            resolved[literal] = None
     return list(resolved.keys())
 
 

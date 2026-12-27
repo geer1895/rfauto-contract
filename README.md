@@ -18,14 +18,14 @@
   <img alt="RFAuto Ecosystem" src="https://img.shields.io/badge/RFAuto-S--Param%20Checker-059669?style=flat-square" />
   <img alt="100% Standalone" src="https://img.shields.io/badge/100%25-Standalone-059669?style=flat-square" />
   <img alt="Zero-Solver · Zero-LLM" src="https://img.shields.io/badge/Zero--Solver-Zero--LLM-475569?style=flat-square" />
-  <img alt="Status: Maintenance v1.4.3" src="https://img.shields.io/badge/Status-Maintenance%20(v1.4.3)-059669?style=flat-square" />
+  <img alt="Status: Maintenance v1.4.4" src="https://img.shields.io/badge/Status-Maintenance%20(v1.4.4)-059669?style=flat-square" />
 </p>
 
 <p align="center">
   <strong>Technical Guide:</strong> <a href="docs/TECHNICAL_OVERVIEW.md">Illustrated Technical Guide (EN)</a> · <a href="docs/TECHNICAL_OVERVIEW_zh.md">图文技术指南 (中文)</a> · <a href="AGENTS.md">AGENTS.md</a> · <a href="llms.txt">llms.txt</a>
 </p>
 
-> **Project Status — Bug-Fix Maintenance (`v1.4.3`):** Core checking features are finished and tested: 40/40 SymPy-and-code cross-checked physical bounds, read-only `.sNp`/`.ts`/`.cti`/`.mdf` checks, multi-port mixed-mode and NDF loop stability, phased-array `array-scan`, raw `.xnp`/Load-Pull `large-signal` checks, IEEE 370/TRL/12-term metrology, and pre-fab `cam-signoff`. No further major features are planned; future updates will cover bug fixes and file-format compatibility. Start with the [Technical Guide (EN)](docs/TECHNICAL_OVERVIEW.md) ([中文指南](docs/TECHNICAL_OVERVIEW_zh.md)), [FIDELITY.md](docs/FIDELITY.md), [MATHEMATICAL_SPEC.md](docs/MATHEMATICAL_SPEC.md), or [TUTORIAL.md](docs/TUTORIAL.md).
+> **Project Status — Bug-Fix Maintenance (`v1.4.4`):** Core checking features are finished and tested: 40/40 SymPy-and-code cross-checked physical bounds, read-only `.sNp`/`.ts`/`.cti`/`.mdf` checks, multi-port mixed-mode and NDF loop stability, phased-array `array-scan`, raw `.xnp`/Load-Pull `large-signal` checks, IEEE 370/TRL/12-term metrology, and pre-fab `cam-signoff`. No further major features are planned; future updates will cover bug fixes and file-format compatibility. Start with the [Technical Guide (EN)](docs/TECHNICAL_OVERVIEW.md) ([中文指南](docs/TECHNICAL_OVERVIEW_zh.md)), [FIDELITY.md](docs/FIDELITY.md), [MATHEMATICAL_SPEC.md](docs/MATHEMATICAL_SPEC.md), or [TUTORIAL.md](docs/TUTORIAL.md).
 
 ## What Is This in 30 Seconds?
 
@@ -81,7 +81,7 @@ Think of **`rfauto-contract`** as **an automated health checkup for RF/microwave
 
 ```bash
 # Option A: Install directly from a downloaded GitHub Release wheel (offline-ready)
-pip install rfauto_contract-1.4.3-py3-none-any.whl
+pip install rfauto_contract-1.4.4-py3-none-any.whl
 
 # Option B: Unzip a GitHub source archive (ZIP/tar.gz) and install
 pip install .   # or with MCP tools: pip install ".[mcp]"
@@ -92,7 +92,7 @@ cd rfauto-contract
 pip install -e ".[mcp]"   # or: pip install -e .  /  pip install -e ".[dev]"
 
 # Option D: Pinned install from a GitHub tag (handy for CI)
-pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.4.3"
+pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.4.4"
 ```
 
 When installed alongside `rfauto`, `rfauto-kb`, or `rfauto-helm`, zero cross-repo imports are needed — tools share standard `.rfpack.zip` and JSON files and register optional `entry_points`.
@@ -186,7 +186,7 @@ Built in plain HTML/CSS/Canvas JS (zero external CDN calls, strict offline CSP h
 - **Drop-in `rfauto` plugin (zero coupling)**: automatically registers `rfauto.hooks`, `rfauto.exporters`, and `rfauto.candidate_gates` when co-installed, with zero `import rfauto` inside `src/rfauto_contract/`.
 
 <details>
-<summary><b>Expand technical details &amp; corpus summary (`v1.4.3`)</b></summary>
+<summary><b>Expand technical details &amp; corpus summary (`v1.4.4`)</b></summary>
 
 - **File loading**: pure-NumPy fast Touchstone 1.0/2.0 loader (`io/touchstone_fast.py`) plus unified `.cti` / `.mdf` / TS 2.1 dispatch (`io/touchstone.py`).
 - **Bounds & metrics**: 40 SymPy-and-code cross-checked rules (`30` core RF + `10` system; `6` reading `.sNp` + `34` analytical), 27 live trade-off curves, and 29 metrics (including wrap-free group delay and phase linearity).
@@ -216,7 +216,7 @@ Built in plain HTML/CSS/Canvas JS (zero external CDN calls, strict offline CSP h
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {1.4.3},
+  version = {1.4.4},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -226,4 +226,4 @@ Built in plain HTML/CSS/Canvas JS (zero external CDN calls, strict offline CSP h
 
 ## Release Notes
 
-Release Notes: `v1.4.3` is a bug-fix maintenance patch addressing symmetric dual-solver overlap arbitration (CT-02), `cam-signoff` short-sweep/resampling safety (CT-03), strict boolean parsing, UTF-16 `skrf` fallback, YAML Unicode export, and dynamic Web footer versioning. It introduces `_build_symmetric_overlap_grid()` (bit-exact `grid(A, B) == grid(B, A)` with `only_in_base_count` / `only_in_candidate_count`), symmetrizes RMS/relative-error and center-frequency shift denominators, upgrades multi-port (`N > 2`) center-frequency selection to a shared active channel (`center_freq_metric_channel`), clamps dB values to `noise_floor_db` before `|ΔS|` and FSV (eliminating `283.6 dB` zero-floor artifacts on `z0_mismatch`), unifies `diff_networks()` on `arbitrate_solvers().details` (guaranteeing `0 <= mean <= max`), fixes threshold exit behavior on port-count mismatch, maps `OUT_OF_SCOPE` in PR Markdown, and adds opt-in `--fail-on-out-of-scope`. In `cam-signoff`, it checks ascending frequency, renormalizes to `z_ref_ohm`, uses the symmetric overlap grid, skips TDR honestly when `< 4` points (`OUT_OF_SCOPE`, exit `0`), and compares TDR on the common causal window `[0, min(0.85*t_c[-1], 0.85*t_m[-1])]`. It also removes silent extrapolation in `check_trl_kit`, `evaluate_multi_aggressor_crosstalk`, and `evaluate_broadband_mismatch_budget`, symmetrizes Web diff metrics/residuals, adds strict `parse_bool()` across 8 modules, passes BOM-decoded `StringIO` to `skrf.Network` fallback, enables `allow_unicode=True` in YAML exports, and makes the Web footer version dynamic via `__version__`. Verified with `40/40` SymPy-and-code cross-checks, `mypy 0`, `ruff 0`, `6/6` self-test controls, `29` metrics, `19` read-only MCP tools, zero CDN calls, and zero PyPI uploads. Current version: `v1.4.3`.
+Release Notes: `v1.4.4` upgrades `filter-audit`, adds the `rfauto-helm cam-equiv` bridge & `sub_boards` support in `cam-signoff`, and hardens cross-tool JSON/I/O compatibility. In `filter-audit`, `_detect_passband` now scans contiguously left/right along the `-3 dB` main lobe and trims to the outer `RL >= passband_rl_gate_db` window (`auto_rl_window`) while still tripping `FILTER_MISMATCHED_RL_LT_8DB` on overcoupled mid-band humps, records `passband_detection_mode`/`bw_3db_hz` and read-only `prototype_diagnostics` (`derived=True`: `reflection_zeros_hz`, `qe_estimate`, `km_estimate`), picks the lower-RMSE Y/Z branch on dual failure, and returns `exit_code == 2` on `HARD_VIOLATION` (`FILTER_NON_PASSIVE`) in both CLI and MCP. In `cam-signoff`, `convert_helm_cam_equiv` + `@model_validator` bridge wrapped or raw `rfauto-helm cam-equiv` receipts (including anisotropic axis scale deviation and `checks.cam.helm_dc_lvs`), CLI adds repeatable `--cam-equiv-json` (making positional `manifest` optional), MCP adds `cam_equiv_json`, `CamSignoffManifest` adds non-recursive `sub_boards`, and `_check_cad_cam_snp_arbitration` populates phase/reference-plane `remediation_hint` while keeping `FAIL`. Cross-tool hardening adds `phd_x_parameters` and `load_pull_receipt` unwrapping in `large-signal`, complex `[[re, im]]`/`{"re","im"}` parsing in `vna-12term`, `files_sha256` verification and `.json`-only decoding in `rfpack.py`, root eager `--version`/`-V`, ASCII `er` help and explicit missing-file errors in `array-scan --positions`, `allow_unicode=True` in `budget.py` & `mutator.py`, literal path check before `[` globbing in `contract_loader.py`, and `errors="replace"` in the `skrf` fallback path only. Current version: `v1.4.4`.

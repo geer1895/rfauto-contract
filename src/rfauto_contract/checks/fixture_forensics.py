@@ -874,6 +874,23 @@ def check_vna_12term_error_box(
         )
 
     def _to_mag(val: Any) -> np.ndarray:
+        if isinstance(val, dict) and "re" in val and "im" in val:
+            return np.asarray(
+                [abs(complex(float(val["re"]), float(val["im"])))], dtype=np.float64
+            )
+        if isinstance(val, (list, tuple)):
+            if val and all(isinstance(el, dict) and "re" in el and "im" in el for el in val):
+                return np.asarray(
+                    [abs(complex(float(el["re"]), float(el["im"]))) for el in val],
+                    dtype=np.float64,
+                )
+            if val and all(
+                isinstance(el, (list, tuple)) and len(el) == 2 for el in val
+            ):
+                return np.asarray(
+                    [abs(complex(float(el[0]), float(el[1]))) for el in val],
+                    dtype=np.float64,
+                )
         arr = np.atleast_1d(np.asarray(val, dtype=np.complex128))
         return np.asarray(np.abs(arr), dtype=np.float64)
 

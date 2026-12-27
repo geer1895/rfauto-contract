@@ -2,6 +2,27 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [1.4.4] - 2026-12-27
+
+### Added & Fixed (Filter Forensics, `cam-signoff` Helm Bridge & Cross-Tool I/O Hardening)
+- **`filter-audit` (`checks/filter_forensics.py`, `integrations/cli.py`, `integrations/mcp_server.py`)**:
+  - Updated `_detect_passband` to accept `s11` and `passband_rl_gate_db=8.0`, raise `ValueError` on one-sided `f0_hz`/`bw_hz` or non-positive bandwidth (CLI exit `3`), scan contiguously along the `-3 dB` main lobe (without bridging harmonics), and trim to the outer `RL >= gate` span (`auto_rl_window`) while still tripping `FILTER_MISMATCHED_RL_LT_8DB` on overcoupled mid-band humps (falling back to `auto_3db_fallback` when unmatched).
+  - Recorded `passband_detection_mode`, `bw_3db_hz`, and read-only `prototype_diagnostics` (`derived=True`, zero nonlinear optimization: `reflection_zeros_hz`, `qe_estimate`, `km_estimate`).
+  - Fixed dual Y/Z failure to return the branch with the smaller RMSE/residual instead of unconditionally `res_y`.
+  - Fixed CLI `filter-audit` and MCP `rf_audit_filter` to return `exit_code == 2` on `VerdictTier.HARD_VIOLATION` (`FILTER_NON_PASSIVE`).
+- **`cam-signoff` <-> `rfauto-helm cam-equiv` bridge (`checks/cam_signoff.py`, `integrations/cli.py`, `integrations/mcp_server.py`)**:
+  - Added `convert_helm_cam_equiv()` and `@model_validator(mode="before")` on `GeometricEquivSpec` handling wrapped `geometric_equiv_spec` and raw `rfauto-helm cam-equiv` payloads (anisotropic axis deviation, honest `scale_tol` from `scale_match`, and `checks.cam.helm_dc_lvs` `HARD_VIOLATION` exit `2`).
+  - Added repeatable CLI `--cam-equiv-json` (making positional `manifest` optional), MCP `cam_equiv_json`, and non-recursive `sub_boards: list[SubBoardSignoffSpec] | None`.
+  - Populated phase/reference-plane & polarity `remediation_hint` on `_check_cad_cam_snp_arbitration` failures (preserving strict `FAIL` verdict).
+- **Cross-tool JSON & I/O hardening**:
+  - `checks/large_signal_forensics.py`: parsed `rfauto-helm` `model_kind == "phd_x_parameters"` (4D `x_s_re/im`, `x_t_re/im`, or `points`) and unwrapped `load_pull_receipt`.
+  - `checks/fixture_forensics.py`: parsed `[[re, im], ...]` and `[{"re", "im"}, ...]` complex JSON arrays in `vna-12term`.
+  - `io/rfpack.py`: verified `files_sha256` entries when present in `manifest.json` and only JSON-decoded `.json` payloads.
+  - `integrations/cli.py`: added eager root `--version` / `-V`, replaced `εr` with ASCII `er` in `feasibility`, and emitted explicit file-not-found errors in `array-scan --positions`.
+  - `services/budget.py` & `benchmark/mutator.py`: added `allow_unicode=True` to `yaml.safe_dump`.
+  - `io/contract_loader.py`: checked literal path `.exists()` before treating `[` as a glob.
+  - `io/touchstone.py`: used `errors="replace"` on the `skrf` fallback path only (keeping TS 2.1 strict non-UTF-8 errors intact).
+
 ## [1.4.3] - 2026-12-27
 
 ### Fixed (Bug-Fix Maintenance Patch: Symmetric Overlap Grid, `cam-signoff`, `parse_bool` & Unicode)

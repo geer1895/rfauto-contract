@@ -136,7 +136,7 @@ def test_workbench_and_html_report_are_bilingual_and_zero_cdn() -> None:
         "selfTestBtn",
         "guideProgressFill",
         "guideKbdHint",
-        "?v=1.4.3",
+        "?v=1.4.4",
     ):
         assert token in wb_html
     assert "oscilloscope" not in wb_html

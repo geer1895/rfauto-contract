@@ -239,7 +239,7 @@ def mutate_l1_tasks(
         if report.exit_code != 0:
             continue
         task_id = str(doc["benchmark"]["task_id"])
-        yml = yaml.safe_dump(doc, sort_keys=False)
+        yml = yaml.safe_dump(doc, sort_keys=False, allow_unicode=True)
         generated.append((task_id, yml))
         if out_dir is not None:
             out_dir.mkdir(parents=True, exist_ok=True)

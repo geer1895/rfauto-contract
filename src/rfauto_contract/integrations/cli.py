@@ -208,6 +208,30 @@ def _emit_report(
         typer.echo(RichCliReporter().render(report), err=True)
 
 
+def _version_callback(value: bool) -> None:
+    if value:
+        from rfauto_contract import __version__
+
+        typer.echo(f"rf-contract {__version__}")
+        raise typer.Exit(code=0)
+
+
+@app.callback()
+def _main_callback(
+    version_flag: Annotated[
+        bool,
+        typer.Option(
+            "--version",
+            "-V",
+            callback=_version_callback,
+            is_eager=True,
+            help="Print rf-contract version and exit.",
+        ),
+    ] = False,
+) -> None:
+    """Standalone RF physical contract verifier & bounds oracle for the rfauto family."""
+
+
 @app.command()
 def version() -> None:
     """Print rf-contract version."""
@@ -844,7 +868,7 @@ def diagnose(
 def feasibility(
     f_ghz: Annotated[float, typer.Option("--f-ghz", help="Center frequency in GHz.")],
     bw_frac: Annotated[float, typer.Option("--bw-frac", help="Fractional bandwidth (0..1.5).")],
-    er: Annotated[float | None, typer.Option("--er", help="Optional substrate εr >= 1.")] = None,
+    er: Annotated[float | None, typer.Option("--er", help="Optional substrate er >= 1.")] = None,
     loss_budget_db: Annotated[
         float | None, typer.Option("--loss-budget-db", help="Optional insertion-loss budget in dB.")
     ] = None,
@@ -1738,7 +1762,7 @@ def filter_audit_cmd(
 ) -> None:
     """Read-only filter forensics: poles/zeros, Q_u, and T-10 gated Cameron N+2 matrix."""
     from rfauto_contract.checks.filter_forensics import audit_filter_network
-    from rfauto_contract.core.enums import CheckStatus
+    from rfauto_contract.core.enums import CheckStatus, VerdictTier
 
     try:
         net = load_touchstone(sparam)
@@ -1759,7 +1783,7 @@ def filter_audit_cmd(
     else:
         typer.echo(f"{res.status.value}: {res.message}")
     if res.status == CheckStatus.FAIL:
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=2 if res.tier == VerdictTier.HARD_VIOLATION else 1)
 
 
 @app.command("vna-12term")
@@ -1897,11 +1921,14 @@ def array_scan_cmd(
     try:
         net = load_touchstone(sparam)
         pos_path = Path(positions)
-        raw_pos = (
-            json.loads(read_text_auto(pos_path))
-            if pos_path.is_file()
-            else json.loads(positions)
-        )
+        if pos_path.is_file():
+            raw_pos = json.loads(read_text_auto(pos_path))
+        elif positions.lstrip().startswith("["):
+            raw_pos = json.loads(positions)
+        else:
+            raise FileNotFoundError(
+                f"Positions file not found (and not an inline JSON array): {positions}"
+            )
         if not isinstance(raw_pos, list):
             raise ValueError("positions must be a JSON list of [x_m, y_m] pairs.")
         if (
@@ -2099,8 +2126,16 @@ def large_signal_cmd(
 @app.command("cam-signoff")
 def cam_signoff_cmd(
     manifest: Annotated[
-        Path, typer.Argument(help="JSON manifest for geometric/LVS/RF-DFM CAM signoff.")
-    ],
+        Path | None,
+        typer.Argument(help="JSON manifest for geometric/LVS/RF-DFM CAM signoff."),
+    ] = None,
+    cam_equiv_json: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--cam-equiv-json",
+            help="Repeatable rfauto-helm cam-equiv JSON receipt path.",
+        ),
+    ] = None,
     ipc356: Annotated[
         Path | None,
         typer.Option("--ipc356", help="Optional IPC-D-356A (.d356) bare-board netlist."),
@@ -2120,7 +2155,18 @@ def cam_signoff_cmd(
 
     from rfauto_contract.checks.cam_signoff import CamSignoffManifest, evaluate_cam_signoff
 
-    doc = _load_json_dict(manifest, "CAM signoff manifest")
+    if manifest is None and not cam_equiv_json:
+        typer.echo(
+            "CAM signoff error: provide a manifest path or at least one --cam-equiv-json.",
+            err=True,
+        )
+        raise typer.Exit(code=3)
+
+    doc = _load_json_dict(manifest, "CAM signoff manifest") if manifest is not None else {}
+    eq_docs: list[dict[str, Any]] = []
+    for eq_path in cam_equiv_json or ():
+        eq_docs.append(_load_json_dict(eq_path, "Helm cam-equiv JSON"))
+
     try:
         parsed = CamSignoffManifest.model_validate(doc)
         report = evaluate_cam_signoff(
@@ -2128,6 +2174,7 @@ def cam_signoff_cmd(
             ipc356_path=ipc356,
             cad_snp_path=cad_snp,
             cam_snp_path=cam_snp,
+            cam_equiv_docs=eq_docs or None,
         )
     except (ValidationError, OSError, ValueError) as exc:
         typer.echo(f"CAM signoff error: {exc}", err=True)
