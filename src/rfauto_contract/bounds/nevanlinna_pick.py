@@ -247,23 +247,10 @@ def compute_s1p_helton_min_rho(
         "order_m": order_m,
         "n_theta": n_theta,
         "in_band_theta_pts": int(np.sum(in_band)),
-        "noise_floor": noise_floor,
         "rho_helton": rho_helton,
+        "noise_floor": noise_floor,
         "auxiliary_single_resonance_bf_rho": aux_q_bf,
     }
-
-
-def compute_s1p_pick_min_rho(
-    net: NetworkData,
-    f_low_hz: float,
-    f_high_hz: float,
-    *,
-    noise_floor: float = 0.0,
-    fit_err_db_tol: float = -35.0,
-) -> tuple[float, dict[str, Any]] | None:
-    """Backward-compatible wrapper routing discrete .s1p loads to Helton (1981) direct jw test."""
-    _ = fit_err_db_tol
-    return compute_s1p_helton_min_rho(net, f_low_hz, f_high_hz, noise_floor=noise_floor)
 
 
 def _resolve_target_s11_db(spec: ContractSpec, config: dict[str, Any]) -> float | None:
@@ -475,7 +462,7 @@ class NevanlinnaPickRule:
             # Guard 4: Undersampled load check.
             if config.get("skip_sampling_guard") is not True:
                 samp = check_undersampling(net)
-                if samp.status == CheckStatus.WARN:
+                if samp.status in (CheckStatus.WARN, CheckStatus.FAIL):
                     return CheckResult(
                         rule_id=self.rule_id,
                         category="bound",

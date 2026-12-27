@@ -204,6 +204,7 @@ def compute_stability_analysis(
         # 2K-port differential/mixed-mode active stability (4P, 8P, 12P, ...).
         if net.n_ports >= 4 and net.n_ports % 2 == 0:
             from rfauto_contract.checks.mask_assertions import compute_mixed_mode_s
+            from rfauto_contract.core.renorm import needs_renormalization, renormalize_network
 
             k_pairs = net.n_ports // 2
             pairs = (
@@ -211,7 +212,23 @@ def compute_stability_analysis(
                 if differential_pairs is not None
                 else [(2 * idx + 1, 2 * idx + 2) for idx in range(k_pairs)]
             )
-            s_mm = compute_mixed_mode_s(s_mat, pairs)
+            mm_net = net
+            if band_hz is not None:
+                f_lo, f_hi = band_hz
+                mask = (net.freq_hz >= f_lo) & (net.freq_hz <= f_hi)
+                mm_net = NetworkData(
+                    freq_hz=freqs,
+                    s=s_mat,
+                    z0=(
+                        net.z0[mask]
+                        if net.z0.ndim == 2
+                        else net.z0
+                    ),
+                    name=net.name,
+                )
+            if needs_renormalization(mm_net.z0_matrix(), 50.0):
+                mm_net = renormalize_network(mm_net, z_ref=50.0)
+            s_mm = compute_mixed_mode_s(mm_net.s, pairs)
             kp = len(pairs)
             s_dd = s_mm[:, :kp, :kp]
             s_dc = s_mm[:, :kp, kp:]
@@ -340,6 +357,7 @@ def compute_stability_analysis(
 
     from rfauto_contract.bounds.active_two_port import compute_two_port_invariants
 
+    summary_2p = _two_port_stability_summary(freqs, s_mat)
     inv = compute_two_port_invariants(s_mat)
     stab = compute_stability_circles(s_mat)
     k_arr = np.asarray(inv["k"], dtype=np.float64)
@@ -348,29 +366,16 @@ def compute_stability_analysis(
     mu2_arr = np.asarray(stab["mu_prime"], dtype=np.float64)
     mag_arr = np.asarray(inv["mag_db"], dtype=np.float64)
     msg_arr = np.asarray(inv["msg_db"], dtype=np.float64)
-    delta_mag = np.asarray(inv["delta_mag"], dtype=np.float64)
     c_s_arr = np.asarray(stab["c_s"], dtype=np.complex128)
     r_s_arr = np.asarray(stab["r_s"], dtype=np.float64)
     c_l_arr = np.asarray(stab["c_l"], dtype=np.complex128)
     r_l_arr = np.asarray(stab["r_l"], dtype=np.float64)
 
     worst_idx = int(np.argmin(np.minimum(mu1_arr, mu2_arr)))
-    min_mu1 = float(np.nanmin(mu1_arr)) if np.any(np.isfinite(mu1_arr)) else float("nan")
-    min_mu2 = float(np.nanmin(mu2_arr)) if np.any(np.isfinite(mu2_arr)) else float("nan")
-    min_k = float(np.nanmin(k_arr)) if np.any(np.isfinite(k_arr)) else float("nan")
-    min_b1 = float(np.nanmin(b1_arr)) if np.any(np.isfinite(b1_arr)) else float("nan")
-    max_delta = float(np.nanmax(delta_mag))
-    n_unstable = int(np.sum((mu1_arr <= 1.0) | (mu2_arr <= 1.0)))
-    origin_unstable = bool(
-        np.any(np.abs(s_mat[:, 0, 0]) >= 1.0) or np.any(np.abs(s_mat[:, 1, 1]) >= 1.0)
-    )
-    uncond_stable = (n_unstable == 0) and not origin_unstable
-    rollett_uncond = bool(
-        np.all(np.isfinite(k_arr) & (k_arr > 1.0) & (b1_arr > 0.0) & (delta_mag < 1.0))
-    )
-
-    max_mag = float(np.nanmax(mag_arr)) if np.any(np.isfinite(mag_arr)) else float("nan")
-    max_msg = float(np.nanmax(msg_arr)) if np.any(np.isfinite(msg_arr)) else float("nan")
+    uncond_stable = bool(summary_2p["unconditionally_stable"])
+    origin_unstable = bool(summary_2p["origin_50ohm_unstable"])
+    n_unstable = int(summary_2p["unstable_points"])
+    rollett_uncond = bool(summary_2p["rollett_unconditionally_stable"])
 
     # Compact worst-frequency circles + full arrays for programmatic callers.
     worst_circles = {
@@ -393,21 +398,21 @@ def compute_stability_analysis(
         "n_freqs": int(freqs.size),
         "method": "two_port_rollett_edwards_sinsky",
         "status": status,
-        "unconditionally_stable": bool(uncond_stable),
+        "unconditionally_stable": uncond_stable,
         "rollett_unconditionally_stable": rollett_uncond,
         "sufficient_passive_stable": bool(passive_sufficient),
         "origin_50ohm_unstable": origin_unstable,
         "unstable_points": n_unstable,
         "worst_freq_hz": float(freqs[worst_idx]),
         "summary": {
-            "min_k": _finite_float(min_k),
-            "min_b1": _finite_float(min_b1),
-            "min_mu1": _finite_float(min_mu1),
-            "min_mu2": _finite_float(min_mu2),
-            "max_delta_mag": _finite_float(max_delta),
+            "min_k": summary_2p["min_k"],
+            "min_b1": summary_2p["min_b1"],
+            "min_mu1": summary_2p["min_mu1"],
+            "min_mu2": summary_2p["min_mu2"],
+            "max_delta_mag": summary_2p["max_delta_mag"],
             "max_sigma_max": _finite_float(max_sigma),
-            "max_mag_db": _finite_float(max_mag),
-            "max_msg_db": _finite_float(max_msg),
+            "max_mag_db": summary_2p["max_mag_db"],
+            "max_msg_db": summary_2p["max_msg_db"],
         },
         "worst_stability_circles": worst_circles,
         "series": {
@@ -502,23 +507,16 @@ class StabilityCirclesRule:
             freqs = freqs[mask]
             s_mat = s_mat[mask]
 
-        stab = compute_stability_circles(s_mat)
-        mu_arr = np.asarray(stab["mu"], dtype=np.float64)
-        mu_p_arr = np.asarray(stab["mu_prime"], dtype=np.float64)
-        worst_idx = int(np.argmin(np.minimum(mu_arr, mu_p_arr)))
-        min_mu = float(mu_arr[worst_idx])
-        min_mu_p = float(mu_p_arr[worst_idx])
+        summary_2p = _two_port_stability_summary(freqs, s_mat)
+        min_mu = float(summary_2p["min_mu1"]) if summary_2p["min_mu1"] is not None else math.nan
+        min_mu_p = float(summary_2p["min_mu2"]) if summary_2p["min_mu2"] is not None else math.nan
         min_both = min(min_mu, min_mu_p)
-        worst_f = float(freqs[worst_idx])
-        n_unstable = int(np.sum((mu_arr <= 1.0) | (mu_p_arr <= 1.0)))
-
-        # Check if 50-Ohm termination sits inside unstable region (|S11|>1 or |S22|>1).
-        origin_unstable = bool(
-            np.any(np.abs(s_mat[:, 0, 0]) >= 1.0) or np.any(np.abs(s_mat[:, 1, 1]) >= 1.0)
-        )
+        worst_f = float(summary_2p["worst_freq_hz"])
+        n_unstable = int(summary_2p["unstable_points"])
+        origin_unstable = bool(summary_2p["origin_50ohm_unstable"])
         require_uncond = parse_bool(config.get("require_unconditional", False), default=False)
         tier = VerdictTier.HARD_VIOLATION if require_uncond else VerdictTier.CONDITIONAL_BOUND
-        if n_unstable == 0 and not origin_unstable:
+        if bool(summary_2p["unconditionally_stable"]):
             status = CheckStatus.PASS
             msg = (
                 f"Unconditionally stable across {freqs.size} pts: "
@@ -655,7 +653,9 @@ def compute_ndf_loop_stability(
     cw_float = -total_phase_rad / math.pi
     asymptote_high_dist = float(abs(ndf_arr[-1] - 1.0))
     low_imag_ratio = float(abs(ndf_arr[0].imag) / max(abs(ndf_arr[0]), 1.0))
-    open_contour = bool(asymptote_high_dist > 0.25 or low_imag_ratio > 0.25)
+    # Also flag DC-closeness if lowest frequency sample is far from real axis (not closed).
+    dc_not_real = bool(low_imag_ratio > 0.25 or float(ndf_arr[0].real) <= 0.0)
+    open_contour = bool(asymptote_high_dist > 0.25 or dc_not_real)
 
     # Single-loop gain & phase margins on RR(f).
     gain_margin_db: float | None = None
@@ -684,7 +684,12 @@ def compute_ndf_loop_stability(
                     t = -m0 / (m1 - m0)
                     rc = r0 + t * (r1 - r0)
                 # Signed distance to -1 (deg): 0 at -1, +60 at -120 deg, -20 at -200 deg.
-                pm_candidates.append(math.degrees(math.atan2((-rc).imag, (-rc).real)))
+                # In Q1 (arg(RR) in (0, +90) deg, e.g. +30 deg), -rc falls in Q3 (-150 deg),
+                # which is actually a safe +150 deg phase margin away from -180 deg.
+                pm_deg = math.degrees(math.atan2((-rc).imag, (-rc).real))
+                if rc.real > 0.0 and rc.imag > 0.0:
+                    pm_deg = abs(pm_deg)
+                pm_candidates.append(pm_deg)
         if gm_candidates:
             gain_margin_db = min(gm_candidates)
         if pm_candidates:
@@ -719,8 +724,13 @@ def compute_ndf_loop_stability(
         }
 
     # Estimate RHP closed-loop poles (assuming open-loop stable internal stages: Z = N_cw).
-    if not open_contour or (abs(cw_float - round(cw_float)) <= 0.35 and cw_float >= 0.8):
-        rhp_poles_est = max(0, int(round(cw_float)))
+    # Also detect negative CCW encirclements (which indicate open-loop RHP poles or inverted
+    # loop sign convention rather than a harmless zero).
+    ccw_encirclements = 0
+    if not open_contour or (abs(cw_float - round(cw_float)) <= 0.35 and abs(cw_float) >= 0.8):
+        n_round = int(round(cw_float))
+        rhp_poles_est = max(0, n_round)
+        ccw_encirclements = max(0, -n_round)
     else:
         rhp_poles_est = 0
 
@@ -735,6 +745,11 @@ def compute_ndf_loop_stability(
         hard_violations.append(
             f"Cauchy winding indicates {rhp_poles_est} clockwise encirclement(s) "
             f"(RHP closed-loop poles, net_phase={net_phase_deg:.1f} deg)"
+        )
+    if ccw_encirclements >= 1:
+        tier2_failures.append(
+            f"Cauchy winding indicates {ccw_encirclements} counter-clockwise encirclement(s) "
+            f"(check open-loop RHP poles or return-ratio sign, net_phase={net_phase_deg:.1f} deg)"
         )
 
     if min_ndf_dist is not None and min_dist < min_ndf_dist:
@@ -789,6 +804,7 @@ def compute_ndf_loop_stability(
         "worst_freq_hz": worst_freq,
         "net_phase_change_deg": _finite_float(net_phase_deg, 4),
         "cw_encirclements_float": _finite_float(cw_float, 4),
+        "ccw_encirclements_estimated": ccw_encirclements,
         "rhp_poles_estimated": rhp_poles_est,
         "open_contour": open_contour,
         "asymptote_high_dist": _finite_float(asymptote_high_dist, 6),

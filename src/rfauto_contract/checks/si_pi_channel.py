@@ -150,6 +150,7 @@ def parse_spice_subckt_to_network(
     ref_node = "0"
     laplace_entries: list[tuple[int, int, str]] = []
     rlgc_entries: list[tuple[str, str, str, float]] = []
+    ind_entries: list[tuple[str, str, float]] = []
     vccs_entries: list[tuple[str, str, str, str, float]] = []
     vcvs_entries: list[tuple[str, str, str, str, float]] = []
 
@@ -188,11 +189,16 @@ def parse_spice_subckt_to_network(
             continue
         parts = line.split()
         head = parts[0][0].upper()
-        if head in ("R", "L", "C"):
+        if head in ("R", "C"):
             if len(parts) < 4:
                 raise ValueError(f"Malformed SPICE element line: {line!r}")
             val = _parse_spice_number(parts[3])
             rlgc_entries.append((head, parts[1].lower(), parts[2].lower(), val))
+        elif head == "L":
+            if len(parts) < 4:
+                raise ValueError(f"Malformed SPICE element line: {line!r}")
+            val = _parse_spice_number(parts[3])
+            ind_entries.append((parts[1].lower(), parts[2].lower(), val))
         elif head == "G":
             # Support both 2-terminal conductance (G name n1 n2 val) and
             # 4-terminal linear VCCS (G name n+ n- nc+ nc- gm).
@@ -248,13 +254,16 @@ def parse_spice_subckt_to_network(
             source_path=src_path,
         )
 
-    if (rlgc_entries or vccs_entries or vcvs_entries) and port_nodes:
-        # Exact complex nodal MNA (with optional VCCS G & VCVS E) + Kron reduction to Y_port(jw).
+    if (rlgc_entries or ind_entries or vccs_entries or vcvs_entries) and port_nodes:
+        # Exact complex nodal MNA (with inductor, VCCS G & VCVS E branch stamps so f=0 DC
+        # inductors are exact shorts without 1e18 admittance singularities).
         p_low = [p.lower() for p in port_nodes]
         n_ports = len(p_low)
         all_nodes: list[str] = list(p_low)
         node_refs: list[str] = []
         for _, n1, n2, _ in rlgc_entries:
+            node_refs.extend((n1, n2))
+        for n1, n2, _ in ind_entries:
             node_refs.extend((n1, n2))
         for n_p, n_m, nc_p, nc_m, _ in vccs_entries:
             node_refs.extend((n_p, n_m, nc_p, nc_m))
@@ -264,8 +273,9 @@ def parse_spice_subckt_to_network(
             if nd != ref_node and nd != "0" and nd not in all_nodes:
                 all_nodes.append(nd)
         n_nodes = len(all_nodes)
+        n_ind = len(ind_entries)
         n_vcvs = len(vcvs_entries)
-        n_tot = n_nodes + n_vcvs
+        n_tot = n_nodes + n_ind + n_vcvs
         node_idx = {nd: i for i, nd in enumerate(all_nodes)}
         y_all = np.zeros((freqs.size, n_tot, n_tot), dtype=np.complex128)
 
@@ -274,14 +284,8 @@ def parse_spice_subckt_to_network(
                 y_br = np.full(freqs.size, 1.0 / max(val, 1e-18), dtype=np.complex128)
             elif kind == "G":
                 y_br = np.full(freqs.size, val, dtype=np.complex128)
-            elif kind == "C":
+            else:  # C
                 y_br = np.asarray(s_jw * val, dtype=np.complex128)
-            else:  # L
-                den_l = s_jw * val
-                y_br = np.asarray(
-                    1.0 / np.where(np.abs(den_l) > 1e-18, den_l, 1e-18),
-                    dtype=np.complex128,
-                )
             i1 = node_idx.get(n1)
             i2 = node_idx.get(n2)
             if i1 is not None:
@@ -291,6 +295,18 @@ def parse_spice_subckt_to_network(
             if i1 is not None and i2 is not None:
                 y_all[:, i1, i2] -= y_br
                 y_all[:, i2, i1] -= y_br
+
+        for k_l, (n1, n2, val) in enumerate(ind_entries):
+            b_idx = n_nodes + k_l
+            i1 = node_idx.get(n1)
+            i2 = node_idx.get(n2)
+            if i1 is not None:
+                y_all[:, i1, b_idx] += 1.0
+                y_all[:, b_idx, i1] += 1.0
+            if i2 is not None:
+                y_all[:, i2, b_idx] -= 1.0
+                y_all[:, b_idx, i2] -= 1.0
+            y_all[:, b_idx, b_idx] -= s_jw * val
 
         for n_p, n_m, nc_p, nc_m, gm in vccs_entries:
             ip = node_idx.get(n_p)
@@ -307,7 +323,7 @@ def parse_spice_subckt_to_network(
                 y_all[:, im, icm] += gm
 
         for k_e, (n_p, n_m, nc_p, nc_m, gain) in enumerate(vcvs_entries):
-            b_idx = n_nodes + k_e
+            b_idx = n_nodes + n_ind + k_e
             ip = node_idx.get(n_p)
             im = node_idx.get(n_m)
             icp = node_idx.get(nc_p)
@@ -329,12 +345,16 @@ def parse_spice_subckt_to_network(
         b_rhs = np.zeros((n_tot, n_ports), dtype=np.complex128)
         b_rhs[:n_ports, :n_ports] = 2.0 * g0 * eye_p
         port_diag = np.arange(n_ports)
+        use_terminated_mna = bool(vcvs_entries or ind_entries)
         for k in range(freqs.size):
-            if vcvs_entries:
-                # Exact terminated MNA solve (handles ideal VCVS directly at port nodes).
+            if use_terminated_mna:
+                # Exact terminated MNA solve handles DC inductors & ideal VCVS directly.
                 m_mat = y_all[k].copy()
                 m_mat[port_diag, port_diag] += g0
-                x_sol = np.linalg.solve(m_mat, b_rhs)
+                try:
+                    x_sol = np.linalg.solve(m_mat, b_rhs)
+                except np.linalg.LinAlgError:
+                    x_sol = np.linalg.pinv(m_mat) @ b_rhs
                 s_mat[k] = x_sol[:n_ports, :] - eye_p
             else:
                 if n_tot > n_ports:
@@ -400,6 +420,85 @@ class SiPiChannelSpec(BaseModel):
     passive: bool = True
 
 
+def _causal_shift_impulse(
+    freqs_hz: npt.NDArray[np.float64],
+    h_f: npt.NDArray[np.complex128],
+    f_grid: npt.NDArray[np.float64],
+    *,
+    n_fft: int,
+    dt: float,
+    rise_time_ps: float,
+    f_max_hz: float,
+    delay_samples: int,
+) -> npt.NDArray[np.float64]:
+    """Interpolate H(f), apply Gaussian Tx edge & causal delay shift exp(-j*w*t0), and irfft.
+
+    The causal shift ``t0 = delay_samples * dt`` prevents symmetric Gaussian edge energy at
+    ``t < 0`` from wrapping around into the tail of the periodic ``irfft`` window.
+    """
+    h_re = np.interp(f_grid, freqs_hz, h_f.real, left=float(h_f[0].real), right=0.0)
+    h_im = np.interp(f_grid, freqs_hz, h_f.imag, left=0.0, right=0.0)
+    if float(freqs_hz[0]) > 0.0:
+        lo_m = f_grid < float(freqs_hz[0])
+        h_re[lo_m] = float(np.abs(h_f[0])) * math.cos(
+            0.0 if float(h_f[0].real) >= 0.0 else math.pi
+        )
+        h_im[lo_m] = 0.0
+    h_im[0] = 0.0
+    if rise_time_ps > 0.0:
+        sigma_f = 0.35 / max(rise_time_ps * 1e-12, 1e-14)
+        g_tx = np.exp(-0.5 * (f_grid / max(sigma_f, 1.0)) ** 2)
+    else:
+        g_tx = np.ones_like(f_grid)
+    taper = np.where(
+        f_grid <= f_max_hz,
+        1.0,
+        np.exp(-0.5 * ((f_grid - f_max_hz) / max(0.15 * f_max_hz, 1.0)) ** 2),
+    )
+    t0_s = delay_samples * dt
+    delay_phasor = np.exp(-1j * 2.0 * math.pi * f_grid * t0_s)
+    delay_phasor[0] = 1.0 + 0.0j
+    imp = np.fft.irfft((h_re + 1j * h_im) * g_tx * taper * delay_phasor, n=n_fft)
+    return np.asarray(imp, dtype=np.float64)
+
+
+def _ctle_noise_bw_gain(f_nyq_hz: float, boost_db: float) -> float:
+    """Compute RMS noise bandwidth gain sqrt(integral_0^{f_nyq} |H_CTLE(f)|^2 df / f_nyq)."""
+    if boost_db <= 1e-6:
+        return 1.0
+    f_nbw = np.linspace(0.0, max(f_nyq_hz, 1.0), 257, dtype=np.float64)
+    h_c = _apply_ctle(f_nbw, np.ones_like(f_nbw, dtype=np.complex128), f_nyq_hz, boost_db)
+    mean_sq = float(np.trapezoid(np.abs(h_c) ** 2, f_nbw)) / max(float(f_nbw[-1]), 1.0)
+    return math.sqrt(max(mean_sq, 1e-12))
+
+
+def _compute_com_value_db(
+    *,
+    a_sig_mv: float,
+    isi_rms_mv: float,
+    rx_psd_mv: float,
+    ctle_boost_db: float,
+    f_nyq_hz: float,
+    eff_noise_mv: float,
+    xtalk_rms_mv: float,
+    erl_db: float,
+    der0: float,
+) -> float:
+    """Compute simplified analytical COM (dB) with honest noise terms & CTLE NBW scaling."""
+    q_der = float(math.sqrt(2.0) * erfinv(max(0.0, min(0.999999, 1.0 - 2.0 * der0))))
+    ctle_gain = _ctle_noise_bw_gain(f_nyq_hz, ctle_boost_db)
+    refl_mv = a_sig_mv * (10.0 ** (-erl_db / 20.0))
+    a_ni = math.sqrt(
+        (q_der * isi_rms_mv) ** 2
+        + (q_der * rx_psd_mv * ctle_gain) ** 2
+        + (q_der * eff_noise_mv * ctle_gain) ** 2
+        + (q_der * xtalk_rms_mv) ** 2
+        + refl_mv**2
+        + 1e-18
+    )
+    return float(20.0 * math.log10(max(a_sig_mv, 1e-6) / a_ni))
+
+
 def compute_effective_return_loss_db(
     freqs_hz: npt.NDArray[np.float64],
     s_refl: npt.NDArray[np.complex128],
@@ -410,38 +509,50 @@ def compute_effective_return_loss_db(
     n_ui_gate: int = 60,
     samples_per_ui: int = 32,
 ) -> float:
-    """Simplified analytical Effective Return Loss (ERL, dB) approximation."""
+    """Simplified analytical IEEE 802.3ck-inspired UI-spaced Effective Return Loss (ERL, dB)."""
     if freqs_hz.size < 4 or baud_rate_gbaud <= 0.0:
         return 0.0
     ui_s = 1.0 / (baud_rate_gbaud * 1e9)
-    dt = ui_s / max(8, samples_per_ui)
+    spu = max(8, samples_per_ui)
+    dt = ui_s / spu
     n_fft = 4096
     f_grid = np.fft.rfftfreq(n_fft, d=dt)
     f_max = float(freqs_hz[-1])
-    re_u = np.interp(f_grid, freqs_hz, s_refl.real, left=float(s_refl[0].real), right=0.0)
-    im_u = np.interp(f_grid, freqs_hz, s_refl.imag, left=0.0, right=0.0)
-    im_u[0] = 0.0
-    sigma_f = 0.35 / max(rise_time_ps * 1e-12, 1e-14)
-    g_tx = np.exp(-0.5 * (f_grid / max(sigma_f, 1.0)) ** 2)
-    taper = np.where(
-        f_grid <= f_max,
-        1.0,
-        np.exp(-0.5 * ((f_grid - f_max) / max(0.15 * f_max, 1.0)) ** 2),
+    # Causal shift keeps symmetric Gaussian rise strictly away from irfft wrap-around at T.
+    delay_samples = min(n_fft // 8, max(4 * spu, int(math.ceil(4.0 * rise_time_ps * 1e-12 / dt))))
+    imp = _causal_shift_impulse(
+        freqs_hz,
+        s_refl,
+        f_grid,
+        n_fft=n_fft,
+        dt=dt,
+        rise_time_ps=rise_time_ps,
+        f_max_hz=f_max,
+        delay_samples=delay_samples,
     )
-    imp = np.fft.irfft((re_u + 1j * im_u) * g_tx * taper, n=n_fft)
     step = np.cumsum(imp)
-    spu = max(8, samples_per_ui)
     p_refl = np.abs(step - np.concatenate([np.zeros(spu, dtype=np.float64), step[:-spu]]))
-    gate_len = min(n_fft // 2, n_ui_gate * spu)
+    start_idx = max(0, delay_samples - spu)
+    gate_len = min(n_fft // 2 - start_idx, n_ui_gate * spu)
     if gate_len <= spu:
         return 40.0
-    # Sample at UI intervals; combine peak and gated RMS reflection energy.
-    ui_samples = np.sort(p_refl[:gate_len])[::-1]
-    n_top = max(1, min(ui_samples.size, spu))
-    rho_rms = float(math.sqrt(float(np.mean(p_refl[:gate_len] ** 2))))
+    win = p_refl[start_idx : start_idx + gate_len]
+    # IEEE 802.3ck UI-spaced sampling: pick worst sub-UI phase grid of spacing = 1 UI.
+    n_ui = gate_len // spu
+    if n_ui < 1:
+        return 40.0
+    trimmed = win[: n_ui * spu].reshape(n_ui, spu)
     q_factor = max(1.0, float(math.sqrt(2.0) * erfinv(max(0.0, min(0.999999, 1.0 - 2.0 * der0)))))
-    rho_eff = min(1.0, max(float(ui_samples[0]), q_factor * rho_rms / math.sqrt(float(n_top))))
-    return float(min(60.0, -20.0 * math.log10(max(rho_eff, 1e-3))))
+    worst_rho_eff = 0.0
+    for phase_off in range(spu):
+        ui_vec = trimmed[:, phase_off]
+        pk = float(np.max(ui_vec))
+        rms = float(math.sqrt(float(np.mean(ui_vec * ui_vec))))
+        # Combine peak and tail-extrapolated UI-spaced RMS energy.
+        rho_eff = min(1.0, max(pk, q_factor * rms / math.sqrt(float(max(1, n_ui)))))
+        if rho_eff > worst_rho_eff:
+            worst_rho_eff = rho_eff
+    return float(min(60.0, -20.0 * math.log10(max(worst_rho_eff, 1e-3))))
 
 
 def _mixed_mode_at_50(
@@ -586,7 +697,11 @@ def _apply_3tap_ffe(
     if len(ffe_taps) <= 1:
         return pulse
     out = np.zeros_like(pulse)
-    if len(ffe_taps) == 3 and ffe_taps[0] <= 0.0 and ffe_taps[1] > 0.0:
+    # Standard 3-tap IEEE 802.3 Tx FFE [c(-1), c(0), c(+1)] has dominant center tap.
+    if len(ffe_taps) == 3 and (
+        abs(float(ffe_taps[1])) >= abs(float(ffe_taps[0]))
+        and abs(float(ffe_taps[1])) >= abs(float(ffe_taps[2]))
+    ):
         c_pre, c_main, c_post = float(ffe_taps[0]), float(ffe_taps[1]), float(ffe_taps[2])
         out += c_main * pulse
         if spu < pulse.size:
@@ -795,30 +910,22 @@ def optimize_channel_equalizer(
     half_amp_mv = 0.5 * cfg.v_swing_v * 1000.0
     level_scale = (1.0 / 3.0) if cfg.modulation == "pam4" else 1.0
     rx_psd_mv = math.sqrt(cfg.eta0_v2_per_ghz * (f_nyq_hz / 1e9)) * 1000.0
-    q_der = float(math.sqrt(2.0) * erfinv(max(0.0, min(0.999999, 1.0 - 2.0 * cfg.der0))))
-    if cfg.rise_time_ps > 0.0:
-        sigma_f = 0.35 / max(cfg.rise_time_ps * 1e-12, 1e-14)
-        g_tx = np.exp(-0.5 * (f_grid / max(sigma_f, 1.0)) ** 2)
-    else:
-        g_tx = np.ones_like(f_grid)
-    taper = np.where(
-        f_grid <= f_max_hz,
-        1.0,
-        np.exp(-0.5 * ((f_grid - f_max_hz) / max(0.15 * f_max_hz, 1.0)) ** 2),
+    delay_samples = min(
+        n_fft // 8, max(4 * spu, int(math.ceil(4.0 * cfg.rise_time_ps * 1e-12 / dt)))
     )
 
     def _base_pulse(boost_db: float) -> npt.NDArray[np.float64]:
         h_eq = _apply_ctle(f_in, h_raw, f_nyq_hz, boost_db)
-        h_re = np.interp(f_grid, f_in, h_eq.real, left=float(h_eq[0].real), right=0.0)
-        h_im = np.interp(f_grid, f_in, h_eq.imag, left=0.0, right=0.0)
-        if float(f_in[0]) > 0.0:
-            lo_m = f_grid < float(f_in[0])
-            h_re[lo_m] = float(np.abs(h_eq[0])) * np.cos(
-                0.0 if h_eq[0].real >= 0 else math.pi
-            )
-            h_im[lo_m] = 0.0
-        h_im[0] = 0.0
-        imp = np.fft.irfft((h_re + 1j * h_im) * g_tx * taper, n=n_fft)
+        imp = _causal_shift_impulse(
+            f_in,
+            h_eq,
+            f_grid,
+            n_fft=n_fft,
+            dt=dt,
+            rise_time_ps=cfg.rise_time_ps,
+            f_max_hz=f_max_hz,
+            delay_samples=delay_samples,
+        )
         step = np.cumsum(imp)
         step_del = np.concatenate([np.zeros(spu, dtype=np.float64), step[:-spu]])
         return np.asarray((step - step_del) * half_amp_mv, dtype=np.float64)
@@ -827,6 +934,7 @@ def optimize_channel_equalizer(
         base_p: npt.NDArray[np.float64],
         ffe: tuple[float, float, float],
         n_dfe: int,
+        boost_db: float,
     ) -> tuple[float, float, list[float]]:
         p_eq = _apply_3tap_ffe(base_p, ffe, spu)
         pk = int(np.argmax(np.abs(p_eq[: n_fft // 2])))
@@ -851,16 +959,17 @@ def optimize_channel_equalizer(
         isi_rms = math.sqrt(sum(c * c for c in cursors))
         isi_worst = sum(abs(c) for c in cursors)
         a_s = level_scale * main_mv
-        refl_mv = a_s * (10.0 ** (-erl_db / 20.0))
-        a_ni = math.sqrt(
-            (q_der * isi_rms * 0.5) ** 2
-            + (q_der * rx_psd_mv) ** 2
-            + (q_der * cfg.noise_rms_mv * 0.25) ** 2
-            + (q_der * xtalk_rms_mv) ** 2
-            + refl_mv**2
-            + 1e-18
+        com_val = _compute_com_value_db(
+            a_sig_mv=a_s,
+            isi_rms_mv=isi_rms,
+            rx_psd_mv=rx_psd_mv,
+            ctle_boost_db=boost_db,
+            f_nyq_hz=f_nyq_hz,
+            eff_noise_mv=cfg.noise_rms_mv,
+            xtalk_rms_mv=xtalk_rms_mv,
+            erl_db=erl_db,
+            der0=cfg.der0,
         )
-        com_val = 20.0 * math.log10(max(a_s, 1e-6) / a_ni)
         pda_eye = max(0.0, 2.0 * (a_s - isi_worst - xtalk_rms_mv))
         return com_val, pda_eye, dfe_used
 
@@ -870,7 +979,7 @@ def optimize_channel_equalizer(
     n_dfe_opt = cfg.dfe_taps if cfg.dfe_taps > 0 else 0
 
     base0 = _base_pulse(0.0)
-    com_no_eq, eye_no_eq, _ = _score_candidate(base0, (0.0, 1.0, 0.0), 0)
+    com_no_eq, eye_no_eq, _ = _score_candidate(base0, (0.0, 1.0, 0.0), 0, 0.0)
 
     best_key = (-1e12, -1e12)
     best_boost = 0.0
@@ -885,7 +994,7 @@ def optimize_channel_equalizer(
                 if c_main <= 0.05:
                     continue
                 ffe = (float(pre1), c_main, float(post1))
-                com_v, eye_v, dfe_u = _score_candidate(bp, ffe, n_dfe_opt)
+                com_v, eye_v, dfe_u = _score_candidate(bp, ffe, n_dfe_opt, float(b_db))
                 n_eval += 1
                 key = (com_v, eye_v)
                 if key > best_key:
@@ -1062,30 +1171,24 @@ def evaluate_si_pi_channel(
         )
         ffe_taps = list(eq_opt_info["optimal_ffe_taps"])
 
+    delay_samples = min(
+        n_fft // 8, max(4 * spu, int(math.ceil(4.0 * cfg.rise_time_ps * 1e-12 / dt)))
+    )
+
     def _eval_eq(boost_db: float) -> tuple[
         npt.NDArray[np.complex128], npt.NDArray[np.float64], int, float, list[float], list[float]
     ]:
         h_eq_c = _apply_ctle(net.freq_hz, h_raw, f_nyq_hz, boost_db)
-        h_re_c = np.interp(f_grid, f_in, h_eq_c.real, left=float(h_eq_c[0].real), right=0.0)
-        h_im_c = np.interp(f_grid, f_in, h_eq_c.imag, left=0.0, right=0.0)
-        if float(f_in[0]) > 0.0:
-            lo_m = f_grid < float(f_in[0])
-            h_re_c[lo_m] = float(np.abs(h_eq_c[0])) * np.cos(
-                0.0 if h_eq_c[0].real >= 0 else math.pi
-            )
-            h_im_c[lo_m] = 0.0
-        h_im_c[0] = 0.0
-        if cfg.rise_time_ps > 0.0:
-            sigma_f = 0.35 / max(cfg.rise_time_ps * 1e-12, 1e-14)
-            g_tx_c = np.exp(-0.5 * (f_grid / max(sigma_f, 1.0)) ** 2)
-        else:
-            g_tx_c = np.ones_like(f_grid)
-        taper_c = np.where(
-            f_grid <= f_max_hz,
-            1.0,
-            np.exp(-0.5 * ((f_grid - f_max_hz) / max(0.15 * f_max_hz, 1.0)) ** 2),
+        imp_c = _causal_shift_impulse(
+            f_in,
+            h_eq_c,
+            f_grid,
+            n_fft=n_fft,
+            dt=dt,
+            rise_time_ps=cfg.rise_time_ps,
+            f_max_hz=f_max_hz,
+            delay_samples=delay_samples,
         )
-        imp_c = np.fft.irfft((h_re_c + 1j * h_im_c) * g_tx_c * taper_c, n=n_fft)
         step_c = np.cumsum(imp_c)
         step_del = np.concatenate([np.zeros(spu, dtype=np.float64), step_c[:-spu]])
         pulse_c = _apply_3tap_ffe(step_c - step_del, ffe_taps, spu)
@@ -1128,28 +1231,59 @@ def evaluate_si_pi_channel(
         p_w = 10.0 ** ((link_budget_noise_dbm - 30.0) / 10.0)
         eff_noise_mv = max(eff_noise_mv, math.sqrt(p_w * 50.0) * 1000.0)
     rx_psd_mv = math.sqrt(cfg.eta0_v2_per_ghz * (f_nyq_hz / 1e9)) * 1000.0
-    q_der = float(math.sqrt(2.0) * erfinv(max(0.0, min(0.999999, 1.0 - 2.0 * cfg.der0))))
     for b_db in preset_list:
         cand = _eval_eq(b_db)
         _, _, _, m_c, pre_l, post_l = cand
         isi_r = math.sqrt(sum(c * c for c in (*pre_l, *post_l)))
         a_s = level_scale * m_c
-        refl_mv = a_s * (10.0 ** (-erl_db / 20.0))
-        a_ni = math.sqrt(
-            (q_der * isi_r * 0.5) ** 2
-            + (q_der * rx_psd_mv) ** 2
-            + (q_der * eff_noise_mv * 0.25) ** 2
-            + (q_der * xtalk_rms_mv) ** 2
-            + refl_mv**2
-            + 1e-18
+        c_val = _compute_com_value_db(
+            a_sig_mv=a_s,
+            isi_rms_mv=isi_r,
+            rx_psd_mv=rx_psd_mv,
+            ctle_boost_db=b_db,
+            f_nyq_hz=f_nyq_hz,
+            eff_noise_mv=eff_noise_mv,
+            xtalk_rms_mv=xtalk_rms_mv,
+            erl_db=erl_db,
+            der0=cfg.der0,
         )
-        c_val = 20.0 * math.log10(max(a_s, 1e-6) / a_ni)
         if c_val > best_com:
             best_com = c_val
             best_boost = b_db
             best_tuple = cand
 
     h_eq, p_signed, peak_idx, main_cursor_mv, pre_cursors, post_cursors = best_tuple
+
+    # Recompute multi-aggressor crosstalk after CTLE optimization/selection so ICN & COM
+    # reflect the actual chosen Rx CTLE filter response.
+    if has_xtalk and abs(best_boost - cfg.ctle_boost_db) > 1e-6:
+        xtalk_info = evaluate_multi_aggressor_crosstalk(
+            fext_aggressors,
+            next_aggressors,
+            freq_hz=freqs_hz,
+            bit_rate_gbps=cfg.bit_rate_gbps,
+            modulation=cfg.modulation,
+            v_swing_v=cfg.v_swing_v,
+            rise_time_ps=cfg.rise_time_ps,
+            ctle_boost_db=best_boost,
+            thru_nyq_mag_db=raw_nyq_mag_db,
+            differential=cfg.differential,
+            diff_pairs=cfg.diff_pairs,
+        )
+        xtalk_rms_mv = float(xtalk_info["icn_total_mv"])
+        isi_r_best = math.sqrt(sum(c * c for c in (*pre_cursors, *post_cursors)))
+        best_com = _compute_com_value_db(
+            a_sig_mv=level_scale * main_cursor_mv,
+            isi_rms_mv=isi_r_best,
+            rx_psd_mv=rx_psd_mv,
+            ctle_boost_db=best_boost,
+            f_nyq_hz=f_nyq_hz,
+            eff_noise_mv=eff_noise_mv,
+            xtalk_rms_mv=xtalk_rms_mv,
+            erl_db=erl_db,
+            der0=cfg.der0,
+        )
+
     nyq_mag = float(np.interp(f_nyq_hz, net.freq_hz, np.abs(h_eq)))
     nyq_il_db = float(-20.0 * math.log10(max(nyq_mag, 1e-12)))
     cursors = [*pre_cursors, *post_cursors]
@@ -1159,7 +1293,7 @@ def evaluate_si_pi_channel(
     pda_eye_height_mv = float(max(0.0, 2.0 * (a_sig_mv - isi_worst_mv - xtalk_rms_mv)))
     com_db = float(best_com)
 
-    # Deterministic fixed-seed PRBS eye opening (NRZ: 1 eye, PAM4: 3 stacked eyes)
+    # Deterministic fixed-seed PRBS eye opening with real symbol-by-symbol DFE feedback.
     rng = np.random.default_rng(cfg.seed)
     thresholds: tuple[float, ...]
     if cfg.modulation == "pam4":
@@ -1167,7 +1301,8 @@ def evaluate_si_pi_channel(
         bits = rng.choice(sym_levels, size=cfg.prbs_bits)
         thresholds = (-2.0 / 3.0 * main_cursor_mv, 0.0, 2.0 / 3.0 * main_cursor_mv)
     else:
-        bits = rng.choice(np.array([-1.0, 1.0], dtype=np.float64), size=cfg.prbs_bits)
+        sym_levels = np.array([-1.0, 1.0], dtype=np.float64)
+        bits = rng.choice(sym_levels, size=cfg.prbs_bits)
         thresholds = (0.0,)
     tx_up = np.zeros(cfg.prbs_bits * spu, dtype=np.float64)
     tx_up[::spu] = bits
@@ -1175,14 +1310,46 @@ def evaluate_si_pi_channel(
     k_hi = min(n_fft, peak_idx + 12 * spu)
     kernel = p_signed[k_lo:k_hi]
     rx_sig = np.convolve(tx_up, kernel, mode="full")
+
+    # Clamped DFE tap weights derived from post-cursor pulse response.
+    dfe_weights_mv: list[float] = []
+    for k_tap in range(1, cfg.dfe_taps + 1):
+        idx_t = peak_idx + k_tap * spu
+        raw_t = float(p_signed[idx_t]) if 0 <= idx_t < n_fft else 0.0
+        lim_mv = _dfe_limit_mv_for_tap(cfg, k_tap)
+        dfe_weights_mv.append(math.copysign(min(abs(raw_t), lim_mv), raw_t))
+
     start_sym = 16
     end_sym = cfg.prbs_bits - 8
     center_off = peak_idx - k_lo
+    decisions = np.zeros(cfg.prbs_bits, dtype=np.float64)
     eye_rows = []
-    for sym in range(start_sym, end_sym):
+    for sym in range(cfg.prbs_bits):
         i0 = sym * spu + center_off - spu // 2
-        if i0 >= 0 and i0 + spu <= rx_sig.size:
-            eye_rows.append(rx_sig[i0 : i0 + spu])
+        if i0 < 0 or i0 + spu > rx_sig.size:
+            continue
+        seg = rx_sig[i0 : i0 + spu].copy()
+        if dfe_weights_mv:
+            fb_mv = 0.0
+            for k_tap, w_mv in enumerate(dfe_weights_mv, start=1):
+                if sym >= k_tap:
+                    fb_mv += w_mv * float(decisions[sym - k_tap])
+            seg -= fb_mv
+        # Decision-directed slicer at UI center sample
+        sample_mid = float(seg[spu // 2])
+        if cfg.modulation == "pam4" and len(thresholds) == 3:
+            if sample_mid < thresholds[0]:
+                decisions[sym] = -1.0
+            elif sample_mid < thresholds[1]:
+                decisions[sym] = -1.0 / 3.0
+            elif sample_mid < thresholds[2]:
+                decisions[sym] = 1.0 / 3.0
+            else:
+                decisions[sym] = 1.0
+        else:
+            decisions[sym] = 1.0 if sample_mid >= 0.0 else -1.0
+        if start_sym <= sym < end_sym:
+            eye_rows.append(seg)
     eye_mat = np.asarray(eye_rows, dtype=np.float64)
 
     openings_per_eye: list[np.ndarray] = []

@@ -9,6 +9,7 @@ error-box extraction or ZC-de-embedding engine.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
@@ -394,12 +395,30 @@ def check_fixture_1x_reflect(
     # Estimate round-trip delay from unwrapped phase slope (tau_rt = -d(phi)/d(omega)).
     phase = np.unwrap(np.angle(s11))
     omega = 2.0 * np.pi * ren_full.freq_hz
+    f_min_hz = float(ren_full.freq_hz[0])
+    f_max_hz = float(ren_full.freq_hz[-1])
+    dc_gap_ratio = f_min_hz / max(f_max_hz, 1.0)
+    se_intercept_deg = 0.0
     if omega.size >= 2 and float(omega[-1] - omega[0]) > 0.0:
         slope, intercept = np.polyfit(omega, phase, 1)
         tau_rt = max(0.0, float(-slope))
+        if omega.size >= 3:
+            resid = phase - (slope * omega + intercept)
+            s_err2 = float(np.sum(resid * resid)) / max(1, omega.size - 2)
+            w_mean = float(np.mean(omega))
+            s_xx = float(np.sum((omega - w_mean) ** 2))
+            if s_xx > 0.0:
+                se_int_rad = math.sqrt(
+                    max(0.0, s_err2 * (1.0 / omega.size + (w_mean * w_mean) / s_xx))
+                )
+                se_intercept_deg = math.degrees(se_int_rad)
     else:
         tau_rt = 0.0
         intercept = float(phase[0])
+
+    # Band-limited f=0 extrapolation guard: when sweep starts far from DC and linear-fit
+    # uncertainty at f=0 exceeds 15 deg, DC phase sign cannot be reliably inferred.
+    dc_phase_ambiguous = dc_gap_ratio > 0.15 and se_intercept_deg > 15.0
 
     # Wrap de-embedded DC phase into (-180, 180] deg.
     dc_phase_deg = float((np.degrees(intercept) + 180.0) % 360.0 - 180.0)
@@ -426,7 +445,7 @@ def check_fixture_1x_reflect(
             f"causal precursor energy={tdr.precursor_energy_ratio * 100:.2f}% "
             f"> {precursor_limit * 100:.2f}%"
         )
-    if phase_dev_deg > phase_tol_deg:
+    if not dc_phase_ambiguous and phase_dev_deg > phase_tol_deg:
         if classification == "CLEAN":
             classification = "FIXTURE_PHASE_SIGN_MISMATCH"
         issues.append(
@@ -464,6 +483,8 @@ def check_fixture_1x_reflect(
             "round_trip_delay_ps": round(tau_rt * 1e12, 3),
             "tdr_delay_ps": round(tdr.est_delay_s * 1e12, 3),
             "dc_phase_deg": round(dc_phase_deg, 3),
+            "dc_phase_ambiguous": dc_phase_ambiguous,
+            "dc_intercept_se_deg": round(se_intercept_deg, 3),
             "phase_deviation_deg": round(phase_dev_deg, 3),
             "precursor_ratio": round(tdr.precursor_energy_ratio, 6),
             "fault_localization": localize_tdr_fault(tdr, z_ref=z_ref_ohm, eps_eff=eps_eff),
@@ -481,6 +502,7 @@ def check_fixture_4n(
     skew_limit_ps: float = 10.0,
     min_sdd21_db: float = -10.0,
     z_ref_ohm: float = 50.0,
+    differential_pairs: list[tuple[int, int]] | None = None,
 ) -> CheckResult:
     """Audit an IEEE Std 370 4N (4-port differential) fixture via mixed-mode conversion & skew."""
     from rfauto_contract.io.touchstone21 import build_mixed_mode_transform
@@ -502,11 +524,19 @@ def check_fixture_4n(
             message="Abstained: requires >= 8 finite strictly ascending frequency points.",
         )
 
+    pairs = differential_pairs or [(1, 2), (3, 4)]
+    if len(pairs) != 2 or len({p for pair in pairs for p in pair}) != 4:
+        raise ValueError(
+            f"IEEE 370 4N requires 2 disjoint port pairs covering ports 1..4, got {pairs!r}."
+        )
+    (pa_p, pa_n), (pb_p, pb_n) = pairs
+    mm_tokens = [f"D{pa_p},{pa_n}", f"D{pb_p},{pb_n}", f"C{pa_p},{pa_n}", f"C{pb_p},{pb_n}"]
+
     ren = renormalize_network(net, z_ref=z_ref_ohm)
     r_pas = check_passivity(ren, tol=passivity_tol, artifact_origin="vna_measurement")
     r_rec = check_reciprocity(ren, tol=reciprocity_tol, artifact_origin="vna_measurement")
 
-    m_mat = build_mixed_mode_transform(["D1,2", "D3,4", "C1,2", "C3,4"], 4)
+    m_mat = build_mixed_mode_transform(mm_tokens, 4)
     s_mm = m_mat[None, :, :] @ ren.s @ m_mat.conj().T[None, :, :]
 
     sdd21_db = 20.0 * np.log10(np.maximum(np.abs(s_mm[:, 1, 0]), 1e-12))
@@ -517,13 +547,13 @@ def check_fixture_4n(
     worst_scd_idx = int(np.argmax(scd21_db))
     max_scd21_db = float(scd21_db[worst_scd_idx])
 
-    # Estimate intra-pair skew (ps) between single-ended thru paths (1->3 vs 2->4).
+    # Estimate intra-pair skew (ps) between paired thru paths (pa_p->pb_p vs pa_n->pb_n).
     omega = 2.0 * np.pi * ren.freq_hz
     span = float(omega[-1] - omega[0])
     if span > 0.0:
-        sl_13 = float(np.polyfit(omega, np.unwrap(np.angle(ren.s[:, 2, 0])), 1)[0])
-        sl_24 = float(np.polyfit(omega, np.unwrap(np.angle(ren.s[:, 3, 1])), 1)[0])
-        skew_ps = abs(-sl_13 - (-sl_24)) * 1e12
+        sl_p = float(np.polyfit(omega, np.unwrap(np.angle(ren.s[:, pb_p - 1, pa_p - 1])), 1)[0])
+        sl_n = float(np.polyfit(omega, np.unwrap(np.angle(ren.s[:, pb_n - 1, pa_n - 1])), 1)[0])
+        skew_ps = abs(-sl_p - (-sl_n)) * 1e12
     else:
         skew_ps = 0.0
 
@@ -583,6 +613,7 @@ def check_fixture_4n(
             "median_sdd21_db": round(med_sdd21_db, 4),
             "min_scc21_db": round(float(np.min(scc21_db)), 4),
             "intra_pair_skew_ps": round(skew_ps, 4),
+            "differential_pairs": [list(p) for p in pairs],
             "passivity_status": r_pas.status.value,
             "reciprocity_status": r_rec.status.value,
             "issues": issues,
@@ -769,10 +800,22 @@ def check_trl_kit(
                 has_hard = True
                 issues.append(f"{label} reciprocity fail (max|S-S^T|={rr.measured:.4f})")
 
-    # Thru loss check
+    # Thru loss & match check
     thru_il_db = float(-np.min(20.0 * np.log10(np.maximum(np.abs(ren_t.s[:, 1, 0]), 1e-15))))
     if thru_il_db > max_thru_il_db:
         issues.append(f"thru max IL={thru_il_db:.2f} dB > {max_thru_il_db:.2f} dB")
+    thru_max_match = float(
+        max(np.max(np.abs(ren_t.s[:, 0, 0])), np.max(np.abs(ren_t.s[:, 1, 1])))
+    )
+    if thru_max_match > 0.3162:  # -10 dB return loss
+        thru_rl_db = -20.0 * math.log10(max(thru_max_match, 1e-12))
+        issues.append(f"thru poor match (min RL={thru_rl_db:.2f} dB < 10.0 dB)")
+    line_max_match = float(
+        max(np.max(np.abs(ren_l.s[:, 0, 0])), np.max(np.abs(ren_l.s[:, 1, 1])))
+    )
+    if line_max_match > 0.3162:
+        line_rl_db = -20.0 * math.log10(max(line_max_match, 1e-12))
+        issues.append(f"line poor match (min RL={line_rl_db:.2f} dB < 10.0 dB)")
 
     # Reflect strength check
     refl_mag = np.abs(ren_r.s[:, 0, 0])
@@ -781,21 +824,26 @@ def check_trl_kit(
         issues.append(f"reflect min|S11|={min_refl:.3f} < {min_reflect_mag:.2f}")
 
     # Line electrical-length phase relative to Thru (modulo 180 deg)
-    # Match line phase onto Thru frequency grid strictly within overlap [f_ov_lo, f_ov_hi].
+    # Match line phase onto Thru frequency grid strictly within overlap [f_ov_lo, f_ov_hi]
+    # using unwrapped polar (mag, phase) interpolation to avoid chord phase distortion.
     l_mask = (ren_l.freq_hz >= f_ov_lo) & (ren_l.freq_hz <= f_ov_hi)
     l_freqs = ren_l.freq_hz[l_mask]
-    if l_freqs.size == 0:
+    if l_freqs.size < 2:
         return CheckResult(
             rule_id=rule_id,
             category="forensics",
             tier=VerdictTier.CONDITIONAL_BOUND,
             status=CheckStatus.OUT_OF_SCOPE,
-            message="Abstained: TRL Line has no frequency samples inside Thru/Line overlap.",
+            message=(
+                f"Abstained: TRL overlap has only {l_freqs.size} sample(s) "
+                "(requires >= 2 for reliable phase-margin audit)."
+            ),
         )
     l_s21 = ren_l.s[l_mask, 1, 0]
-    t_s21_on_l = np.interp(l_freqs, ren_t.freq_hz, ren_t.s[:, 1, 0].real) + 1j * np.interp(
-        l_freqs, ren_t.freq_hz, ren_t.s[:, 1, 0].imag
-    )
+    t_s21 = ren_t.s[:, 1, 0]
+    t_mag_on_l = np.interp(l_freqs, ren_t.freq_hz, np.abs(t_s21))
+    t_ph_on_l = np.interp(l_freqs, ren_t.freq_hz, np.unwrap(np.angle(t_s21)))
+    t_s21_on_l = t_mag_on_l * np.exp(1j * t_ph_on_l)
     rel_phase_rad = np.unwrap(np.angle(l_s21 * np.conj(t_s21_on_l)))
     phase_mod_deg = np.abs(np.degrees(rel_phase_rad)) % 180.0
     dist_sing_deg = np.minimum(phase_mod_deg, 180.0 - phase_mod_deg)
@@ -897,19 +945,51 @@ def check_vna_12term_error_box(
         arr = np.atleast_1d(np.asarray(val, dtype=np.complex128))
         return np.asarray(np.abs(arr), dtype=np.float64)
 
-    e00 = _to_mag(error_terms["e00"])
-    e11 = _to_mag(error_terms["e11"])
-    e22 = _to_mag(error_terms["e22"])
-    max_match = float(max(np.max(e11), np.max(e22)))
-    if not (np.all(np.isfinite(e00)) and np.all(np.isfinite(e11)) and np.all(np.isfinite(e22))):
+    def _non_finite_res(term_label: str) -> CheckResult:
         return CheckResult(
             rule_id="checks.fixture.vna_12term",
             category="forensics",
             tier=VerdictTier.HARD_VIOLATION,
             status=CheckStatus.FAIL,
             provenance="12-Term VNA Error-Box Forensics (Engen & Hoer / SOLT / ECal).",
-            message="HARD_VIOLATION: non-finite values detected in VNA error-box terms.",
-            details={"classification": "ERROR_BOX_NON_FINITE"},
+            message=f"HARD_VIOLATION: non-finite values detected in VNA error term {term_label}.",
+            details={"classification": "ERROR_BOX_NON_FINITE", "term": term_label},
+        )
+
+    e00 = _to_mag(error_terms["e00"])
+    e11 = _to_mag(error_terms["e11"])
+    e22 = _to_mag(error_terms["e22"])
+    for nm, arr_m in (("e00", e00), ("e11", e11), ("e22", e22)):
+        if not np.all(np.isfinite(arr_m)):
+            return _non_finite_res(nm)
+
+    # Check reverse match terms if supplied.
+    match_arrays = [e11, e22]
+    for rev_m in ("e22_prime", "e22'", "e22r", "e11_prime", "e11'", "e11r"):
+        if error_terms.get(rev_m) is not None:
+            rm_arr = _to_mag(error_terms[rev_m])
+            if not np.all(np.isfinite(rm_arr)):
+                return _non_finite_res(rev_m)
+            match_arrays.append(rm_arr)
+    max_match = float(max(np.max(a) for a in match_arrays))
+
+    max_e00 = float(np.max(e00))
+    if max_e00 >= 1.0 + passivity_tol:
+        return CheckResult(
+            rule_id="checks.fixture.vna_12term",
+            category="forensics",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.FAIL,
+            measured=round(max_e00, 6),
+            limit=1.0,
+            margin=round(1.0 - max_e00, 6),
+            units="|e00|",
+            provenance="12-Term VNA Error-Box Forensics (Engen & Hoer / SOLT / ECal).",
+            message=(
+                f"HARD_VIOLATION: forward directivity e00 violates passivity "
+                f"(max|e00|={max_e00:.6f} >= {1.0 + passivity_tol:.4f})."
+            ),
+            details={"classification": "ERROR_BOX_NON_PASSIVE", "max_e00": round(max_e00, 6)},
         )
 
     if max_match >= 1.0 + passivity_tol:
@@ -930,42 +1010,55 @@ def check_vna_12term_error_box(
             details={"classification": "ERROR_BOX_NON_PASSIVE", "max_match": round(max_match, 6)},
         )
 
-    max_dir_db = float(20.0 * np.log10(max(float(np.max(e00)), 1e-12)))
+    max_dir_db = float(20.0 * np.log10(max(max_e00, 1e-12)))
     issues: list[str] = []
     if max_dir_db > max_directivity_db:
         issues.append(f"directivity e00={max_dir_db:.2f} dB > {max_directivity_db:.2f} dB")
 
-    max_iso_db: float | None = None
-    if error_terms.get("e30") is not None:
-        e30 = _to_mag(error_terms["e30"])
-        if not np.all(np.isfinite(e30)):
+    # Check reverse directivity e33 if supplied.
+    if error_terms.get("e33") is not None:
+        e33 = _to_mag(error_terms["e33"])
+        if not np.all(np.isfinite(e33)):
+            return _non_finite_res("e33")
+        max_e33 = float(np.max(e33))
+        if max_e33 >= 1.0 + passivity_tol:
             return CheckResult(
                 rule_id="checks.fixture.vna_12term",
                 category="forensics",
                 tier=VerdictTier.HARD_VIOLATION,
                 status=CheckStatus.FAIL,
+                measured=round(max_e33, 6),
+                limit=1.0,
+                margin=round(1.0 - max_e33, 6),
+                units="|e33|",
                 provenance="12-Term VNA Error-Box Forensics (Engen & Hoer / SOLT / ECal).",
-                message="HARD_VIOLATION: non-finite values detected in VNA error term e30.",
-                details={"classification": "ERROR_BOX_NON_FINITE", "term": "e30"},
+                message=(
+                    f"HARD_VIOLATION: reverse directivity e33 violates passivity "
+                    f"(max|e33|={max_e33:.6f} >= {1.0 + passivity_tol:.4f})."
+                ),
+                details={"classification": "ERROR_BOX_NON_PASSIVE", "max_e33": round(max_e33, 6)},
             )
-        max_iso_db = float(20.0 * np.log10(max(float(np.max(e30)), 1e-12)))
-        if max_iso_db > max_isolation_db:
-            issues.append(f"isolation e30={max_iso_db:.2f} dB > {max_isolation_db:.2f} dB")
+        e33_db = float(20.0 * np.log10(max(max_e33, 1e-12)))
+        if e33_db > max_directivity_db:
+            issues.append(f"reverse directivity e33={e33_db:.2f} dB > {max_directivity_db:.2f} dB")
+
+    max_iso_db: float | None = None
+    for iso_k in ("e30", "e03"):
+        if error_terms.get(iso_k) is not None:
+            iso_arr = _to_mag(error_terms[iso_k])
+            if not np.all(np.isfinite(iso_arr)):
+                return _non_finite_res(iso_k)
+            iso_db = float(20.0 * np.log10(max(float(np.max(iso_arr)), 1e-12)))
+            max_iso_db = iso_db if max_iso_db is None else max(max_iso_db, iso_db)
+            if iso_db > max_isolation_db:
+                issues.append(f"isolation {iso_k}={iso_db:.2f} dB > {max_isolation_db:.2f} dB")
 
     tracking_ripples: dict[str, float] = {}
     for tk in ("e10e01", "e10e32", "e23e32", "e23e01"):
         if error_terms.get(tk) is not None:
             raw_mag = _to_mag(error_terms[tk])
             if not np.all(np.isfinite(raw_mag)):
-                return CheckResult(
-                    rule_id="checks.fixture.vna_12term",
-                    category="forensics",
-                    tier=VerdictTier.HARD_VIOLATION,
-                    status=CheckStatus.FAIL,
-                    provenance="12-Term VNA Error-Box Forensics (Engen & Hoer / SOLT / ECal).",
-                    message=f"HARD_VIOLATION: non-finite values detected in VNA error term {tk}.",
-                    details={"classification": "ERROR_BOX_NON_FINITE", "term": tk},
-                )
+                return _non_finite_res(tk)
             mag = np.maximum(raw_mag, 1e-12)
             db = 20.0 * np.log10(mag)
             rip = float(np.max(db) - np.min(db))
@@ -979,15 +1072,7 @@ def check_vna_12term_error_box(
     if trl_line_phase_deg is not None:
         ph_raw = np.asarray(trl_line_phase_deg, dtype=np.float64)
         if not np.all(np.isfinite(ph_raw)):
-            return CheckResult(
-                rule_id="checks.fixture.vna_12term",
-                category="forensics",
-                tier=VerdictTier.HARD_VIOLATION,
-                status=CheckStatus.FAIL,
-                provenance="12-Term VNA Error-Box Forensics (Engen & Hoer / SOLT / ECal).",
-                message="HARD_VIOLATION: non-finite values detected in trl_line_phase_deg.",
-                details={"classification": "ERROR_BOX_NON_FINITE", "term": "trl_line_phase_deg"},
-            )
+            return _non_finite_res("trl_line_phase_deg")
         ph = ph_raw % 180.0
         dist_sing = np.minimum(ph, 180.0 - ph)
         trl_singular_count = int(np.sum(dist_sing < trl_singularity_margin_deg))

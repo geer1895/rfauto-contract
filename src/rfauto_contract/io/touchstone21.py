@@ -41,19 +41,6 @@ class TouchstoneConsistencyWarning(UserWarning):
     """Non-fatal Touchstone header inconsistency (data is still loaded read-only)."""
 
 
-def _to_complex(a: float, b: float, fmt: str) -> complex:
-    if fmt == "RI":
-        return complex(a, b)
-    if fmt == "MA":
-        rad = math.radians(b)
-        return complex(a * math.cos(rad), a * math.sin(rad))
-    if fmt == "DB":
-        mag = 10.0 ** (a / 20.0)
-        rad = math.radians(b)
-        return complex(mag * math.cos(rad), mag * math.sin(rad))
-    raise TouchstoneLoadError(f"Unsupported Touchstone data format: {fmt!r}")
-
-
 def build_mixed_mode_transform(
     mm_tokens: list[str], n_ports: int
 ) -> npt.NDArray[np.complex128]:

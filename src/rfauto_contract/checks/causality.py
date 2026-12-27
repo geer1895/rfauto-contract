@@ -34,17 +34,6 @@ def _estimate_conservative_delay(
     return float(max(0.0, float(np.percentile(tau_local, 5.0))))
 
 
-def _eval_cheby1_min_phase(
-    w_norm: npt.NDArray[np.float64], w_cut_norm: float
-) -> npt.NDArray[np.complex128]:
-    """Evaluate 5th-order 3 dB ripple analog Chebyshev-I minimum-phase lowpass F(j*w_norm)."""
-    b, a = signal.cheby1(5, 3.0, w_cut_norm, btype="low", analog=True, output="ba")
-    s = 1j * w_norm
-    num = np.polyval(b, s)
-    den = np.polyval(a, s)
-    return np.asarray(num / den, dtype=np.complex128)
-
-
 def _compute_triverio_grid_data(
     freqs_hz: npt.NDArray[np.float64],
     *,
@@ -188,11 +177,9 @@ def _triverio_fdr_channel(
     *,
     is_passive: bool,
     noise_floor: float,
-    trunc_cache: dict[tuple[float, float], float] | None = None,
     grid_data: dict[str, object] | None = None,
 ) -> dict[str, float]:
     """Run vectorized Triverio (2013/2014) filtered dispersion relation on one S_ij(f)."""
-    _ = trunc_cache
     gd = (
         grid_data
         if grid_data is not None
@@ -494,33 +481,71 @@ def _fit_causal_vf_residual(
     *,
     max_poles_total: int = 40,
     channel: tuple[int, int] | None = None,
-) -> tuple[float, int]:
-    """Secondary confirmation: strictly LHP-pole Vector Fitting on subsampled worst channel."""
+    tau0_s: float = 0.0,
+) -> tuple[float, int, bool]:
+    """Secondary confirmation: strictly LHP-pole Vector Fitting on normalized, de-delayed data.
+
+    Strips the Stage-1 conservative front delay ``tau0_s`` before fitting so electrically long
+    cables/lines do not blow up pole counts, enforces anti-aliasing decimation
+    (``max_phase_step_rad <= pi/4``), and normalizes frequencies to ``[0, 1]`` for O(1)
+    conditioning of the pole-relocation linear system.
+
+    Returns ``(best_rmse, best_order, vf_converged)``.
+    """
     import skrf
     from skrf.vectorFitting import VectorFitting
 
-    # Decimate dense sweeps (e.g. 6401 pts -> 301 pts) and fit worst channel only for speed.
     freqs = net.freq_hz
     s_mat = net.s
     z0_mat = net.z0_matrix()
     if channel is not None:
         i, j = channel
-        s_fit = s_mat[:, i : i + 1, j : j + 1]
-        z0_fit = z0_mat[:, j : j + 1]
+        s_fit = s_mat[:, i : i + 1, j : j + 1].copy()
+        z0_fit = z0_mat[:, j : j + 1].copy()
     else:
-        s_fit = s_mat
-        z0_fit = z0_mat
-    if freqs.size > 301:
-        sub = np.linspace(0, freqs.size - 1, 301, dtype=int)
-        freqs = freqs[sub]
-        s_fit = s_fit[sub]
-        z0_fit = z0_fit[sub]
+        s_fit = s_mat.copy()
+        z0_fit = z0_mat.copy()
 
-    freq = skrf.Frequency.from_f(freqs, unit="Hz")
-    ntwk = skrf.Network(frequency=freq, s=s_fit.copy(), z0=z0_fit.copy())
+    # Strip conservative front delay tau0_s before VF so long lines fit with low order.
+    if tau0_s > 0.0:
+        phase_peel = np.exp(1j * 2.0 * math.pi * freqs * tau0_s)
+        s_fit = s_fit * phase_peel[:, None, None]
+
+    # Anti-aliasing decimation: ensure adjacent phase step stays <= pi/4 rad.
+    if freqs.size > 301:
+        max_phase_step_limit = math.pi / 4.0
+        target_pts = 301
+        chosen_sub: npt.NDArray[np.int_] | None = None
+        while target_pts <= min(freqs.size, 1201):
+            sub = np.linspace(0, freqs.size - 1, target_pts, dtype=int)
+            sub = np.unique(sub)
+            s_sub = s_fit[sub]
+            max_step = 0.0
+            for ii in range(s_sub.shape[1]):
+                for jj in range(s_sub.shape[2]):
+                    ch = s_sub[:, ii, jj]
+                    valid = (np.abs(ch[1:]) > 1e-6) & (np.abs(ch[:-1]) > 1e-6)
+                    if bool(np.any(valid)):
+                        dphi = np.abs(np.angle(ch[1:][valid] * np.conj(ch[:-1][valid])))
+                        max_step = max(max_step, float(np.max(dphi)))
+            chosen_sub = sub
+            if max_step <= max_phase_step_limit:
+                break
+            target_pts = freqs.size if target_pts >= 900 else target_pts * 2
+        if chosen_sub is not None:
+            freqs = freqs[chosen_sub]
+            s_fit = s_fit[chosen_sub]
+            z0_fit = z0_fit[chosen_sub]
+
+    # Normalize frequencies to [0, 1] so Cauchy / pole-relocation matrices stay O(1).
+    f_scale = max(float(freqs[-1]), 1.0)
+    f_norm = freqs / f_scale
+    freq = skrf.Frequency.from_f(f_norm, unit="Hz")
+    ntwk = skrf.Network(frequency=freq, s=s_fit, z0=z0_fit)
 
     best_rmse = math.inf
     best_order = 0
+    best_converged = False
     candidate_orders = [(2, 2), (2, 4), (3, 6), (4, 10), (4, 16)]
     max_safe = min(max_poles_total, max(2, freqs.size // 3))
 
@@ -529,14 +554,9 @@ def _fit_causal_vf_residual(
         if order > max_safe:
             continue
         try:
-            # Thread-local errstate replaces coarse global _VF_LOCK contention.
             vf = VectorFitting(ntwk)
-            with warnings.catch_warnings(), np.errstate(all="ignore"):
-                warnings.filterwarnings(
-                    "ignore",
-                    message=".*passivity_enforce.*",
-                    category=UserWarning,
-                )
+            with warnings.catch_warnings(record=True) as caught, np.errstate(all="ignore"):
+                warnings.simplefilter("always")
                 vf.vector_fit(
                     n_poles_real=n_real,
                     n_poles_cmplx=n_cmplx,
@@ -545,6 +565,11 @@ def _fit_causal_vf_residual(
                     fit_proportional=False,
                     enforce_dc=False,
                 )
+            did_not_converge = any(
+                "did not converge" in str(w.message).lower()
+                or "maximum number of iterations" in str(w.message).lower()
+                for w in caught
+            )
             poles = np.asarray(vf.poles, dtype=np.complex128)
             if poles.size > 0 and not np.all(poles.real < 0.0):
                 continue
@@ -556,15 +581,20 @@ def _fit_causal_vf_residual(
                     rms = float(vf.get_rms_error(ii, jj))
                     ref = float(np.sqrt(np.mean(np.abs(s_fit[:, ii, jj]) ** 2)))
                     worst_rel = max(worst_rel, rms / max(ref, 1e-6))
-            if math.isfinite(worst_rel) and worst_rel < best_rmse:
+            converged_here = not did_not_converge
+            if math.isfinite(worst_rel) and (
+                (converged_here and not best_converged)
+                or (converged_here == best_converged and worst_rel < best_rmse)
+            ):
                 best_rmse = worst_rel
                 best_order = order
-            if best_rmse < 1e-3:
+                best_converged = converged_here
+            if best_converged and best_rmse < 1e-3:
                 break
         except Exception:
             continue
 
-    return best_rmse, best_order
+    return best_rmse, best_order, best_converged
 
 
 def check_causality(
@@ -619,8 +649,9 @@ def check_causality(
     worst_excess = -math.inf
     worst_recon = 0.0
     worst_freq = float(net.freq_hz[0])
-    worst_min_trunc = math.inf
+    worst_min_trunc = 0.0
     max_tau0 = 0.0
+    worst_tau0 = 0.0
 
     from rfauto_contract.checks.forensics import select_dominant_pairs
 
@@ -636,13 +667,14 @@ def check_causality(
             grid_data=grid_data,
         )
         max_tau0 = max(max_tau0, ch["tau0_s"])
-        worst_min_trunc = min(worst_min_trunc, ch["min_trunc_half"])
+        worst_min_trunc = max(worst_min_trunc, ch["min_trunc_half"])
         if ch["max_recon_err"] > worst_recon:
             worst_recon = ch["max_recon_err"]
         if ch["max_excess"] > worst_excess:
             worst_excess = ch["max_excess"]
             worst_freq = ch["worst_freq_hz"]
             worst_pair = (i, j)
+            worst_tau0 = ch["tau0_s"]
 
     if worst_min_trunc > 0.20:
         f_min_hz = float(net.freq_hz[0])
@@ -730,9 +762,11 @@ def check_causality(
         )
 
     # Stage 2: FDR exceeded bound -> confirm with strictly LHP causal Vector Fitting.
-    vf_rmse, order_used = _fit_causal_vf_residual(net, channel=worst_pair)
+    vf_rmse, order_used, vf_converged = _fit_causal_vf_residual(
+        net, channel=worst_pair, tau0_s=worst_tau0
+    )
     vf_gate = max(min(rmse_tol, 0.05), 3.0 * noise_floor)
-    if not math.isfinite(vf_rmse):
+    if not math.isfinite(vf_rmse) or not vf_converged:
         status = CheckStatus.WARN if mode != "fail" else CheckStatus.FAIL
         return CheckResult(
             rule_id="checks.causality",
@@ -752,6 +786,8 @@ def check_causality(
                 "method": "triverio_fdr_two_stage",
                 "stage2_triggered": True,
                 "vf_converged": False,
+                "peeled_delay_s": worst_tau0,
+                "vf_rel_rmse": vf_rmse if math.isfinite(vf_rmse) else None,
                 "bode_blaschke": bode_blaschke,
             },
         )
@@ -776,8 +812,10 @@ def check_causality(
             details={
                 "method": "triverio_fdr_two_stage",
                 "stage2_triggered": True,
+                "vf_converged": True,
                 "vf_order": order_used,
                 "vf_rel_rmse": vf_rmse,
+                "peeled_delay_s": worst_tau0,
                 "fdr_excess": worst_excess,
                 "bode_blaschke": bode_blaschke,
             },
@@ -809,8 +847,10 @@ def check_causality(
         details={
             "method": "triverio_fdr_two_stage",
             "stage2_triggered": True,
+            "vf_converged": True,
             "vf_order": order_used,
             "vf_rel_rmse": vf_rmse,
+            "peeled_delay_s": worst_tau0,
             "fdr_excess": worst_excess,
             "bode_blaschke": bode_blaschke,
         },

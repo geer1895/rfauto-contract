@@ -11,7 +11,9 @@ from rfauto_contract.bounds.analytical_bounds import (
     EXACT_CUBIC_IIP3_MINUS_IP1DB_DB,
     compute_adc_enob_ceiling,
     compute_bondwire_inductance_h,
+    compute_chu_q,
     compute_class_b_backoff_efficiency,
+    compute_coax_max_power_w,
     compute_coax_te11_cutoff_hz,
     compute_coax_z0_ohm,
     compute_cohn_il_db,
@@ -23,6 +25,7 @@ from rfauto_contract.bounds.analytical_bounds import (
     compute_fspl_db,
     compute_irr_db,
     compute_leeson_phase_noise_dbc_hz,
+    compute_max_fbw,
     compute_max_grating_free_spacing_m,
     compute_mds_sensitivity_dbm,
     compute_mimo_jensen_upper_bound_bps,
@@ -99,6 +102,33 @@ def compute_pareto_curve(
         return None
 
 
+def _make_curve(
+    rule_key: str,
+    title: str,
+    x_label: str,
+    y_label: str,
+    x_vals: np.ndarray | list[float] | list[int],
+    series: list[tuple[str, str, np.ndarray | list[float]]],
+    design_point: dict[str, Any] | None,
+    annotation: str,
+) -> dict[str, Any]:
+    """Declarative builder for normalized Pareto curve payloads."""
+    return {
+        "rule_key": rule_key,
+        "title": title,
+        "x_label": x_label,
+        "y_label": y_label,
+        "x": (
+            [int(x) for x in x_vals]
+            if isinstance(x_vals, list) and x_vals and isinstance(x_vals[0], int)
+            else [round(float(x), 4) for x in x_vals]
+        ),
+        "series": [{"name": nm, "color": col, "y": _rlist(ys)} for nm, col, ys in series],
+        "design_point": design_point,
+        "annotation": annotation,
+    }
+
+
 def _compute_pareto_curve_impl(
     rule_key: str, config: dict[str, Any] | None = None
 ) -> dict[str, Any] | None:
@@ -107,15 +137,22 @@ def _compute_pareto_curve_impl(
 
     if key in ("chu_harrington", "chu", "small_antenna"):
         vswr = float(cfg.get("target_vswr", 2.0))
-        eta = float(cfg.get("min_radiation_efficiency", 0.9))
+        eta = max(0.05, min(1.0, float(cfg.get("min_radiation_efficiency", 0.9))))
         single_mode = parse_bool(cfg.get("single_mode_linear_pol", False), default=False)
         gamma = max(1e-6, min(0.999, (vswr - 1.0) / (vswr + 1.0)))
         ka_vals = np.linspace(0.2, 1.0, 41)
-        coef = 1.0 if single_mode else 0.5
-        q_chu = coef / (ka_vals**3) + 1.0 / ka_vals
-        q_loaded = q_chu * max(0.05, min(1.0, eta))
-        fbw_unmatched = 100.0 * (2.0 * gamma) / (q_loaded * math.sqrt(1.0 - gamma**2))
-        fbw_bf = 100.0 * math.pi / (q_loaded * math.log(1.0 / gamma))
+        # Delegate directly to analytical_bounds (exact series-RLC FBW, eliminates +22% drift).
+        q_chus = [compute_chu_q(float(k), dual_mode=not single_mode) for k in ka_vals]
+        fbw_unmatched = [
+            100.0
+            * compute_max_fbw(q, efficiency=eta, max_gamma=gamma, matching_stages="none")
+            for q in q_chus
+        ]
+        fbw_bf = [
+            100.0
+            * compute_max_fbw(q, efficiency=eta, max_gamma=gamma, matching_stages="multi_stage")
+            for q in q_chus
+        ]
         dp: dict[str, Any] | None = None
         try:
             f0 = parse_frequency_hz(cfg.get("f0", "2.4 GHz"))
@@ -127,19 +164,19 @@ def _compute_pareto_curve_impl(
         except Exception:  # noqa: BLE001
             dp = None
         mode_note = "single-mode linear pol" if single_mode else "dual-mode lower bound"
-        return {
-            "rule_key": "chu_harrington",
-            "title": "Chu-Harrington: FBW Ceiling vs Electrical Size (ka)",
-            "x_label": "ka (rad)",
-            "y_label": "Max FBW (%)",
-            "x": [round(float(x), 4) for x in ka_vals],
-            "series": [
-                {"name": "Unmatched 1-Res (%)", "color": "#4D9DFF", "y": _rlist(fbw_unmatched)},
-                {"name": "Bode-Fano Matched (%)", "color": "#3DD68C", "y": _rlist(fbw_bf)},
+        return _make_curve(
+            "chu_harrington",
+            "Chu-Harrington: FBW Ceiling vs Electrical Size (ka)",
+            "ka (rad)",
+            "Max FBW (%)",
+            ka_vals,
+            [
+                ("Unmatched 1-Res (%)", "#4D9DFF", fbw_unmatched),
+                ("Bode-Fano Matched (%)", "#3DD68C", fbw_bf),
             ],
-            "design_point": dp,
-            "annotation": f"VSWR={vswr:.2f}, eta={eta:.2f} ({mode_note})",
-        }
+            dp,
+            f"VSWR={vswr:.2f}, eta={eta:.2f} ({mode_note})",
+        )
 
     if key in ("bode_fano_canonical", "bode_fano"):
         r_ohm = float(cfg.get("r_ohm", 50.0))
@@ -204,31 +241,43 @@ def _compute_pareto_curve_impl(
         }
 
     if key in ("power_handling_breakdown", "power_breakdown"):
-        z_vals = np.linspace(10.0, 100.0, 91)
-        ln_ba = z_vals / 60.0
-        p_norm = (ln_ba * np.exp(-2.0 * ln_ba)) / (0.5 * math.exp(-1.0))
+        er = max(1.0, float(cfg.get("er", 1.0)))
+        sqrt_er = math.sqrt(er)
+        b_ref_m = 3.5e-3
+        e_ref = 3.0e6
+        # Peak coaxial power occurs at b/a = exp(0.5) => Z0_opt = 30 / sqrt(er) Ohm.
+        p_opt = compute_coax_max_power_w(b_ref_m * math.exp(-0.5), b_ref_m, e_ref, er=er)
+        z_opt = 30.0 / sqrt_er
+        z_vals = np.linspace(max(5.0, z_opt * 0.3), max(100.0, 100.0 / sqrt_er), 91)
+        p_norm = [
+            compute_coax_max_power_w(
+                b_ref_m * math.exp(-float(z) * sqrt_er / 60.0), b_ref_m, e_ref, er=er
+            )
+            / p_opt
+            for z in z_vals
+        ]
         dp = None
         try:
             a_m = parse_length_m(cfg.get("inner_r", "1.5 mm"))
             b_m = parse_length_m(cfg.get("outer_r", "3.5 mm"))
-            er = max(1.0, float(cfg.get("er", 1.0)))
             if b_m > a_m > 0.0:
-                z_pt = 60.0 / math.sqrt(er) * math.log(b_m / a_m)
-                x_pt = math.log(b_m / a_m)
-                p_pt = (x_pt * math.exp(-2.0 * x_pt)) / (0.5 * math.exp(-1.0))
+                z_pt = compute_coax_z0_ohm(a_m, b_m, er=er)
+                p_pt = compute_coax_max_power_w(a_m, b_m, e_ref, er=er) / compute_coax_max_power_w(
+                    b_m * math.exp(-0.5), b_m, e_ref, er=er
+                )
                 dp = {"x": round(z_pt, 2), "y": round(p_pt, 3), "label": f"{z_pt:.1f} Ω"}
         except Exception:  # noqa: BLE001
             dp = None
-        return {
-            "rule_key": "power_handling_breakdown",
-            "title": "Coax Breakdown Power vs Impedance (Fixed Outer Radius b)",
-            "x_label": "Coax Z0 (Ohm)",
-            "y_label": "Normalized P_max",
-            "x": [round(float(x), 2) for x in z_vals],
-            "series": [{"name": "Normalized P_max", "color": "#3DD68C", "y": _rlist(p_norm)}],
-            "design_point": dp,
-            "annotation": "SymPy optimum: b/a = exp(0.5) => Z0 = 30.0 Ohm (air dielectric)",
-        }
+        return _make_curve(
+            "power_handling_breakdown",
+            f"Coax Breakdown Power vs Impedance (Fixed Outer Radius b, εr={er:g})",
+            "Coax Z0 (Ohm)",
+            "Normalized P_max",
+            z_vals,
+            [("Normalized P_max", "#3DD68C", p_norm)],
+            dp,
+            f"SymPy optimum: b/a = exp(0.5) => Z0 = {z_opt:.1f} Ω (εr={er:g})",
+        )
 
     if key in ("balun_phase_amp_balance", "balun_cmrr"):
         amp_db = float(cfg.get("amp_imbalance_db", 0.5))

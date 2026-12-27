@@ -28,7 +28,6 @@ I18N: dict[str, dict[str, str]] = {
     "search_grp_ds": {"zh": "样本文件", "en": "Datasets"},
     "search_grp_rule": {"zh": "物理极限规则", "en": "Physics Bounds"},
     "search_grp_term": {"zh": "术语说明", "en": "Glossary"},
-    "btn_guide": {"zh": "导览", "en": "Guide"},
     "btn_glossary": {"zh": "术语", "en": "Glossary"},
     "btn_lang": {"zh": "EN", "en": "中文"},
     "theme_dark": {"zh": "深色", "en": "Dark"},
@@ -89,17 +88,12 @@ I18N: dict[str, dict[str, str]] = {
             "cross-solver alignment, 2,580+ datasets, and declarative YAML spec checks."
         ),
     },
-    "home_hero_cta1": {"zh": "打开 BFU520 体检", "en": "Inspect BFU520"},
-    "home_hero_cta2": {"zh": "3 分钟交互导览", "en": "3-Min Guide"},
     "home_drop_t": {"zh": "拖入 Touchstone 文件立即分析", "en": "Drop Touchstone File Here"},
     "home_drop_sub": {
         "zh": ".s1p / .s2p / .s3p / .s4p / .s6p / .s8p / .ts · 本地解析不上传",
         "en": ".s1p / .s2p / .s3p / .s4p / .s6p / .s8p / .ts · Local only",
     },
-    "home_samples_t": {"zh": "真实开源样本（实时缩略曲线）", "en": "Live Real-World Specimens"},
-    "home_samples_sub": {"zh": "点击卡片直接进入 VNA 体检台", "en": "Click to open in VNA deck"},
     "home_ceilings_t": {"zh": "高频物理极限速查", "en": "Quick Physics Ceilings"},
-    "home_ceilings_sub": {"zh": "仿真前先算底线，避免无效建模", "en": "Screen specs before EM"},
     "home_selftest_cta": {"zh": "裁判自检（6 项对照）", "en": "Self-Test (6 Controls)"},
     "qs_bfu_t": {"zh": "NXP BFU520 晶体管", "en": "NXP BFU520 Transistor"},
     "qs_bfu_d": {
@@ -120,12 +114,8 @@ I18N: dict[str, dict[str, str]] = {
     "hc_coax_d": {"zh": "固定外径下击穿功率峰值曲线", "en": "Peak power vs Z0 ceiling"},
     "hc_chu_t": {"zh": "电小天线 Chu 极限", "en": "Chu-Harrington ESA Limit"},
     "hc_chu_d": {"zh": "尺寸 ka 与最大带宽权衡", "en": "Electrical size ka vs FBW"},
-    "hc_3p_t": {"zh": "无耗三端口不可能定理", "en": "Lossless 3-Port Bound"},
-    "hc_3p_d": {"zh": "Takagi 反射下界 -9.54 dB", "en": "Takagi match floor -9.54 dB"},
     "hc_doherty_t": {"zh": "Doherty 功放回退效率", "en": "Doherty Back-Off Efficiency"},
     "hc_doherty_d": {"zh": "Raab 1987 理想回退曲线对比", "en": "Ideal Doherty vs Class-B OBO"},
-    "hc_pa_t": {"zh": "功放理想漏极效率（Class A–F）", "en": "PA Drain Efficiency (Class A–F)"},
-    "hc_pa_d": {"zh": "导通角与效率天花板曲线", "en": "Conduction angle vs η_D ceiling"},
     # Inspect workspace
     "insp_title": {"zh": "单文件体检", "en": "S-Parameter Inspector"},
     "insp_desc": {
@@ -137,7 +127,6 @@ I18N: dict[str, dict[str, str]] = {
     "btn_run_inspect": {"zh": "运行体检", "en": "Run"},
     "btn_browse_file": {"zh": "选择文件", "en": "Open File"},
     "drop_compact": {"zh": "拖入 .sNp / .ts", "en": "Drop .sNp / .ts"},
-    "plot_sweep_t": {"zh": "频率响应", "en": "Frequency Sweep"},
     "plot_sweep_hint": {
         "zh": "点击标定 M1/M2 · 拖拽放大 · 双击还原",
         "en": "Click pin M1/M2 · Drag zoom · Dbl-click reset",
@@ -193,9 +182,7 @@ I18N: dict[str, dict[str, str]] = {
     "dom_core": {"zh": "核心射频", "en": "Core RF"},
     "dom_sys": {"zh": "系统链路", "en": "System"},
     "btn_eval_bound": {"zh": "重新计算", "en": "Evaluate"},
-    "card_params": {"zh": "参数调节", "en": "Parameters"},
     "adv_json": {"zh": "高级 JSON 编辑", "en": "Advanced JSON"},
-    "plot_pareto": {"zh": "权衡天花板曲线（Pareto）", "en": "Pareto Ceiling Curve"},
     "pareto_empty": {
         "zh": "当前规则暂无解析扫描曲线（标有 ★ 的 27 条规则支持动态曲线）。",
         "en": "No analytical curve for this rule (27 rules marked ★ include live curves).",
@@ -262,13 +249,6 @@ I18N: dict[str, dict[str, str]] = {
         "zh": "MDS（最小可检信号）：由热噪声 kTB、级联噪声系数与所需最低信噪比决定的灵敏度底限。",
         "en": "MDS (Minimum Detectable Signal): kTB + NF + SNR_min thermal sensitivity floor.",
     },
-    "tip_enob": {
-        "zh": "ENOB（有效位数）：计入量化噪声与时钟孔径抖动后的 ADC 实际有效分辨率。",
-        "en": (
-            "ENOB (Effective Number of Bits): actual ADC resolution after quantization "
-            "and clock aperture jitter."
-        ),
-    },
     "tip_bottleneck": {
         "zh": (
             "瓶颈级（Bottleneck Stage）：在整条链路中对噪声恶化、失真或目标超限"
@@ -294,8 +274,6 @@ I18N: dict[str, dict[str, str]] = {
     "btn_cmp_demo1": {"zh": "Hammerstad vs Kirschning", "en": "Hammerstad vs Kirschning"},
     "btn_cmp_demo2": {"zh": "CABLE1 RX vs TX（4P）", "en": "CABLE1 RX vs TX (4P)"},
     "btn_cmp_demo3": {"zh": "时延偏移仲裁示例", "en": "Port-Delay Pair"},
-    "drop_base": {"zh": "拖入基准文件或输入文件名", "en": "Drop baseline or type name"},
-    "drop_cand": {"zh": "拖入对比文件或输入文件名", "en": "Drop candidate or type name"},
     "plot_overlay": {"zh": "重叠频段叠加（dB）", "en": "Overlay (dB)"},
     "plot_resid": {"zh": "逐频点残差 ΔdB（含 ±1 dB 走廊）", "en": "Residual ΔdB (±1 dB)"},
     "cmp_kpi_pts": {"zh": "重叠频段", "en": "Shared Band"},
@@ -350,7 +328,6 @@ I18N: dict[str, dict[str, str]] = {
     "selftest_btn": {"zh": "立即运行自检", "en": "Run Self-Test"},
     # Right Inspector
     "ri_title": {"zh": "仪器检视器", "en": "Inspector"},
-    "ri_toggle": {"zh": "折叠/展开检视器", "en": "Toggle inspector"},
     "ri_none": {"zh": "尚未加载样本文件", "en": "No active specimen"},
     "ri_leds": {"zh": "物理状态灯", "en": "Physics LEDs"},
     "led_integrity": {"zh": "完整性", "en": "Integrity"},
@@ -441,7 +418,6 @@ I18N: dict[str, dict[str, str]] = {
     "home_ceilings_open": {"zh": "打开计算 →", "en": "Open →"},
     "btn_split_on": {"zh": "分屏", "en": "Split"},
     "btn_split_off": {"zh": "合屏", "en": "Overlay"},
-    "card_loader": {"zh": "样本载入", "en": "Load Specimen"},
     "card_help_label": {"zh": "这是什么", "en": "What is this?"},
     "help_inspect_checks": {
         "zh": (
@@ -461,7 +437,6 @@ I18N: dict[str, dict[str, str]] = {
         ),
     },
     "side_curves_title": {"zh": "曲线读数与范围", "en": "Curve Readouts"},
-    "side_markers_title": {"zh": "Marker 与游标", "en": "Markers & Cursor"},
     "no_marker_hint": {
         "zh": "在左侧曲线点击即可标定 M1 / M2 并自动计算差值。",
         "en": "Click on the S-parameter plot to pin M1 / M2 markers.",
@@ -483,7 +458,6 @@ I18N: dict[str, dict[str, str]] = {
     "ovl_stab": {"zh": "稳定圆", "en": "Stability Circles"},
     "ovl_noise": {"zh": "等噪声圆", "en": "NF Circles"},
     "ovl_q": {"zh": "等 Q 线", "en": "Const-Q"},
-    "imp_title": {"zh": "复阻抗与等效元件", "en": "Impedance & Equivalent"},
     "btn_to_contract": {"zh": "生成契约并核验", "en": "Verify as Contract"},
     "btn_export_svg": {"zh": "下载 SVG", "en": "Export SVG"},
     "stab_title": {
@@ -520,7 +494,6 @@ I18N: dict[str, dict[str, str]] = {
     },
     "lm_freq_lbl": {"zh": "目标匹配频率 (GHz)", "en": "Target Freq (GHz)"},
     "lm_btn_run": {"zh": "综合匹配网络", "en": "Synthesize"},
-    "lm_pick_sol": {"zh": "选择拓扑方案", "en": "Select Topology"},
     "lm_before": {"zh": "匹配前 S11", "en": "Before S11"},
     "lm_after": {"zh": "匹配后 S11", "en": "After S11"},
     "lm_smith_t": {"zh": "匹配轨迹（Smith 圆图）", "en": "Matching Trajectory (Smith)"},
@@ -528,7 +501,6 @@ I18N: dict[str, dict[str, str]] = {
     "lm_q_lbl": {"zh": "有载 Q", "en": "Loaded Q"},
     "lm_bw_lbl": {"zh": "-10 dB 带宽", "en": "-10 dB BW"},
     "bounds_assumptions": {"zh": "已核验前置假设", "en": "Verified Assumptions"},
-    "bounds_design_pt": {"zh": "当前设计点", "en": "Design Point"},
     "bounds_pareto_count": {"zh": "含权衡曲线", "en": "Pareto Curves"},
     "cmp_pair_lbl": {"zh": "查看端口对", "en": "Port Pair"},
     "cmp_matrix_t": {"zh": "全矩阵端口对偏差汇总", "en": "Per-Pair Discrepancy Matrix"},
@@ -558,7 +530,6 @@ I18N: dict[str, dict[str, str]] = {
     "batch_kpi_cpk": {"zh": "制程能力 Cpk", "en": "Cpk"},
     "batch_kpi_worst": {"zh": "最差裕度", "en": "Worst Margin"},
     "batch_cloud_t": {"zh": "多工艺角包络叠加与禁区掩模", "en": "Corner Envelope & Masks"},
-    "batch_table_t": {"zh": "逐工艺角核验明细", "en": "Per-Corner Results"},
     "th_corner": {"zh": "工艺角文件", "en": "Corner"},
     "th_worst_mgn": {"zh": "最差裕度", "en": "Worst Margin"},
     "batch_empty": {

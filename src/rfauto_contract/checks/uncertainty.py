@@ -156,12 +156,12 @@ def evaluate_guard_band(
             f"(margin={margin:+.4g} > U={u_exp:.4g}, k={gum['k_factor']:.3f}, "
             f"nu_eff={gum['nu_eff']:.1f})."
         )
-    elif margin >= 0.0:
+    elif margin >= -u_exp:
         status = CheckStatus.WARN
         diag = "GUARD_BAND_WARN"
         msg = (
             f"GUARD_BAND_WARN: y={measured:.4g} ± {u_exp:.4g} {units} overlaps limit {limit:.4g} "
-            f"(0 <= margin={margin:+.4g} <= U={u_exp:.4g}, k={gum['k_factor']:.3f}, "
+            f"(-U <= margin={margin:+.4g} <= U={u_exp:.4g}, k={gum['k_factor']:.3f}, "
             f"nu_eff={gum['nu_eff']:.1f})."
         )
     else:
@@ -169,7 +169,7 @@ def evaluate_guard_band(
         diag = "FAIL_OUT_OF_SPEC"
         msg = (
             f"Guard-banded FAIL: y={measured:.4g} ± {u_exp:.4g} {units} violates limit {limit:.4g} "
-            f"(margin={margin:+.4g} < 0)."
+            f"(margin={margin:+.4g} < -U={-u_exp:.4g})."
         )
 
     return CheckResult(
@@ -569,7 +569,16 @@ def propagate_sparam_uncertainty_margin(
         raise ValueError(f"Unsupported metric {metric!r}; expected s_db|s_mag|s_phase_deg.")
 
     u_exp = k * u_c
-    if op in ("<=", "<"):
+    if metric == "s_phase_deg":
+        # Wrap circular phase difference into (-180, 180] deg across +/-180 deg branch cut.
+        wrapped_diff = ((measured - limit + 180.0) % 360.0) - 180.0
+        if op in ("<=", "<"):
+            margin = -wrapped_diff
+        elif op in (">=", ">"):
+            margin = wrapped_diff
+        else:
+            raise ValueError(f"Unsupported operator: {op!r}")
+    elif op in ("<=", "<"):
         margin = limit - measured
     elif op in (">=", ">"):
         margin = measured - limit

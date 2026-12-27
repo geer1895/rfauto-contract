@@ -750,7 +750,7 @@ def test_p2_regression_suite(tmp_path: Path) -> None:
     # P2-7: version banner uses __version__ (no stale v1.1.0)
     srv_src = Path(__file__).resolve().parents[2] / "src/rfauto_contract/web/server.py"
     assert "v1.1.0" not in srv_src.read_text(encoding="utf-8")
-    assert __version__ == "1.5.0"
+    assert __version__ == "1.6.0"
 
     # P2-8: TS 2.1 and CITIFILE preserve NaN S-parameters for forensics
     p_ts21_nan = tmp_path / "nan_v21.ts"

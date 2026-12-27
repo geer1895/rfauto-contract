@@ -18,14 +18,14 @@
   <img alt="RFAuto Ecosystem" src="https://img.shields.io/badge/RFAuto-S--Param%20Checker-059669?style=flat-square" />
   <img alt="100% Standalone" src="https://img.shields.io/badge/100%25-Standalone-059669?style=flat-square" />
   <img alt="Zero-Solver · Zero-LLM" src="https://img.shields.io/badge/Zero--Solver-Zero--LLM-475569?style=flat-square" />
-  <img alt="状态: 维护版 v1.5.0" src="https://img.shields.io/badge/Status-Maintenance%20(v1.5.0)-059669?style=flat-square" />
+  <img alt="状态: 维护版 v1.6.0" src="https://img.shields.io/badge/Status-Maintenance%20(v1.6.0)-059669?style=flat-square" />
 </p>
 
 <p align="center">
   <strong>技术说明：</strong> <a href="docs/TECHNICAL_OVERVIEW_zh.md">图文技术指南（流程 · 截图 · 踩坑复盘）</a> · <a href="docs/TECHNICAL_OVERVIEW.md">Technical Guide (EN)</a> · <a href="AGENTS.md">AGENTS.md</a> · <a href="llms.txt">llms.txt</a>
 </p>
 
-> **项目状态 — Bug 修复维护版（`v1.5.0`）：** 核心检查功能已经开发完毕并通过验证，包括 40 条与代码双向核对的物理极限、只读 `.sNp`/`.ts`/`.cti`/`.mdf` 体检、多端口混模与内部环路稳定性、相控阵扫描盲点、功放 X 参数/Load-Pull 大信号检查、IEEE 370/TRL/12 项误差分析，以及投板前 Gerber / `IPC-D-356A` 网表核对。后续基本不再加新功能，只修 Bug 和兼容新仪器格式。可以先看 [中文图文技术指南](docs/TECHNICAL_OVERVIEW_zh.md)、[英文技术指南](docs/TECHNICAL_OVERVIEW.md)、[适用条件与盲区说明（FIDELITY.md）](docs/FIDELITY.md)、[数学规范](docs/MATHEMATICAL_SPEC.md) 或 [实战教程](docs/TUTORIAL_zh.md)。
+> **项目状态 — Bug 修复维护版（`v1.6.0`）：** 核心检查功能已经开发完毕并通过验证，包括 40 条与代码双向核对的物理极限、只读 `.sNp`/`.ts`/`.cti`/`.mdf` 体检、多端口混模与内部环路稳定性、相控阵扫描盲点、功放 X 参数/Load-Pull 大信号检查、IEEE 370/TRL/12 项误差分析，以及投板前 Gerber / `IPC-D-356A` 网表核对。后续基本不再加新功能，只修 Bug 和兼容新仪器格式。可以先看 [中文图文技术指南](docs/TECHNICAL_OVERVIEW_zh.md)、[英文技术指南](docs/TECHNICAL_OVERVIEW.md)、[适用条件与盲区说明（FIDELITY.md）](docs/FIDELITY.md)、[数学规范](docs/MATHEMATICAL_SPEC.md) 或 [实战教程](docs/TUTORIAL_zh.md)。
 
 ## 30 秒看懂：它是干什么的？
 
@@ -53,7 +53,7 @@
 - 想管 **本地离线历史工程资料** → 装 `rfauto-kb`。
 - 想用 **开源高速频域电磁扫频引擎** → 装 `rfauto-helm`。
 
-> 🤖 **交给 AI 编程助手使用？** 下载后让它先读 [`AGENTS.md`](AGENTS.md)（另附 [`llms.txt`](llms.txt)），里面列好了常用命令、退出码含义、Python 调用写法和 5 条注意事项。详细技能说明在 [`skills/rfauto-contract/SKILL.md`](skills/rfauto-contract/SKILL.md)，也提供可选的 **19 个只读 MCP 工具**。
+> 🤖 **交给 AI 编程助手使用？** 下载后让它先读 [`AGENTS.md`](AGENTS.md)（另附 [`llms.txt`](llms.txt)），里面列好了常用命令、退出码含义、Python 调用写法和 5 条注意事项。详细技能说明在 [`skills/rfauto-contract/SKILL.md`](skills/rfauto-contract/SKILL.md)，也提供可选的 **19 个 MCP 工具**（18 个只读 + 1 个写测试夹具的 `rf_inject_fault`）。
 
 ---
 
@@ -81,7 +81,7 @@
 
 ```bash
 # 方式 A：直接安装从 GitHub Release 下载的 wheel 包（离线开箱即用）
-pip install rfauto_contract-1.5.0-py3-none-any.whl
+pip install rfauto_contract-1.6.0-py3-none-any.whl
 
 # 方式 B：解压 GitHub 源码压缩包（ZIP/tar.gz）后直接安装
 pip install .   # 需要 MCP 工具可改用：pip install ".[mcp]"
@@ -92,7 +92,7 @@ cd rfauto-contract
 pip install -e ".[mcp]"   # 或：pip install -e .  /  pip install -e ".[dev]"
 
 # 方式 D：在 CI 或其他环境里直接按 Tag 安装固定版本
-pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.5.0"
+pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.6.0"
 ```
 
 与 `rfauto`、`rfauto-kb`、`rfauto-helm` 装在同一环境里时，无需任何硬性代码依赖，既能通过 `.rfpack.zip` 等标准文件互通，也会自动注册 `entry_points`。
@@ -186,14 +186,14 @@ print(report.overall_status.value, report.exit_code)
 - **不强绑 `rfauto`**：装在一起就能自动挂载 `rfauto.hooks`、`rfauto.exporters` 和 `rfauto.candidate_gates`；源代码里没有任何 `import rfauto`。
 
 <details>
-<summary><b>展开查看详细规格与数据集说明（`v1.5.0`）</b></summary>
+<summary><b>展开查看详细规格与数据集说明（`v1.6.0`）</b></summary>
 
 - **文件读取**：纯 NumPy 快速 Touchstone 1.0/2.0 读取器（`io/touchstone_fast.py`）+ `.cti` / `.mdf` / TS 2.1 统一入口（`io/touchstone.py`）。
 - **规则与指标**：40 条 SymPy 与源码双向核对的物理极限（`30` 基础 + `10` 系统；`6` 条读 `.sNp` + `34` 条解析计算）、27 条实时权衡曲线与 29 项指标（含免解卷绕群时延和相位线性度）。
 - **分析与计量模块**：哈密顿矩阵网格间无源检查、Pospieszalski/Bosma 噪声公理、向量化 Triverio-FDR 与带截断保护的 Bode-Blaschke 因果分析、去时延 AAA 欠采样检查、批处理全端口 TDR、只读 `filter-audit`（Cameron `N+2` 严格受 RL/条件数/RMSE 门槛控制）、`fixture`（2P/4P `2x-thru`、`1x-reflect`、`4n`、`deembed`）、`vna-12term` 与 `trl-kit`。
 - **2,581 份回归样本库**（`datasets/`）：`241` 份真实开源文件（来自 `scikit-rf`、`kit370`、`SQualCheck`，BSD-3-Clause / MIT，全部解析通过且 `0` 例因果假阳性）+ `2,340` 份确定性合成测试文件（Apache-2.0）。署名明细见 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)。
 - **良率统计**：支持多工艺角良率、单侧 95% Clopper-Pearson 置信下界（`LCB95`）与 `Cpk`。
-- **可选 MCP 服务**：源码安装 `pip install -e ".[mcp]"` 后提供 19 个只读工具与 2 个目录资源。
+- **可选 MCP 服务**：源码安装 `pip install -e ".[mcp]"` 后提供 19 个工具（18 个只读 + 1 个写夹具工具 `rf_inject_fault`）与 2 个目录资源。
 
 </details>
 
@@ -216,7 +216,7 @@ print(report.overall_status.value, report.exit_code)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {1.5.0},
+  version = {1.6.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -226,4 +226,4 @@ print(report.overall_status.value, report.exit_code)
 
 ## 更新日志
 
-更新日志：本次更新了 `v1.5.0` 版本，新增 `cam-signoff` 对 `rfauto-helm cam-equiv` 几何等价与 DC-LVS 报告的桥接（`convert_helm_cam_equiv`、`@model_validator`、可重复 `--cam-equiv-json`、MCP `cam_equiv_json` 与非递归 `sub_boards`）、`filter-audit` 只读原型诊断（`prototype_diagnostics`：`reflection_zeros_hz` / `qe_estimate` / `km_estimate`）、根级 `--version`/`-V` 参数以及 `rfpack.py` 的 `files_sha256` 完整性校验；优化了 `_detect_passband` 连续 `-3 dB` 主瓣与 `auto_rl_window` 自动选窗（仍诚实拦截过耦合带内凹陷并触发 `FILTER_MISMATCHED_RL_LT_8DB`）、Y/Z 双路失败择优返回较小 RMSE 分支、CAD/CAM `.sNp` 仲裁失败时的相位/参考面偏移 `remediation_hint` 提示、以及 `large-signal` 对 `phd_x_parameters` 与 `load_pull_receipt` 的解析；以及对于 `filter-audit` CLI/MCP 在 `HARD_VIOLATION`（`FILTER_NON_PASSIVE`）时的退出码 `2`、`vna-12term` 复数 JSON 数组解析、`feasibility --er` 纯 ASCII 帮助、`array-scan --positions` 缺失文件显式报错、`budget.py` 与 `mutator.py` 的 `allow_unicode=True`、`contract_loader.py` 含 `[` 字面路径优先检查及 `skrf` 回退路径的 `errors="replace"` 实现了更改。目前版本 v1.5.0
+更新日志：本次更新了 `v1.6.0`（Operation True Gold Round 2），修复 9 项 P0/P1 物理与数学缺陷（含哈密顿块 `h21 = gamma^2 * C^H Q^-1 C`、去时延与防混叠因果 VF 拟合、SI/PI 因果脉冲延时与逐符号 DFE/UI 等距 ERL/CTLE 噪声带宽放大/直流电感 MNA、`filter-audit` 最终实对称 `(M, delta_loss)` 重构与导纳极点阻尼、`cam-signoff` 移除 `scale_match: true` 绕过与 SVD 奇异值/梯形刻蚀 2 倍宽度修正/阻焊损耗因子/体介电常数过孔残桩谐振、4 维 Keysight MDIF `.xnp` 与 Maury `.lp`/Focus `.lpd` 解析、`fixture-forensics` 限带 1x 反射 SE 守卫与 4N 差分对/极坐标 TRL/反向 12 项误差检查、NDF 第一象限相位裕度与锥削相控阵边缘阵元误报修复、`spurious` 半中频区间与上变频模式、PDN 并联一致性校验、对称 ILAC-G8 护带与 `±180°` 相位包裹、以及 `from_skrf_network` 原生 `[Noise Data]` 回退），基线 pytest 警告清零（100 → 0）；优化了 `services/feasibility.py`（移除合成 4D 多胞体与内联 HTML 壳）、`services/budget.py`（渲染迁出至 `reporters/budget_report.py`、复用 `core/units.py`）与 `services/pareto.py`（声明式直调 `bounds/analytical_bounds.py`，彻底消除 `chu_harrington` 与 `power_handling_breakdown` 漂移）；以及对于 `services/verification.py` 等死代码、幽灵 `z3-solver` 依赖、重复 `serve` CLI 别名、死 JS 与 23 个死 i18n 键、`rf_inject_fault` 工具读写说明、`rf_audit_si_pi_channel` `.subckt` 支持、`rf_audit_sparam` 元数据丰富和 `diagnose --strict` 退出码实现了更改。目前版本 v1.6.0

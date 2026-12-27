@@ -1,6 +1,6 @@
 # rfauto-contract
 
-> Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` / CITIfile `.cti` / MDIF `.mdf` / `.xnp` / Load-Pull forensic referee (Apache-2.0, 100% standalone, **feature-complete `v1.5.0` maintenance mode**, GitHub-only distribution — no PyPI).
+> Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` / CITIfile `.cti` / MDIF `.mdf` / `.xnp` / Load-Pull forensic referee (Apache-2.0, 100% standalone, **feature-complete `v1.6.0` maintenance mode**, GitHub-only distribution — no PyPI).
 
 ## Agent Entry Points
 - [AGENTS.md](AGENTS.md): Task-to-command table, exit codes (`0/1/2/3`), minimal Python API, MCP server, and 5 non-negotiable rules.
@@ -45,5 +45,5 @@
 - `rfauto-contract self-test`
 
 ## Installation (GitHub-Only, No PyPI)
-- Wheel/sdist: https://github.com/geer1895/rfauto-contract/releases/tag/v1.5.0
-- Source: `pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.5.0"`
+- Wheel/sdist: https://github.com/geer1895/rfauto-contract/releases/tag/v1.6.0
+- Source: `pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.6.0"`

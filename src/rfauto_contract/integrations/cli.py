@@ -53,17 +53,20 @@ from rfauto_contract.reporters import (
     render_smith_svg,
     render_tdr_svg,
 )
+from rfauto_contract.reporters.budget_report import (
+    render_budget_html,
+    render_budget_markdown,
+)
+from rfauto_contract.reporters.feasibility_report import render_feasibility_html
 from rfauto_contract.services.budget import (
     LinkBudgetLoadError,
     emit_stage_contracts,
     evaluate_link_budget,
     load_budget_file,
-    render_budget_html,
-    render_budget_markdown,
 )
 from rfauto_contract.services.catalog import RuleCatalogService
 from rfauto_contract.services.diagnosis import diagnose_network
-from rfauto_contract.services.feasibility import compute_feasibility_map, render_feasibility_html
+from rfauto_contract.services.feasibility import compute_feasibility_map
 
 app = typer.Typer(
     name="rfauto-contract",
@@ -795,6 +798,13 @@ def diagnose(
         Path | None,
         typer.Option("--rfpack-out", help="Optional output path for .rfpack.zip bundle."),
     ] = None,
+    strict: Annotated[
+        bool,
+        typer.Option(
+            "--strict",
+            help="Exit 1 on any warning or forensic failure (exit 2 on corrupt/hard violation).",
+        ),
+    ] = False,
 ) -> None:
     """Zero-YAML instant RF X-Ray triage for any Touchstone (.sNp / .ts) file."""
     try:
@@ -862,6 +872,11 @@ def diagnose(
         typer.echo(RichCliReporter().render(report))
         if active_summary is not None:
             typer.echo(f"2-Port Summary: {json.dumps(active_summary)}")
+
+    if report.exit_code != 0:
+        raise typer.Exit(code=report.exit_code)
+    if strict and (not report.forensics_clean or report.overall_status.value in ("WARN", "FAIL")):
+        raise typer.Exit(code=1)
 
 
 @app.command()
@@ -1270,20 +1285,6 @@ def batch_diagnose_cmd(
         f"{res['causality_oos']}/{res['causality_fail']}, "
         f"elapsed={res['elapsed_s']}s"
     )
-
-
-@app.command()
-def serve(
-    host: Annotated[str, typer.Option("--host", help="Bind host.")] = "127.0.0.1",
-    port: Annotated[int, typer.Option("--port", help="Bind port.")] = 8765,
-    datasets: Annotated[
-        Path, typer.Option("--datasets", help="Touchstone dataset library directory.")
-    ] = Path("datasets/real_world"),
-) -> None:
-    """Launch the zero-CDN local RF Engineering Web Workbench."""
-    from rfauto_contract.web.server import serve_workbench
-
-    serve_workbench(host=host, port=port, datasets_dir=datasets)
 
 
 @app.command()

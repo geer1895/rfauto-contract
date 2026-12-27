@@ -9,13 +9,11 @@ import pytest
 from rfauto_contract.core.units import (
     db_to_linear_mag,
     db_to_linear_power,
-    linear_mag_to_db,
     linear_power_to_db,
     parse_angle_deg,
     parse_band_hz,
     parse_capacitance_f,
     parse_db,
-    parse_db_or_scalar,
     parse_dimensionless,
     parse_frequency_hz,
     parse_impedance_ohm,
@@ -151,8 +149,6 @@ def test_parse_db_dimensionless_angle_and_band() -> None:
     assert math.isclose(parse_angle_deg("90 deg"), 90.0)
     assert math.isclose(parse_angle_deg("45°"), 45.0)
     assert math.isclose(parse_angle_deg(f"{math.pi} rad"), 180.0, rel_tol=1e-12)
-    assert parse_db_or_scalar("1.05") == (1.05, "")
-    assert parse_db_or_scalar("-15.0 dB") == (-15.0, "dB")
 
     f_low, f_high = parse_band_hz(("3.4 GHz", "3600 MHz"))
     assert math.isclose(f_low, 3.4e9)
@@ -162,7 +158,6 @@ def test_parse_db_dimensionless_angle_and_band() -> None:
 def test_db_linear_roundtrips() -> None:
     assert math.isclose(db_to_linear_mag(0.0), 1.0)
     assert math.isclose(db_to_linear_mag(-20.0), 0.1)
-    assert math.isclose(linear_mag_to_db(db_to_linear_mag(-13.7)), -13.7, rel_tol=1e-12)
 
     assert math.isclose(db_to_linear_power(0.0), 1.0)
     assert math.isclose(db_to_linear_power(10.0), 10.0)
@@ -202,10 +197,6 @@ def test_rejects_wrong_units_and_invalid_ranges() -> None:
         parse_band_hz(("3.5 GHz", "3.5 GHz"))
     with pytest.raises(ValueError):
         parse_band_hz(("-1 GHz", "1 GHz"))
-    with pytest.raises(ValueError):
-        linear_mag_to_db(0.0)
-    with pytest.raises(ValueError):
-        linear_mag_to_db(-0.5)
     with pytest.raises(ValueError):
         linear_power_to_db(0.0)
     with pytest.raises(ValueError):

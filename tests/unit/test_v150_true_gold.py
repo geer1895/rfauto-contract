@@ -1,4 +1,4 @@
-"""Regression tests for Operation True Gold (rfauto-contract v1.5.0)."""
+"""Regression tests for Operation True Gold (rfauto-contract v1.6.0)."""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ from rfauto_contract.services.self_test import run_referee_self_test
 
 
 def test_v150_version_and_strict_self_test() -> None:
-    assert __version__ == "1.5.0"
+    assert __version__ == "1.6.0"
     st = run_referee_self_test()
     assert st["passed"] is True
     assert st["passed_count"] == 6

@@ -18,8 +18,67 @@ class TouchstoneLoadError(Exception):
     """Raised when a Touchstone (.sNp / .ts) file cannot be read or converted to NetworkData."""
 
 
-def _extract_noise_data(ntwk: Any) -> NoiseData | None:
-    """Safely extract 2-port noise parameters (Fmin, Gamma_opt, Rn) from a skrf.Network."""
+def _extract_noise_from_touchstone_file(file_path: Path) -> tuple[bool, NoiseData | None]:
+    """Read raw [Noise Data] directly from a Touchstone 2.x file without skrf warnings.
+
+    Returns ``(has_noise_section, noise_data)``. Avoiding ``skrf.Network``'s noise
+    correlation-matrix getters prevents divide-by-zero / invalid-sqrt RuntimeWarnings
+    on files such as ``ts_ex_17.ts``.
+    """
+    import contextlib
+
+    from rfauto_contract.core.text_io import read_text_auto
+    from rfauto_contract.io.touchstone_fast import _build_noise_data, _parse_option_tokens
+
+    try:
+        text = read_text_auto(file_path, errors="replace")
+    except OSError:
+        return False, None
+
+    freq_scale = 1e9
+    z0_norm = 50.0
+    in_noise = False
+    has_noise_section = False
+    noise_chunks: list[str] = []
+    for raw in text.splitlines():
+        clean = raw.split("!", 1)[0].strip()
+        if not clean:
+            continue
+        if clean.startswith("#"):
+            with contextlib.suppress(Exception):
+                freq_scale, _, _, z0_norm = _parse_option_tokens(clean[1:].split())
+            continue
+        if clean.startswith("["):
+            low = clean.lower()
+            if low.startswith("[noise data]"):
+                in_noise = True
+                has_noise_section = True
+            else:
+                in_noise = False
+            continue
+        if in_noise:
+            noise_chunks.append(clean)
+
+    if not has_noise_section:
+        return False, None
+    if not noise_chunks:
+        return True, None
+    try:
+        tokens = [float(t) for t in " ".join(noise_chunks).split()]
+        return True, _build_noise_data(tokens, freq_scale, z0_norm)
+    except Exception:  # noqa: BLE001
+        return True, None
+
+
+def _extract_noise_data(ntwk: Any, *, source_path: Path | None = None) -> NoiseData | None:
+    """Safely extract 2-port noise parameters (Fmin, Gamma_opt, Rn)."""
+    import warnings
+
+    if source_path is not None and source_path.is_file():
+        has_native, native_noise = _extract_noise_from_touchstone_file(source_path)
+        if has_native:
+            return native_noise
+
     try:
         is_noisy = bool(getattr(ntwk, "noisy", False))
         if not is_noisy:
@@ -30,17 +89,15 @@ def _extract_noise_data(ntwk: Any) -> NoiseData | None:
         if nf_obj is None:
             return None
         f_noise = np.asarray(getattr(nf_obj, "f", nf_obj), dtype=np.float64)
-        nfmin_db = np.asarray(ntwk.nfmin_db, dtype=np.float64)
-        gamma_opt = np.asarray(ntwk.g_opt, dtype=np.complex128)
-        rn_ohm = np.asarray(ntwk.rn, dtype=np.float64)
+        with warnings.catch_warnings(), np.errstate(all="ignore"):
+            warnings.simplefilter("ignore", RuntimeWarning)
+            nfmin_db = np.asarray(ntwk.nfmin_db, dtype=np.float64)
+            gamma_opt = np.asarray(ntwk.g_opt, dtype=np.complex128)
+            rn_ohm = np.asarray(ntwk.rn, dtype=np.float64)
         z0_arr = np.asarray(ntwk.z0, dtype=np.complex128)
         z0_val = float(z0_arr[0, 0].real) if z0_arr.ndim == 2 else float(z0_arr[0].real)
         if not np.isfinite(z0_val) or z0_val <= 0.0:
             z0_val = 50.0
-        # scikit-rf re-derives (nfmin, g_opt, rn) from its internal noise-correlation
-        # matrices, which can yield NaN artifacts unrelated to the file content (e.g.
-        # ts_ex_17.ts). Such skrf-derived blocks are dropped here; the native parsers
-        # (touchstone_fast / touchstone21) preserve raw corrupt blocks for forensics.
         if f_noise.size == 0 or not (
             np.all(np.isfinite(f_noise))
             and np.all(np.isfinite(nfmin_db))
@@ -76,7 +133,7 @@ def from_skrf_network(ntwk: Any, *, source_path: Path | None = None) -> NetworkD
     else:
         z0 = z0_raw
 
-    noise = _extract_noise_data(ntwk)
+    noise = _extract_noise_data(ntwk, source_path=source_path)
     name = getattr(ntwk, "name", None) or (source_path.stem if source_path is not None else "")
     return NetworkData(
         freq_hz=freq_hz,

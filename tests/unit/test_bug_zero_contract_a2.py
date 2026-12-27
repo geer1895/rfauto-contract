@@ -23,7 +23,7 @@ from rfauto_contract.checks.uncertainty import evaluate_joint_corner_mc_yield
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import ContractSpec, DeviceCapabilities, NetworkData
 from rfauto_contract.services.datasets import DatasetCatalogService
-from rfauto_contract.services.feasibility import compute_feasibility_polytope
+from rfauto_contract.services.feasibility import compute_feasibility_map
 from rfauto_contract.web.routes.common import load_net_from_payload
 from rfauto_contract.web.routes.inspect_routes import _compute_residual_trace
 
@@ -70,15 +70,14 @@ def test_p0_joint_corner_clopper_pearson_no_pooling_inflation() -> None:
     assert out["status"] == "FAIL" and out["exit_code"] == 1
 
 
-def test_p0_feasibility_polytope_uses_real_bound_keys() -> None:
-    """Changing center f_ghz / bw_frac must propagate live f_low/f_high/target_s11_db keys."""
-    p1 = compute_feasibility_polytope(f_ghz=2.4, bw_frac=0.05, er=3.5, loss_budget_db=2.0)
-    p2 = compute_feasibility_polytope(f_ghz=10.0, bw_frac=0.12, er=3.5, loss_budget_db=2.0)
-    assert p1["bounds_verification"]["bounds_total"] == 4
-    assert p2["bounds_verification"]["bounds_total"] == 4
-    # Both must verify cleanly without crashing or ignoring center keys
-    assert p1["bounds_verification"]["bounds_evaluated"] == 4
-    assert p2["bounds_verification"]["bounds_evaluated"] == 4
+def test_p0_feasibility_map_honest_per_rule_checks() -> None:
+    """Changing center f_ghz / bw_frac evaluates all 4 single-bound rules honestly."""
+    m1 = compute_feasibility_map(f_ghz=2.4, bw_frac=0.05, er=3.5, loss_budget_db=2.0)
+    m2 = compute_feasibility_map(f_ghz=10.0, bw_frac=0.12, er=3.5, loss_budget_db=2.0)
+    assert m1["mode"] == "per_rule_single_bound"
+    assert "polytope" not in m1
+    assert set(m1["axes"].keys()) == {"bode_fano", "chu_harrington", "cohn_loss", "friis_noise"}
+    assert m1["axes"]["cohn_loss"]["il_order3_db"] != m2["axes"]["cohn_loss"]["il_order3_db"]
 
 
 def test_p0_sympy_audit_live_impl_checks() -> None:

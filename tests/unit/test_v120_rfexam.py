@@ -78,7 +78,7 @@ def _make_clean_4p(n_freqs: int = 41) -> NetworkData:
 
 
 def test_v120_version_and_skill_mirror() -> None:
-    assert __version__ == "1.5.0"
+    assert __version__ == "1.6.0"
     root = Path(__file__).resolve().parents[2]
     s1 = (root / "skills" / "rfauto-contract" / "SKILL.md").read_bytes()
     s2 = (root / ".agents" / "skills" / "rfauto-contract" / "SKILL.md").read_bytes()
@@ -114,7 +114,13 @@ def test_idea32_fault_injector_all_8_faults_and_manifest(
     assert m_doc_b["output_sha256"] == m_doc["output_sha256"]
 
     # Loaded faulted file triggers expected forensic detector.
-    loaded = load_touchstone(out_a)
+    if fault_type == "mixed_mode_ref_mismatch":
+        from rfauto_contract.io.touchstone21 import TouchstoneConsistencyWarning
+
+        with pytest.warns(TouchstoneConsistencyWarning):
+            loaded = load_touchstone(out_a)
+    else:
+        loaded = load_touchstone(out_a)
     rep = diagnose_network(loaded, origin="em_simulation")
     by_id = {r.rule_id: r for r in rep.results}
     if fault_type == "non_passive":

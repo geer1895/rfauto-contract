@@ -25,6 +25,10 @@ from rfauto_contract.core.enums import CheckStatus
 from rfauto_contract.core.models import ContractSpec
 from rfauto_contract.core.units import linear_power_to_db
 from rfauto_contract.integrations.cli import app
+from rfauto_contract.reporters.budget_report import (
+    render_budget_html,
+    render_budget_markdown,
+)
 from rfauto_contract.services.budget import (
     DEMO_5P8GHZ_RX_BUDGET,
     LinkBudgetLoadError,
@@ -32,8 +36,6 @@ from rfauto_contract.services.budget import (
     emit_stage_contracts,
     evaluate_link_budget,
     load_budget_from_text,
-    render_budget_html,
-    render_budget_markdown,
 )
 from rfauto_contract.web.api import handle_api_request
 from rfauto_contract.web.ui import build_workbench_html

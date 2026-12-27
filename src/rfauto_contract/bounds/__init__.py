@@ -98,7 +98,6 @@ from rfauto_contract.bounds.network_axioms import (
 from rfauto_contract.bounds.nevanlinna_pick import (
     NevanlinnaPickRule,
     compute_s1p_helton_min_rho,
-    compute_s1p_pick_min_rho,
     pick_matrix,
     solve_pick_min_rho,
 )
@@ -201,7 +200,6 @@ __all__ = [
     "compute_rect_wg_te10_max_power_w",
     "compute_rozanov_min_thickness_m",
     "compute_s1p_helton_min_rho",
-    "compute_s1p_pick_min_rho",
     "compute_series_inductor_s11_db",
     "compute_sfdr_db",
     "compute_shannon_capacity_bps",

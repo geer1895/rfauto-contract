@@ -17,7 +17,7 @@ import numpy as np
 import numpy.typing as npt
 
 from rfauto_contract.checks.aaa import aaa_eval, aaa_fit, aaa_poles
-from rfauto_contract.checks.forensics import check_passivity
+from rfauto_contract.checks.forensics import check_passivity, check_reciprocity
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, NetworkData
 from rfauto_contract.core.renorm import renormalize_network
@@ -136,6 +136,104 @@ def _detect_passband(
     return float(f0_est), float(bw_est), f_lo, f_hi, mask, mode, float(bw_3db_hz)
 
 
+def _reconstruct_s_from_cameron(
+    omega: npt.NDArray[np.float64],
+    m_mat: npt.NDArray[np.float64],
+    *,
+    immittance_kind: str,
+    delta_loss: float = 0.0,
+) -> npt.NDArray[np.complex128]:
+    """Reconstruct 2-port S(Omega) directly from a real-symmetric (N+2)x(N+2) Cameron M.
+
+    Uses the exact transversal Schur complement:
+        M_eq(Omega) = j * M_pp + M_pr @ (delta*I + j*(Omega*I + M_rr))^{-1} @ M_rp
+    followed by S = (I - M_eq)(I + M_eq)^{-1} for ``Y`` or S = (M_eq - I)(M_eq + I)^{-1}
+    for dual ``Z``.
+    """
+    n_tot = m_mat.shape[0]
+    n_ord = n_tot - 2
+    eye2 = np.eye(2, dtype=np.complex128)
+    port_idx = [0, n_tot - 1]
+    res_idx = list(range(1, n_tot - 1))
+    m_pp = m_mat[np.ix_(port_idx, port_idx)]
+    m_pr = m_mat[np.ix_(port_idx, res_idx)]
+    m_rp = m_mat[np.ix_(res_idx, port_idx)]
+    m_rr = m_mat[np.ix_(res_idx, res_idx)]
+    eye_r = np.eye(n_ord, dtype=np.complex128)
+    s_out = np.empty((omega.size, 2, 2), dtype=np.complex128)
+    for k, w in enumerate(omega):
+        a_rr = (delta_loss * eye_r) + 1j * (float(w) * eye_r + m_rr)
+        m_eq = 1j * m_pp + m_pr @ np.linalg.solve(a_rr, m_rp)
+        i_plus = eye2 + m_eq
+        if immittance_kind == "Y":
+            s_out[k] = np.linalg.solve(i_plus, eye2 - m_eq)
+        else:
+            s_out[k] = np.linalg.solve(i_plus, m_eq - eye2)
+    return s_out
+
+
+def _discover_common_immittance_poles(
+    s_var: npt.NDArray[np.complex128],
+    m_imm: npt.NDArray[np.complex128],
+    *,
+    max_order: int,
+    n_f: int,
+) -> tuple[list[complex], int]:
+    """Discover common poles across [M11, M21, M22] with Froissart residue-energy pruning."""
+    raw_all: list[complex] = []
+    channels = (m_imm[:, 0, 0], m_imm[:, 1, 0], m_imm[:, 1, 1])
+    aaa_max = min(max_order + 2, max(4, n_f // 3))
+    for ch in channels:
+        if float(np.max(np.abs(ch))) < 1e-12:
+            continue
+        try:
+            zj, _, wj = aaa_fit(
+                s_var, np.asarray(ch, dtype=np.complex128), tol=1e-5, max_order=aaa_max
+            )
+            p_ch = aaa_poles(zj, wj)
+            for p in p_ch:
+                if math.isfinite(p.real) and math.isfinite(p.imag) and abs(p.imag) <= 4.0:
+                    raw_all.append(complex(p))
+        except Exception:
+            continue
+
+    if not raw_all:
+        return [], 0
+
+    # Merge nearly identical poles discovered across separate immittance entries.
+    merged: list[complex] = []
+    for p in sorted(raw_all, key=lambda c: (abs(c.real), c.imag)):
+        if any(abs(p - q) < 2e-2 for q in merged):
+            continue
+        merged.append(p)
+
+    # Filter by common-pole residue energy (Froissart doublet pruning).
+    pruned = 0
+    if merged:
+        p_arr = np.asarray(merged, dtype=np.complex128)
+        cauchy = 1.0 / (s_var[:, None] - p_arr[None, :])
+        phi = np.hstack([cauchy, np.ones((n_f, 1), dtype=np.complex128)])
+        if float(np.linalg.cond(phi)) < 1e10:
+            v_vec = np.column_stack([m_imm[:, 0, 0], m_imm[:, 1, 0], m_imm[:, 1, 1]])
+            coef, _, _, _ = np.linalg.lstsq(phi, v_vec, rcond=None)
+            res = coef[: p_arr.size, :]
+            energy = np.sqrt(
+                np.abs(res[:, 0]) ** 2 + 2.0 * np.abs(res[:, 1]) ** 2 + np.abs(res[:, 2]) ** 2
+            )
+            max_e = float(np.max(energy)) if energy.size else 0.0
+            if max_e > 0.0:
+                kept: list[complex] = []
+                for p_c, e_c in zip(merged, energy, strict=True):
+                    if float(e_c) / max_e >= 1e-3:
+                        kept.append(p_c)
+                    else:
+                        pruned += 1
+                merged = kept
+
+    merged.sort(key=lambda p: abs(p.real))
+    return merged, pruned
+
+
 def _try_transversal_from_immittance(
     omega: npt.NDArray[np.float64],
     s_band: npt.NDArray[np.complex128],
@@ -145,6 +243,7 @@ def _try_transversal_from_immittance(
     fit_rmse_gate: float,
     cond_gate: float,
     explicit_order: int | None,
+    delta_loss: float = 0.0,
 ) -> dict[str, Any]:
     """Attempt direct analytic Cameron N+2 synthesis from Y or dual Z immittance."""
     n_f = omega.size
@@ -171,13 +270,9 @@ def _try_transversal_from_immittance(
     s_var = np.asarray(1j * omega, dtype=np.complex128)
 
     try:
-        zj, fj, wj = aaa_fit(
-            s_var,
-            np.asarray(m_imm[:, 1, 0], dtype=np.complex128),
-            tol=1e-5,
-            max_order=min(max_order + 2, max(4, n_f // 3)),
+        cand_poles, pruned_poles = _discover_common_immittance_poles(
+            s_var, m_imm, max_order=max_order, n_f=n_f
         )
-        raw_poles = aaa_poles(zj, wj)
     except Exception as exc:
         return {
             "extracted": False,
@@ -185,12 +280,6 @@ def _try_transversal_from_immittance(
             "reason": f"AAA pole discovery failed ({type(exc).__name__}: {exc}).",
         }
 
-    cand_poles = [
-        complex(p)
-        for p in raw_poles
-        if math.isfinite(p.real) and math.isfinite(p.imag) and abs(p.imag) <= 4.0
-    ]
-    cand_poles.sort(key=lambda p: abs(p.real))
     if explicit_order is not None:
         if len(cand_poles) < explicit_order:
             return {
@@ -210,7 +299,7 @@ def _try_transversal_from_immittance(
         return {
             "extracted": False,
             "reason_code": "CAMERON_NO_INBAND_POLES",
-            "reason": f"No in-band rational poles resolved from {immittance_kind}21(j*Omega).",
+            "reason": f"No in-band rational poles resolved from {immittance_kind}(j*Omega).",
         }
 
     p_arr = np.asarray(poles, dtype=np.complex128)
@@ -235,38 +324,9 @@ def _try_transversal_from_immittance(
     res_22 = coef[:n_ord, 2]
     d_11, d_21, d_22 = coef[n_ord, 0], coef[n_ord, 1], coef[n_ord, 2]
 
-    v_pred = phi @ coef
-    v_recon = np.empty_like(m_imm)
-    v_recon[:, 0, 0] = v_pred[:, 0]
-    v_recon[:, 1, 0] = v_pred[:, 1]
-    v_recon[:, 0, 1] = v_pred[:, 1]
-    v_recon[:, 1, 1] = v_pred[:, 2]
-    i_plus_v = eye2[None, :, :] + v_recon
-    if float(np.max(np.linalg.cond(i_plus_v))) > cond_gate:
-        return {
-            "extracted": False,
-            "reason_code": "CAMERON_RECON_SINGULAR",
-            "reason": f"Reconstructed (I + {immittance_kind}) is ill-conditioned; abstaining.",
-        }
-    if immittance_kind == "Y":
-        s_recon = np.linalg.solve(i_plus_v, eye2[None, :, :] - v_recon)
-    else:
-        s_recon = np.linalg.solve(i_plus_v, v_recon - eye2[None, :, :])
-    rel_rmse = float(np.linalg.norm(s_recon - s_band)) / max(float(np.linalg.norm(s_band)), 1e-12)
-    if not math.isfinite(rel_rmse) or rel_rmse > fit_rmse_gate:
-        return {
-            "extracted": False,
-            "reason_code": "CAMERON_FIT_RESIDUAL_EXCEEDED",
-            "reason": (
-                f"Direct transversal {immittance_kind}-synthesis RMSE={rel_rmse:.4f} > gate "
-                f"{fit_rmse_gate:.4f}; abstaining without Gauss-Newton optimization."
-            ),
-            "fit_rel_rmse": round(rel_rmse, 6),
-            "cauchy_cond": round(phi_cond, 2),
-        }
-
+    # Build the real-symmetric (N+2)x(N+2) coupling matrix FIRST, then reconstruct S(Omega)
+    # from the FINAL real-symmetric (M, delta_loss) so fit_rel_rmse honestly reflects M.
     m_mat = np.zeros((n_ord + 2, n_ord + 2), dtype=np.float64)
-    # Populate diagonal port reactances M_SS and M_LL from direct constant imaginary terms.
     m_mat[0, 0] = float(d_11.imag)
     m_mat[n_ord + 1, n_ord + 1] = float(d_22.imag)
     m_sl = float(d_21.imag)
@@ -284,6 +344,41 @@ def _try_transversal_from_immittance(
         m_mat[n_ord + 1, k + 1] = m_lk
         m_mat[k + 1, n_ord + 1] = m_lk
 
+    damps = [-float(p.real) for p in p_arr if math.isfinite(p.real)]
+    med_damp = float(np.median(damps)) if damps else float("nan")
+    if math.isfinite(med_damp):
+        # Immittance poles p_k = -alpha - j*lambda_k directly yield exact uniform damping alpha;
+        # avoid injecting approximate Cohn 0.1 dB Chebyshev loss into lossless filters.
+        eff_delta = med_damp if med_damp > 1e-4 else 0.0
+    else:
+        eff_delta = max(0.0, float(delta_loss))
+
+    try:
+        s_recon = _reconstruct_s_from_cameron(
+            omega, m_mat, immittance_kind=immittance_kind, delta_loss=eff_delta
+        )
+    except np.linalg.LinAlgError:
+        return {
+            "extracted": False,
+            "reason_code": "CAMERON_RECON_SINGULAR",
+            "reason": (
+                f"Final Cameron M ({immittance_kind}) reconstruction is singular; abstaining."
+            ),
+        }
+
+    rel_rmse = float(np.linalg.norm(s_recon - s_band)) / max(float(np.linalg.norm(s_band)), 1e-12)
+    if not math.isfinite(rel_rmse) or rel_rmse > fit_rmse_gate:
+        return {
+            "extracted": False,
+            "reason_code": "CAMERON_FIT_RESIDUAL_EXCEEDED",
+            "reason": (
+                f"Direct transversal {immittance_kind}-synthesis final-M RMSE={rel_rmse:.4f} > "
+                f"gate {fit_rmse_gate:.4f}; abstaining without Gauss-Newton optimization."
+            ),
+            "fit_rel_rmse": round(rel_rmse, 6),
+            "cauchy_cond": round(phi_cond, 2),
+        }
+
     return {
         "extracted": True,
         "topology": f"cameron_n_plus_2_transversal_{immittance_kind.lower()}",
@@ -291,6 +386,8 @@ def _try_transversal_from_immittance(
         "order": n_ord,
         "matrix_size": n_ord + 2,
         "coupling_matrix": [[round(float(v), 6) for v in row] for row in m_mat],
+        "delta_loss_proto": round(eff_delta, 6),
+        "pruned_immittance_poles": pruned_poles,
         "direct_y_imag": {
             "y11_imag": round(float(d_11.imag), 6),
             "y21_imag": round(float(d_21.imag), 6),
@@ -425,6 +522,7 @@ def _extract_cameron_transversal(
     fit_rmse_gate: float = 0.05,
     cond_gate: float = 1e8,
     explicit_order: int | None = None,
+    delta_loss: float = 0.0,
 ) -> dict[str, Any]:
     """Read-only conditioning-gated Cameron (2003) transversal N+2 coupling matrix synthesis.
 
@@ -440,6 +538,7 @@ def _extract_cameron_transversal(
         fit_rmse_gate=fit_rmse_gate,
         cond_gate=cond_gate,
         explicit_order=explicit_order,
+        delta_loss=delta_loss,
     )
     if res_y["extracted"]:
         return res_y
@@ -451,6 +550,7 @@ def _extract_cameron_transversal(
         fit_rmse_gate=fit_rmse_gate,
         cond_gate=cond_gate,
         explicit_order=explicit_order,
+        delta_loss=delta_loss,
     )
     if res_z["extracted"]:
         return res_z
@@ -608,6 +708,33 @@ def audit_filter_network(
                 "coupling_matrix": None,
             },
         )
+    r_rec = check_reciprocity(ren, artifact_origin="vna_measurement", z_ref_ohm=z_ref_ohm)
+    if r_rec.status == CheckStatus.FAIL:
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.OUT_OF_SCOPE,
+            measured=r_rec.measured,
+            limit=r_rec.limit,
+            margin=r_rec.margin,
+            units=r_rec.units or "|S - S^T|",
+            worst_freq_hz=r_rec.worst_freq_hz,
+            provenance="Reciprocity guard before symmetric Cameron (2003) N+2 synthesis.",
+            message=(
+                f"Abstained (FILTER_NON_RECIPROCAL): {r_rec.message} "
+                "Refusing to silently symmetrize S21/S12."
+            ),
+            remediation_hint=(
+                "Cameron N+2 coupling matrix synthesis requires a reciprocal 2-port (S = S^T)."
+            ),
+            details={
+                "reason_code": "FILTER_NON_RECIPROCAL",
+                "reciprocity_max_err": r_rec.measured,
+                "cameron_extracted": False,
+                "coupling_matrix": None,
+            },
+        )
     freqs = ren.freq_hz
     s21 = ren.s[:, 1, 0]
     s11 = ren.s[:, 0, 0]
@@ -631,7 +758,10 @@ def audit_filter_network(
     s11_pb_db = 20.0 * np.log10(np.maximum(np.abs(s11[pb_mask]), 1e-15))
     min_rl_db = float(-np.max(s11_pb_db))
     s21_pb_db = 20.0 * np.log10(np.maximum(np.abs(s21[pb_mask]), 1e-15))
-    midband_il_db = float(-np.max(s21_pb_db))
+    min_passband_il_db = float(-np.max(s21_pb_db))
+    # Compute true midband insertion loss at f0 (not ripple-peak minimum loss).
+    s21_f0_mag = float(np.interp(f0, freqs, np.abs(s21)))
+    midband_il_db = float(-20.0 * math.log10(max(s21_f0_mag, 1e-15)))
     fbw = bw / max(f0, 1.0)
 
     # STRICT GRAVEYARD T-10 GATE: abstain immediately when passband RL < 8 dB.
@@ -729,10 +859,13 @@ def audit_filter_network(
     # Unloaded Q_u estimate (Cohn 1959 dissipation loss formula).
     qu_est: float | None = None
     qu_note = "lossless_or_insufficient_loss"
+    delta_loss_proto = 0.0
     if midband_il_db > 0.02 and fbw > 0.0:
         sum_g = _CHEBY_01DB_SUM_G.get(max(1, min(12, est_order)), 1.45 * est_order)
         qu_est = round(4.342944819 * sum_g / (fbw * midband_il_db), 2)
         qu_note = "cohn_1959_cheby_0p1db_estimate"
+        if qu_est > 0.0:
+            delta_loss_proto = 1.0 / (fbw * qu_est)
 
     cameron = _extract_cameron_transversal(
         om_w,
@@ -741,6 +874,7 @@ def audit_filter_network(
         fit_rmse_gate=fit_rmse_gate,
         cond_gate=cond_gate,
         explicit_order=n_order,
+        delta_loss=delta_loss_proto,
     )
 
     # Optional/auto out-of-band port phase-loading de-embedding before Cameron N+2 extraction.
@@ -782,6 +916,7 @@ def audit_filter_network(
                         fit_rmse_gate=fit_rmse_gate,
                         cond_gate=cond_gate,
                         explicit_order=n_order,
+                        delta_loss=delta_loss_proto,
                     )
                     if cand_cam["extracted"]:
                         cand_rmse = float(cand_cam["fit_rel_rmse"])
@@ -830,6 +965,7 @@ def audit_filter_network(
         "fbw": round(fbw, 6),
         "min_passband_rl_db": round(min_rl_db, 4),
         "midband_il_db": round(midband_il_db, 4),
+        "min_passband_il_db": round(min_passband_il_db, 4),
         "estimated_order": est_order,
         "qu_estimate": qu_est,
         "qu_method": qu_note,

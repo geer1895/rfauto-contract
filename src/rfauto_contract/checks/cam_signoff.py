@@ -213,9 +213,7 @@ def _helm_cam_equiv_to_fields(doc: dict[str, Any]) -> tuple[dict[str, Any], dict
         scale_factor = 1.0
 
     scale_match = src.get("scale_match", doc.get("scale_match"))
-    if scale_match is True:
-        scale_tol = max(0.02, abs(scale_factor - 1.0) + 1.0e-6)
-    elif scale_match is False:
+    if scale_match is False:
         scale_tol = 1.0e-6
     elif src.get("scale_tol") is not None:
         scale_tol = _parse_strict_float(src["scale_tol"], "scale_tol", gt_zero=True)
@@ -283,6 +281,7 @@ class StackupDfmSpec(BaseModel):
 
     f_max_hz: float = Field(gt=0.0)
     eps_eff: float = Field(ge=1.0)
+    bulk_eps_r: float | None = Field(default=None, ge=1.0)
     z0_nominal_ohm: float = Field(default=50.0, gt=0.0)
     # Via backdrill stub resonance
     l_stub_max_mm: float | None = Field(default=None, ge=0.0)
@@ -467,12 +466,20 @@ def _check_geometric_equiv(spec: GeometricEquivSpec) -> CheckResult:
 
     scale = spec.scale_factor
     chirality = spec.chirality_det
+    anisotropy_ratio = 1.0
     if spec.transform_matrix_2x2 is not None:
         (a, b), (c, d) = spec.transform_matrix_2x2
-        det = a * d - b * c
+        mat = np.array([[a, b], [c, d]], dtype=np.float64)
+        det = float(a * d - b * c)
         chirality = det
-        if abs(spec.scale_factor - 1.0) <= 1e-15 and abs(det) > 0.0:
-            scale = math.sqrt(abs(det))
+        # Use singular values (sigma_max, sigma_min) instead of sqrt(|det|) so
+        # area-preserving anisotropic stretches (e.g. diag(2, 0.5)) are caught honestly.
+        sv = np.linalg.svd(mat, compute_uv=False)
+        sigma_max, sigma_min = float(sv[0]), float(sv[1])
+        anisotropy_ratio = sigma_max / max(sigma_min, 1e-15)
+        sv_scale = max((sigma_max, sigma_min), key=lambda v: abs(v - 1.0))
+        if abs(spec.scale_factor - 1.0) <= 1e-15 or abs(sv_scale - 1.0) > abs(scale - 1.0):
+            scale = sv_scale
 
     if spec.actual_layer_count != spec.expected_layer_count:
         hard_issues.append(
@@ -502,6 +509,7 @@ def _check_geometric_equiv(spec: GeometricEquivSpec) -> CheckResult:
         "actual_layer_count": spec.actual_layer_count,
         "scale_factor": scale,
         "scale_error": abs(scale - 1.0),
+        "anisotropy_ratio": anisotropy_ratio,
         "chirality_det": chirality,
         "hausdorff_um": spec.hausdorff_um,
         "xor_ratio": spec.xor_ratio,
@@ -749,12 +757,25 @@ def _check_ipc356_lvs(
     )
 
 
+def _infer_bulk_eps_r(spec: StackupDfmSpec) -> float:
+    """Return explicit bulk_eps_r or invert Hammerstad-Jensen microstrip eps_eff."""
+    if spec.bulk_eps_r is not None:
+        return float(spec.bulk_eps_r)
+    u_nom = spec.trace_width_um / max(spec.substrate_height_um, 1e-6)
+    q_nom = (1.0 + 12.0 / max(u_nom, 1e-6)) ** (-0.5) + (
+        0.04 * (1.0 - u_nom) ** 2 if u_nom <= 1.0 else 0.0
+    )
+    return max(1.0, (2.0 * spec.eps_eff - 1.0 + q_nom) / (1.0 + q_nom))
+
+
 def _check_stackup_dfm(spec: StackupDfmSpec) -> list[CheckResult]:
     results: list[CheckResult] = []
     sqrt_eps = math.sqrt(spec.eps_eff)
+    er_bulk = _infer_bulk_eps_r(spec)
+    sqrt_er_bulk = math.sqrt(er_bulk)
     lambda_g_mm = (C0_M_PER_S / (spec.f_max_hz * sqrt_eps)) * 1e3
 
-    # 3a. Via backdrill stub resonance
+    # 3a. Via backdrill stub resonance (uses bulk substrate eps_r, not microstrip eps_eff)
     if spec.l_stub_max_mm is not None:
         if spec.l_stub_max_mm <= 0.0:
             results.append(
@@ -772,7 +793,7 @@ def _check_stackup_dfm(spec: StackupDfmSpec) -> list[CheckResult]:
             )
         else:
             l_stub_m = spec.l_stub_max_mm * 1e-3
-            f_notch_hz = C0_M_PER_S / (4.0 * l_stub_m * sqrt_eps)
+            f_notch_hz = C0_M_PER_S / (4.0 * l_stub_m * sqrt_er_bulk)
             ratio = f_notch_hz / spec.f_max_hz
             ok = ratio >= spec.min_backdrill_ratio
             results.append(
@@ -788,7 +809,7 @@ def _check_stackup_dfm(spec: StackupDfmSpec) -> list[CheckResult]:
                     message=(
                         f"Backdrill stub resonance f_notch={f_notch_hz / 1e9:.3f} GHz "
                         f"({ratio:.2f}x f_max={spec.f_max_hz / 1e9:.3f} GHz, "
-                        f"req >= {spec.min_backdrill_ratio:.2f}x)."
+                        f"req >= {spec.min_backdrill_ratio:.2f}x, bulk eps_r={er_bulk:.2f})."
                     ),
                     remediation_hint=(
                         None
@@ -799,6 +820,7 @@ def _check_stackup_dfm(spec: StackupDfmSpec) -> list[CheckResult]:
                     details={
                         "l_stub_max_mm": spec.l_stub_max_mm,
                         "eps_eff": spec.eps_eff,
+                        "bulk_eps_r_used": er_bulk,
                         "f_notch_hz": f_notch_hz,
                         "f_max_hz": spec.f_max_hz,
                         "ratio": ratio,
@@ -814,7 +836,8 @@ def _check_stackup_dfm(spec: StackupDfmSpec) -> list[CheckResult]:
         eps_eff_masked = spec.eps_eff + fill_frac * (spec.mask_er - 1.0)
         z0_masked = spec.z0_nominal_ohm * math.sqrt(spec.eps_eff / max(eps_eff_masked, 1.0))
         delta_z0 = z0_masked - spec.z0_nominal_ohm
-        eff_loss_tan = fill_frac * spec.mask_loss_tan
+        # Include electric-energy participation ratio (mask_er / eps_eff_masked).
+        eff_loss_tan = fill_frac * (spec.mask_er / max(eps_eff_masked, 1.0)) * spec.mask_loss_tan
         beta = (2.0 * math.pi * spec.f_max_hz / C0_M_PER_S) * math.sqrt(eps_eff_masked)
         alpha_d_np_per_m = 0.5 * beta * eff_loss_tan
         delta_il_db = alpha_d_np_per_m * 8.685889638065037 * (spec.rf_line_length_mm * 1e-3)
@@ -909,17 +932,13 @@ def _check_stackup_dfm(spec: StackupDfmSpec) -> list[CheckResult]:
             )
             w_eff_top = None
         else:
-            w_eff_top = spec.trace_width_um - delta_w_um
+            half_dw_um = 0.5 * delta_w_um
+            w_eff_top = spec.trace_width_um - half_dw_um
         if w_eff_top is not None:
-            w_eff_bot = spec.trace_width_um + delta_w_um
+            w_eff_bot = spec.trace_width_um + half_dw_um
             h = spec.substrate_height_um
             u_nom = spec.trace_width_um / h
-            # Infer bulk eps_r from nominal (u_nom, eps_eff) so etch width corners capture
-            # both geometry and effective-permittivity shift via exact Hammerstad-Jensen.
-            q_nom = (1.0 + 12.0 / u_nom) ** (-0.5) + (
-                0.04 * (1.0 - u_nom) ** 2 if u_nom <= 1.0 else 0.0
-            )
-            er_inferred = max(1.0, (2.0 * spec.eps_eff - 1.0 + q_nom) / (1.0 + q_nom))
+            er_inferred = er_bulk
             z0_hj_nom, _ = compute_hammerstad_jensen_microstrip_z0(u_nom, eps_r=er_inferred)
             z0_hj_top, _ = compute_hammerstad_jensen_microstrip_z0(
                 w_eff_top / h, eps_r=er_inferred
@@ -1392,16 +1411,31 @@ def evaluate_cam_signoff(
         if dc_lvs is not None:
             results.append(_check_helm_dc_lvs(dc_lvs, source_label=label))
 
+    ipc_records: list[Ipc356Record] | None = None
     if ipc356_path is not None:
         try:
             ipc_text = read_text_auto(Path(ipc356_path))
         except UnicodeDecodeError as exc:
             raise ValueError(f"Failed to decode IPC-D-356A file {ipc356_path}: {exc}") from exc
-        records = parse_ipc356_d356(ipc_text)
-        results.append(_check_ipc356_lvs(records, manifest.lvs))
+        ipc_records = parse_ipc356_d356(ipc_text)
+        results.append(_check_ipc356_lvs(ipc_records, manifest.lvs))
 
     if manifest.stackup_dfm is not None:
         results.extend(_check_stackup_dfm(manifest.stackup_dfm))
+
+    if (cad_snp_path is None) != (cam_snp_path is None):
+        raise ValueError("Provide both cad_snp_path and cam_snp_path, or omit both.")
+    cad_net: NetworkData | None = None
+    cam_net: NetworkData | None = None
+    if cad_snp_path is not None and cam_snp_path is not None:
+        try:
+            cad_net = load_touchstone(cad_snp_path)
+            cam_net = load_touchstone(cam_snp_path)
+        except TouchstoneLoadError as exc:
+            raise ValueError(str(exc)) from exc
+        results.append(
+            _check_cad_cam_snp_arbitration(cad_net, cam_net, manifest.snp_thresholds)
+        )
 
     sub_board_summaries: list[dict[str, Any]] = []
     if manifest.sub_boards:
@@ -1415,6 +1449,44 @@ def evaluate_cam_signoff(
                 for r_sb_d in _check_stackup_dfm(sb.stackup_dfm):
                     r_sb_d.details["sub_board"] = sb.name
                     sb_results.append(r_sb_d)
+            if sb.lvs is not None:
+                if ipc_records is not None:
+                    r_sb_lvs = _check_ipc356_lvs(ipc_records, sb.lvs)
+                    r_sb_lvs.details["sub_board"] = sb.name
+                    sb_results.append(r_sb_lvs)
+                else:
+                    sb_results.append(
+                        CheckResult(
+                            rule_id="checks.cam.lvs",
+                            category="cam",
+                            tier=VerdictTier.SPEC_ASSERTION,
+                            status=CheckStatus.OUT_OF_SCOPE,
+                            message=(
+                                f"Sub-board {sb.name!r} specifies LVS expectations, "
+                                "but no IPC-D-356A netlist was supplied."
+                            ),
+                            details={"sub_board": sb.name},
+                        )
+                    )
+            if sb.snp_thresholds is not None:
+                if cad_net is not None and cam_net is not None:
+                    r_sb_snp = _check_cad_cam_snp_arbitration(cad_net, cam_net, sb.snp_thresholds)
+                    r_sb_snp.details["sub_board"] = sb.name
+                    sb_results.append(r_sb_snp)
+                else:
+                    sb_results.append(
+                        CheckResult(
+                            rule_id="checks.cam.snp_arbitration",
+                            category="cam",
+                            tier=VerdictTier.CONDITIONAL_BOUND,
+                            status=CheckStatus.OUT_OF_SCOPE,
+                            message=(
+                                f"Sub-board {sb.name!r} specifies snp_thresholds, "
+                                "but no CAD/CAM Touchstone pair was supplied."
+                            ),
+                            details={"sub_board": sb.name},
+                        )
+                    )
             results.extend(sb_results)
             sb_hard = any(
                 r.status == CheckStatus.FAIL and r.tier == VerdictTier.HARD_VIOLATION
@@ -1434,18 +1506,6 @@ def evaluate_cam_signoff(
                     "failed_count": sum(1 for r in sb_results if r.status == CheckStatus.FAIL),
                 }
             )
-
-    if (cad_snp_path is None) != (cam_snp_path is None):
-        raise ValueError("Provide both cad_snp_path and cam_snp_path, or omit both.")
-    if cad_snp_path is not None and cam_snp_path is not None:
-        try:
-            cad_net = load_touchstone(cad_snp_path)
-            cam_net = load_touchstone(cam_snp_path)
-        except TouchstoneLoadError as exc:
-            raise ValueError(str(exc)) from exc
-        results.append(
-            _check_cad_cam_snp_arbitration(cad_net, cam_net, manifest.snp_thresholds)
-        )
 
     if not results:
         results.append(

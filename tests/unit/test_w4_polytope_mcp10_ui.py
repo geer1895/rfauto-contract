@@ -15,7 +15,6 @@ from rfauto_contract.io.rfpack import export_rfpack
 from rfauto_contract.io.touchstone import write_touchstone
 from rfauto_contract.services.feasibility import (
     compute_feasibility_map,
-    compute_feasibility_polytope,
     render_feasibility_html,
 )
 from rfauto_contract.web.api import handle_api_request
@@ -36,7 +35,7 @@ def _make_2port_net(z0: float = 50.0, passive: bool = True) -> NetworkData:
 
 
 def test_w4_version_and_polytope_zero_false_positives() -> None:
-    assert __version__ == "1.5.0"
+    assert __version__ == "1.6.0"
 
     targets = {
         "targets": [
@@ -59,35 +58,27 @@ def test_w4_version_and_polytope_zero_false_positives() -> None:
         spec_targets=targets,
     )
     assert fmap["derived"] is True and fmap["not_a_solver_result"] is True
-    poly = fmap["polytope"]
-    assert poly["derived"] is True and poly["not_a_solver_result"] is True
-    assert poly["feasible"] is True
-    assert poly["chebyshev_ball"]["radius_normalized"] > 0.1
-    assert set(poly["slices"].keys()) == {"fbw_vs_rl", "fbw_vs_il", "ka_vs_fbw"}
-    for sl in poly["slices"].values():
-        assert len(sl["vertices"]) >= 3
-    bv = poly["bounds_verification"]
-    assert bv["bounds_total"] == 4
-    assert bv["bounds_evaluated"] == 4
-    assert bv["false_positive_count"] == 0
-    assert bv["verified_zero_false_positives"] is True
-    assert poly["prior_points"][0]["label"] == "kb_bpf_ref"
+    assert fmap["mode"] == "per_rule_single_bound"
+    assert "polytope" not in fmap
+    assert fmap["feasible"] is True
+    assert set(fmap["axes"].keys()) == {"bode_fano", "chu_harrington", "cohn_loss", "friis_noise"}
+    assert fmap["prior_points"][0]["label"] == "kb_bpf_ref"
 
-    # Physically impossible loss budget returns feasible=False honestly with 0 false positives.
-    impossible = compute_feasibility_polytope(
+    # Physically impossible loss budget returns feasible=False honestly with relaxations.
+    impossible = compute_feasibility_map(
         f_ghz=3.5, bw_frac=0.06, er=3.55, loss_budget_db=0.1
     )
     assert impossible["feasible"] is False
-    assert impossible["bounds_verification"]["false_positive_count"] == 0
+    assert impossible["axes"]["cohn_loss"]["status"] == "FAIL"
+    assert len(impossible["minimal_relaxations"]) >= 1
 
     # Wideband abstains from Cohn scope honestly.
-    wide = compute_feasibility_polytope(f_ghz=3.5, bw_frac=0.35)
+    wide = compute_feasibility_map(f_ghz=3.5, bw_frac=0.35)
     assert wide["feasible"] is True
-    assert wide["bounds_verification"]["cohn_scope"] == "OUT_OF_SCOPE"
-    assert wide["bounds_verification"]["false_positive_count"] == 0
+    assert wide["axes"]["cohn_loss"]["status"] == "OUT_OF_SCOPE"
 
     html_doc = render_feasibility_html(fmap)
-    assert "poly_t" in html_doc
+    assert "Pre-Flight Feasibility" in html_doc
     urls = re.findall(r"https?://[^\s\"'<>]+", html_doc)
     assert all(u == "http://www.w3.org/2000/svg" for u in urls)
     assert "oscilloscope" not in html_doc.lower()
@@ -129,7 +120,15 @@ def test_w4_mcp_10_tools_and_audit_options(tmp_path: Path) -> None:
     # Tool #6: rf_check_feasibility
     feas = mcp_server.rf_check_feasibility(3.5, 0.06, er=3.55, loss_budget_db=2.0)
     assert feas["is_error"] is False
-    assert feas["polytope"]["bounds_verification"]["false_positive_count"] == 0
+    assert feas["mode"] == "per_rule_single_bound"
+    assert "polytope" not in feas
+    assert feas["feasible"] is True
+    assert set(feas["axes"].keys()) == {
+        "bode_fano",
+        "chu_harrington",
+        "cohn_loss",
+        "friis_noise",
+    }
 
     # Tool #7: rf_inspect_rfpack
     p50 = write_touchstone(_make_2port_net(z0=50.0), tmp_path / "nom50.s2p")
@@ -173,9 +172,9 @@ forensics: {check_causality: false}
     assert lm["feasible"] is True and lm["is_error"] is False
     assert lm["solutions"]
 
-    # Ensure @v1.5.0 and zero bare PyPI reference
+    # Ensure @v1.6.0 and zero bare PyPI reference
     src = (REPO_ROOT / "src/rfauto_contract/integrations/mcp_server.py").read_text(encoding="utf-8")
-    assert "@v1.5.0#egg=rfauto-contract[mcp]" in src
+    assert "@v1.6.0#egg=rfauto-contract[mcp]" in src
     assert "@v0.7.0" not in src
 
 
@@ -191,8 +190,15 @@ def test_w4_loop_bench_v40_api_and_ui_discipline(tmp_path: Path) -> None:
     )
     assert code == 200
     f_out = json.loads(body)
-    assert f_out["polytope"]["feasible"] is True
-    assert f_out["polytope"]["bounds_verification"]["false_positive_count"] == 0
+    assert f_out["feasible"] is True
+    assert f_out["mode"] == "per_rule_single_bound"
+    assert "polytope" not in f_out
+    assert set(f_out["axes"].keys()) == {
+        "bode_fano",
+        "chu_harrington",
+        "cohn_loss",
+        "friis_noise",
+    }
 
     # POST /api/rfpack returns full v2 payloads
     p50 = write_touchstone(_make_2port_net(z0=50.0), tmp_path / "nom.s2p")

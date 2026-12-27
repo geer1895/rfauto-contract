@@ -34,7 +34,7 @@ from rfauto_contract.io.rfpack import export_adaptive_solver_hints
 
 
 def test_version_160() -> None:
-    assert __version__ == "1.5.0"
+    assert __version__ == "1.6.0"
 
 
 def test_gum_uncertainty_welch_satterthwaite_and_guard_bands() -> None:
@@ -76,7 +76,12 @@ def test_gum_uncertainty_welch_satterthwaite_and_guard_bands() -> None:
     assert r_warn.status == CheckStatus.WARN
     assert r_warn.details["diagnostic_code"] == "GUARD_BAND_WARN"
 
-    r_fail = evaluate_guard_band(-9.5, -10.0, op="<=", uncertainty=budget, units="dB")
+    # Symmetric ILAC-G8 indeterminate zone [-U, +U]: -9.5 is within U of -10.0 -> WARN.
+    r_uncert = evaluate_guard_band(-9.5, -10.0, op="<=", uncertainty=budget, units="dB")
+    assert r_uncert.status == CheckStatus.WARN
+    assert r_uncert.details["diagnostic_code"] == "GUARD_BAND_WARN"
+
+    r_fail = evaluate_guard_band(-10.0 + 1.5 * u95, -10.0, op="<=", uncertainty=budget, units="dB")
     assert r_fail.status == CheckStatus.FAIL
     assert r_fail.details["diagnostic_code"] == "FAIL_OUT_OF_SPEC"
 

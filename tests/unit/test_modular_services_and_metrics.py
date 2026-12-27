@@ -12,12 +12,13 @@ from rfauto_contract.checks import (
 )
 from rfauto_contract.core.enums import CheckStatus, ComparisonOp
 from rfauto_contract.core.models import NetworkData, SpecRuleConfig
+from rfauto_contract.engine.runner import ContractRunner
 from rfauto_contract.io import load_touchstone
 from rfauto_contract.reporters.charts import extract_interactive_chart_data
+from rfauto_contract.reporters.markdown_pr import diff_reports
 from rfauto_contract.services import (
     DatasetCatalogService,
     RuleCatalogService,
-    VerificationService,
 )
 
 DATASET_DIR = Path(__file__).resolve().parents[2] / "datasets" / "real_world"
@@ -99,12 +100,12 @@ def test_services_catalog_verification_and_chart_data(tmp_path: Path) -> None:
     assert listing["matched"] >= 1
     assert ds.resolve_dataset_file("BFU520_05V0_010mA_NF_SP.s2p").exists()
 
-    svc = VerificationService(cache_dir=tmp_path / ".rfauto_contract_cache")
+    runner = ContractRunner()
     ex = Path(__file__).resolve().parents[2] / "examples" / "active_lna_small_signal"
-    r1 = svc.verify_file(ex / "rf-contract.yaml", use_cache=True)
-    r2 = svc.verify_file(ex / "rf-contract.yaml", use_cache=True)
+    r1 = runner.run_file(ex / "rf-contract.yaml")
+    r2 = runner.run_file(ex / "rf-contract.yaml")
     assert r1.exit_code == 0 and r2.exit_code == 0
-    assert svc.compare_reports(r1, r2)["any_regression"] is False
+    assert diff_reports(r1, r2)["any_regression"] is False
 
     bfu = load_touchstone(DATASET_DIR / "BFU520_05V0_010mA_NF_SP.s2p")
     cd = extract_interactive_chart_data(bfu)

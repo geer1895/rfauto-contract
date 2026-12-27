@@ -7,7 +7,6 @@ Strictly reuses SymPy-verified bound functions with zero duplicated formulas and
 from __future__ import annotations
 
 import hashlib
-import html
 import json
 import math
 import re
@@ -33,14 +32,8 @@ from rfauto_contract.bounds.analytical_bounds import (
     compute_sfdr_db,
     compute_shannon_capacity_bps,
 )
-from rfauto_contract.checks.uncertainty import (
-    evaluate_joint_corner_mc_yield as evaluate_joint_corner_mc_yield,
-)
 from rfauto_contract.core.enums import CheckStatus, DeviceTopology, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec
-from rfauto_contract.core.network_math import (
-    redheffer_star_2port as redheffer_star_2port,
-)
 from rfauto_contract.core.renorm import renormalize_network
 from rfauto_contract.core.text_io import read_text_auto
 from rfauto_contract.core.units import (
@@ -48,62 +41,22 @@ from rfauto_contract.core.units import (
     linear_power_to_db,
     parse_band_hz,
     parse_db,
-    parse_dimensionless,
     parse_frequency_hz,
     parse_length_m,
     parse_time_s,
 )
+from rfauto_contract.core.units import parse_angle_deg as _parse_deg
+from rfauto_contract.core.units import parse_gain_dbi as _parse_dbi
+from rfauto_contract.core.units import parse_percent_points as _parse_pct
+from rfauto_contract.core.units import parse_power_dbm as _parse_dbm
 from rfauto_contract.io.rfpack import load_rfpack
 from rfauto_contract.io.touchstone import TouchstoneLoadError, load_touchstone
-from rfauto_contract.reporters.design_tokens import render_theme_css
 
 StageKind = Literal["antenna", "filter", "lna", "attenuator", "mixer", "pa", "adc"]
 PASSIVE_STAGE_KINDS: frozenset[str] = frozenset({"antenna", "filter", "attenuator"})
 ACTIVE_STAGE_KINDS: frozenset[str] = frozenset({"lna", "mixer", "pa", "adc"})
 
-_DBM_SUFFIX_RE = re.compile(r"^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*dBm\s*$", re.I)
-_DBI_SUFFIX_RE = re.compile(r"^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*dBi\s*$", re.I)
-_DEG_SUFFIX_RE = re.compile(r"^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*deg\s*$", re.I)
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
-
-
-def _parse_dbm(raw: str | float | int) -> float:
-    """Parse an absolute power level expressed in dBm (or bare numeric dBm)."""
-    if isinstance(raw, bool):
-        raise ValueError(f"Boolean is not a valid dBm value: {raw!r}")
-    if isinstance(raw, (int, float)):
-        return parse_db(raw)
-    if isinstance(raw, str):
-        m = _DBM_SUFFIX_RE.match(raw)
-        if m:
-            return parse_db(m.group(1))
-        return parse_db(raw)
-    raise ValueError(f"Unable to parse dBm quantity: {raw!r}")
-
-
-def _parse_dbi(raw: str | float | int) -> float:
-    """Parse antenna gain in dBi (or bare numeric / dB)."""
-    if isinstance(raw, str):
-        m = _DBI_SUFFIX_RE.match(raw)
-        if m:
-            return parse_db(m.group(1))
-    return parse_db(raw)
-
-
-def _parse_pct(raw: str | float | int) -> float:
-    """Parse a percentage value such as '3.5%' or 3.5 -> 3.5."""
-    if isinstance(raw, str) and raw.strip().endswith("%"):
-        return parse_dimensionless(raw) * 100.0
-    return parse_dimensionless(raw)
-
-
-def _parse_deg(raw: str | float | int) -> float:
-    """Parse RMS phase noise in degrees (e.g. '1.2 deg' or 1.2)."""
-    if isinstance(raw, str):
-        m = _DEG_SUFFIX_RE.match(raw)
-        if m:
-            return parse_dimensionless(m.group(1))
-    return parse_dimensionless(raw)
 
 
 def _slugify(name: str) -> str:
@@ -730,8 +683,9 @@ def _load_measured_stage(
     s21 = _interp_complex(renorm.freq_hz, renorm.s[:, o_p, i_p], f_hz)
     s22 = _interp_complex(renorm.freq_hz, renorm.s[:, o_p, o_p], f_hz)
 
+    # Touchstone [Noise Data] is strictly defined for 2-port pair (in_port=1, out_port=2).
     noise_pt: dict[str, Any] | None = None
-    if raw_noise is not None:
+    if raw_noise is not None and (st.in_port, st.out_port) == (1, 2):
         nf_lo = float(raw_noise.freq_hz[0])
         nf_hi = float(raw_noise.freq_hz[-1])
         if nf_lo - 1e-6 <= f_hz <= nf_hi + 1e-6:
@@ -1074,9 +1028,19 @@ def _compute_chain_link_and_evm(
         dist_m = parse_length_m(spec.rf_link.distance)
         fspl_db = round(compute_fspl_db(link_f_hz, dist_m), 4)
         eirp_dbm = _parse_dbm(spec.rf_link.tx_power_dbm) + _parse_dbi(spec.rf_link.tx_gain_dbi)
+        rx_ant_gain_dbi = _parse_dbi(spec.rf_link.rx_gain_dbi)
+        has_ant_stage = any(
+            s.kind == "antenna" and (s.gain_db is not None and parse_db(s.gain_db) > 0.0)
+            for s in spec.stages
+        )
+        if has_ant_stage and abs(rx_ant_gain_dbi) > 1e-6:
+            chain_assumptions.append(
+                "warning: rf_link.rx_gain_dbi is non-zero alongside a positive-gain antenna "
+                "stage; check to avoid double-counting antenna gain."
+            )
         rx_power_dbm = round(
             eirp_dbm
-            + _parse_dbi(spec.rf_link.rx_gain_dbi)
+            + rx_ant_gain_dbi
             - fspl_db
             - parse_db(spec.rf_link.misc_loss_db),
             4,
@@ -1555,7 +1519,6 @@ def evaluate_link_budget(
     excess_f_terms: list[float] = []
     g_lin_noise_before_list: list[float] = []
     f_linear_list: list[float | None] = []
-    iip3_stage_dicts: list[dict[str, float]] = []
     inv_iip3_terms: list[float | None] = []
     sqrt_inv_iip3_sum = 0.0
     inv_ip1db_sum = 0.0
@@ -1799,13 +1762,10 @@ def evaluate_link_budget(
 
         if iip3_complete and gain_complete and g_db is not None:
             if iip3_dbm is not None:
-                iip3_stage_dicts.append({"gain_db": g_db, "iip3_dbm": iip3_dbm})
                 inv_term = g_lin_before / db_to_linear_power(iip3_dbm)
                 inv_iip3_terms.append(inv_term)
                 sqrt_inv_iip3_sum += math.sqrt(inv_term)
             else:
-                if iip3_stage_dicts:
-                    iip3_stage_dicts.append({"gain_db": g_db, "iip3_dbm": 200.0})
                 inv_iip3_terms.append(0.0)
             if any(t is not None and t > 0.0 for t in inv_iip3_terms):
                 all_pairs: list[tuple[float, float | None]] = [
@@ -2041,7 +2001,6 @@ def emit_stage_contracts(result: LinkBudgetResult, out_dir: str | Path) -> list[
         num_ports = 1 if row.kind == "antenna" else 2
         specs: list[dict[str, Any]] = []
         if band_str is not None and row.gain_db is not None and num_ports == 2:
-            op = ">=" if row.gain_db >= 0.0 else ">="
             specs.append(
                 {
                     "id": f"{_slugify(row.name)}_s21_budget",
@@ -2049,7 +2008,7 @@ def emit_stage_contracts(result: LinkBudgetResult, out_dir: str | Path) -> list[
                     "port_out": 2,
                     "port_in": 1,
                     "band": list(band_str),
-                    "op": op,
+                    "op": ">=",
                     "limit": f"{row.gain_db:.2f} dB",
                 }
             )
@@ -2057,7 +2016,7 @@ def emit_stage_contracts(result: LinkBudgetResult, out_dir: str | Path) -> list[
         if row.nf_db is not None and row.gain_db is not None:
             bounds_cfg["friis_noise"] = {
                 "physical_temp_k": row.temp_k,
-                "target_system_nf_db": max(row.nf_db + 0.5, row.nf_db),
+                "target_system_nf_db": row.nf_db + 0.5,
                 "stages": [{"nf_db": row.nf_db, "gain_db": row.gain_db}],
             }
         doc: dict[str, Any] = {
@@ -2097,775 +2056,3 @@ def emit_stage_contracts(result: LinkBudgetResult, out_dir: str | Path) -> list[
         )
         written.append(out_path)
     return written
-
-
-def _fmt_opt(val: float | None, unit: str = "", prec: int = 2) -> str:
-    if val is None or not math.isfinite(val):
-        return "—"
-    return f"{val:.{prec}f}{(' ' + unit) if unit else ''}"
-
-
-def _fmt_pct(frac: float | None) -> str:
-    if frac is None or not math.isfinite(frac):
-        return "—"
-    return f"{frac * 100.0:.1f}%"
-
-
-def render_budget_markdown(result: LinkBudgetResult) -> str:
-    """Render a clean PR-friendly Markdown report for a cascaded RF link budget."""
-    lines = [
-        f"## Link Budget: {result.name}",
-        "",
-        f"- **Status**: `{result.overall_status.value}` (exit_code `{result.exit_code}`)",
-        f"- **Total Gain**: {_fmt_opt(result.total_gain_db, 'dB')} | "
-        f"**Cascaded NF**: {_fmt_opt(result.total_nf_db, 'dB')} | "
-        f"**IIP3 (power-sum)**: {_fmt_opt(result.total_iip3_dbm, 'dBm')} | "
-        f"**IIP3 (coherent)**: {_fmt_opt(result.coherent_iip3_dbm, 'dBm')}",
-        f"- **SFDR**: {_fmt_opt(result.sfdr_db, 'dB')} | "
-        f"**MDS**: {_fmt_opt(result.mds_dbm, 'dBm')} | "
-        f"**EVM Floor**: {_fmt_opt(result.evm_floor_pct, '%')}",
-        f"- **Bottlenecks**: NF=`{result.nf_bottleneck_stage or '—'}` | "
-        f"Linearity=`{result.linearity_bottleneck_stage or '—'}` | "
-        f"Overall=`{result.bottleneck_stage or '—'}`",
-        "",
-        "| # | Stage | Kind | Gain (dB) | NF (dB) | IIP3 (dBm) | Cum G | Cum NF | Cum IIP3 | "
-        "Noise % | IM3 % |",
-        "| - | ----- | ---- | --------- | ------- | ---------- | ----- | ------ | -------- | "
-        "------- | ----- |",
-    ]
-    for r in result.stages:
-        lines.append(
-            f"| {r.index} | {r.name} | {r.kind} | {_fmt_opt(r.gain_db)} | {_fmt_opt(r.nf_db)} | "
-            f"{_fmt_opt(r.iip3_dbm)} | {_fmt_opt(r.cum_gain_db)} | {_fmt_opt(r.cum_nf_db)} | "
-            f"{_fmt_opt(r.cum_iip3_dbm)} | {_fmt_pct(r.noise_contrib_frac)} | "
-            f"{_fmt_pct(r.distortion_contrib_frac)} |"
-        )
-    if any(
-        r.d_nf_sys_db_per_db_nf is not None
-        or r.d_iip3_sys_db_per_db_iip3 is not None
-        or r.d_iip3_sys_db_per_db_gain is not None
-        for r in result.stages
-    ):
-        lines.extend(
-            [
-                "",
-                "### Margin Elasticity & Sensitivity Attribution (dB/dB)",
-                "",
-                "| # | Stage | dNF_sys/dNF_k | dIIP3_sys/dIIP3_k | dIIP3_sys/dG_k |",
-                "| - | ----- | ------------- | ----------------- | -------------- |",
-            ]
-        )
-        for r in result.stages:
-            lines.append(
-                f"| {r.index} | {r.name} | {_fmt_opt(r.d_nf_sys_db_per_db_nf, prec=4)} | "
-                f"{_fmt_opt(r.d_iip3_sys_db_per_db_iip3, prec=4)} | "
-                f"{_fmt_opt(r.d_iip3_sys_db_per_db_gain, prec=4)} |"
-            )
-    if any(r.source_kind != "scalar" for r in result.stages):
-        lines.extend(
-            [
-                "",
-                "### Measured 2-Port Stages (50 Ohm Power-Wave Cascade)",
-                "",
-                (
-                    "| # | Stage | Source | f_eval (GHz) | VSWR_in | ML (dB) | G_a (dB) "
-                    "| Noise Model |"
-                ),
-                (
-                    "| - | ----- | ------ | ------------ | ------- | ------- | -------- "
-                    "| ----------- |"
-                ),
-            ]
-        )
-        for r in result.stages:
-            if r.source_kind == "scalar":
-                continue
-            fe_str = f"{r.eval_freq_hz / 1e9:.4g}" if r.eval_freq_hz is not None else "—"
-            lines.append(
-                f"| {r.index} | {r.name} | `{r.source_kind}` | {fe_str} | "
-                f"{_fmt_opt(r.vswr_in)} | {_fmt_opt(r.mismatch_loss_db)} | "
-                f"{_fmt_opt(r.available_gain_db)} | `{r.noise_model or '—'}` |"
-            )
-    if result.results:
-        lines.extend(["", "### Target Checks", "", "| Rule | Status | Measured | Limit | Margin |"])
-        lines.append("| ---- | ------ | -------- | ----- | ------ |")
-        for c in result.results:
-            lines.append(
-                f"| `{c.rule_id}` | **{c.status.value}** | "
-                f"{_fmt_opt(c.measured, c.units)} | {_fmt_opt(c.limit, c.units)} | "
-                f"{_fmt_opt(c.margin, c.units)} |"
-            )
-    return "\n".join(lines) + "\n"
-
-
-def _render_waterfall_svg(result: LinkBudgetResult) -> str:
-    width, height = 820, 260
-    pl, pr, pt, pb = 58, 58, 36, 48
-    pw = width - pl - pr
-    ph = height - pt - pb
-    rows = result.stages
-    n = len(rows)
-    if n == 0:
-        return f'<svg viewBox="0 0 {width} {height}" width="100%"></svg>'
-
-    def _tx(i: int) -> float:
-        return pl + (pw / 2.0 if n == 1 else i / (n - 1) * pw)
-
-    left_vals = [v for r in rows for v in (r.cum_gain_db, r.cum_nf_db) if v is not None]
-    y_min = min([0.0, *left_vals]) - 2.0
-    y_max = max([10.0, *left_vals]) + 4.0
-
-    right_vals = [r.cum_iip3_dbm for r in rows if r.cum_iip3_dbm is not None]
-    if result.coherent_iip3_dbm is not None:
-        right_vals.append(result.coherent_iip3_dbm)
-    i_min = (min(right_vals) - 4.0) if right_vals else -20.0
-    i_max = (max(right_vals) + 4.0) if right_vals else 20.0
-    if i_max - i_min < 4.0:
-        i_min -= 2.0
-        i_max += 2.0
-
-    def _ty_l(v: float) -> float:
-        return pt + (y_max - v) / max(y_max - y_min, 1.0) * ph
-
-    def _ty_r(v: float) -> float:
-        return pt + (i_max - v) / max(i_max - i_min, 1.0) * ph
-
-    parts = [
-        f'<svg class="wf-svg" viewBox="0 0 {width} {height}" width="100%">',
-        f'<rect x="0" y="0" width="{width}" height="{height}" fill="var(--plot)" rx="6"/>',
-    ]
-    for step in range(5):
-        frac = step / 4.0
-        yy = pt + frac * ph
-        lv = y_max - frac * (y_max - y_min)
-        rv = i_max - frac * (i_max - i_min)
-        parts.append(
-            f'<line x1="{pl}" y1="{yy:.1f}" x2="{pl + pw}" y2="{yy:.1f}" '
-            'stroke="var(--grid-major)" stroke-width="1"/>'
-            f'<text x="{pl - 8}" y="{yy + 3.5:.1f}" text-anchor="end" fill="var(--t3)" '
-            f'font-size="10" font-family="ui-monospace,Consolas,monospace">{lv:.1f}</text>'
-            f'<text x="{pl + pw + 8}" y="{yy + 3.5:.1f}" text-anchor="start" fill="var(--copper)" '
-            f'font-size="10" font-family="ui-monospace,Consolas,monospace">{rv:.1f}</text>'
-        )
-
-    g_pts = " ".join(
-        f"{_tx(i):.1f},{_ty_l(r.cum_gain_db):.1f}"
-        for i, r in enumerate(rows)
-        if r.cum_gain_db is not None
-    )
-    nf_pts = " ".join(
-        f"{_tx(i):.1f},{_ty_l(r.cum_nf_db):.1f}"
-        for i, r in enumerate(rows)
-        if r.cum_nf_db is not None
-    )
-    ip_pts = " ".join(
-        f"{_tx(i):.1f},{_ty_r(r.cum_iip3_dbm):.1f}"
-        for i, r in enumerate(rows)
-        if r.cum_iip3_dbm is not None
-    )
-    if g_pts:
-        parts.append(
-            f'<polyline fill="none" stroke="var(--s21)" stroke-width="2.2" points="{g_pts}"/>'
-        )
-    if nf_pts:
-        parts.append(
-            '<polyline fill="none" stroke="var(--pass)" stroke-width="2.2" '
-            f'stroke-dasharray="5 3" points="{nf_pts}"/>'
-        )
-    if ip_pts:
-        parts.append(
-            f'<polyline fill="none" stroke="var(--copper)" stroke-width="2.2" points="{ip_pts}"/>'
-        )
-    if result.coherent_iip3_dbm is not None:
-        cy = _ty_r(result.coherent_iip3_dbm)
-        parts.append(
-            f'<line x1="{pl}" y1="{cy:.1f}" x2="{pl + pw}" y2="{cy:.1f}" '
-            'stroke="var(--fail)" stroke-width="1.2" stroke-dasharray="3 3"/>'
-        )
-
-    for i, r in enumerate(rows):
-        xx = _tx(i)
-        is_bn = r.name == result.bottleneck_stage
-        lbl_col = "var(--fail)" if is_bn else "var(--t2)"
-        parts.append(
-            f'<line x1="{xx:.1f}" y1="{pt}" x2="{xx:.1f}" y2="{pt + ph}" '
-            'stroke="var(--grid)" stroke-width="1" stroke-dasharray="2 3"/>'
-        )
-        if r.cum_gain_db is not None:
-            parts.append(
-                f'<circle cx="{xx:.1f}" cy="{_ty_l(r.cum_gain_db):.1f}" r="3.8" fill="var(--s21)"/>'
-            )
-        if r.cum_nf_db is not None:
-            parts.append(
-                f'<circle cx="{xx:.1f}" cy="{_ty_l(r.cum_nf_db):.1f}" r="3.8" fill="var(--pass)"/>'
-            )
-        if r.cum_iip3_dbm is not None:
-            parts.append(
-                f'<circle cx="{xx:.1f}" cy="{_ty_r(r.cum_iip3_dbm):.1f}" '
-                'r="3.8" fill="var(--copper)"/>'
-            )
-        parts.append(
-            f'<text x="{xx:.1f}" y="{pt + ph + 16}" text-anchor="middle" fill="{lbl_col}" '
-            f'font-size="10.5" font-weight="600">{html.escape(r.name)}</text>'
-            f'<text x="{xx:.1f}" y="{pt + ph + 30}" text-anchor="middle" fill="var(--t3)" '
-            f'font-size="9.5" font-family="ui-monospace,Consolas,monospace">'
-            f"{html.escape(r.kind)}</text>"
-        )
-
-    parts.append(
-        f'<text x="{pl}" y="18" fill="var(--s21)" font-size="10.5" font-weight="600">'
-        "Cum Gain (dB)</text>"
-        f'<text x="{pl + 105}" y="18" fill="var(--pass)" font-size="10.5" font-weight="600">'
-        "Cum NF (dB)</text>"
-        f'<text x="{pl + pw}" y="18" text-anchor="end" fill="var(--copper)" '
-        'font-size="10.5" font-weight="600">Cum IIP3 (dBm)</text>'
-        f'<line x1="{pl}" y1="{pt + ph}" x2="{pl + pw}" y2="{pt + ph}" '
-        'stroke="var(--border-strong)" stroke-width="1"/>'
-        "</svg>"
-    )
-    return "".join(parts)
-
-
-def _render_tornado_svg(result: LinkBudgetResult) -> str:
-    """Render a zero-CDN inline SVG Tornado sensitivity chart (dB/dB elasticities)."""
-    rows = [
-        r
-        for r in result.stages
-        if r.d_nf_sys_db_per_db_nf is not None
-        or r.d_iip3_sys_db_per_db_iip3 is not None
-        or r.d_iip3_sys_db_per_db_gain is not None
-    ]
-    if not rows:
-        return ""
-
-    # Sort descending by peak absolute sensitivity magnitude for classic tornado shape.
-    ranked = sorted(
-        rows,
-        key=lambda r: max(
-            abs(r.d_nf_sys_db_per_db_nf or 0.0),
-            abs(r.d_iip3_sys_db_per_db_iip3 or 0.0),
-            abs(r.d_iip3_sys_db_per_db_gain or 0.0),
-        ),
-        reverse=True,
-    )
-    width = 820
-    row_h = 34
-    pl, pr, pt, pb = 128, 42, 34, 34
-    ph = max(1, len(ranked)) * row_h
-    height = pt + ph + pb
-    pw = width - pl - pr
-    x_zero = pl + pw * 0.5
-    max_abs = max(
-        [
-            1.0,
-            *(
-                abs(v)
-                for r in ranked
-                for v in (
-                    r.d_nf_sys_db_per_db_nf,
-                    r.d_iip3_sys_db_per_db_iip3,
-                    r.d_iip3_sys_db_per_db_gain,
-                )
-                if v is not None and math.isfinite(v)
-            ),
-        ]
-    )
-    half_w = pw * 0.46
-
-    def _sx(val: float) -> float:
-        return x_zero + (val / max_abs) * half_w
-
-    parts = [
-        f'<svg class="wf-svg" viewBox="0 0 {width} {height}" width="100%">',
-        f'<rect x="0" y="0" width="{width}" height="{height}" fill="var(--plot)" rx="6"/>',
-    ]
-    for tick in (-1.0, -0.5, 0.0, 0.5, 1.0):
-        tv = tick * max_abs
-        xx = _sx(tv)
-        stroke = "var(--border-strong)" if tick == 0.0 else "var(--grid-major)"
-        sw = "1.2" if tick == 0.0 else "0.9"
-        parts.append(
-            f'<line x1="{xx:.1f}" y1="{pt}" x2="{xx:.1f}" y2="{pt + ph}" '
-            f'stroke="{stroke}" stroke-width="{sw}"/>'
-            f'<text x="{xx:.1f}" y="{pt + ph + 16}" text-anchor="middle" fill="var(--t3)" '
-            f'font-size="9.5" font-family="ui-monospace,Consolas,monospace">{tv:+.2f}</text>'
-        )
-
-    bar_h = 7.5
-    for idx_r, r in enumerate(ranked):
-        yc = pt + idx_r * row_h + row_h * 0.5
-        if idx_r > 0:
-            yy_sep = pt + idx_r * row_h
-            parts.append(
-                f'<line x1="{pl}" y1="{yy_sep:.1f}" x2="{pl + pw}" y2="{yy_sep:.1f}" '
-                'stroke="var(--grid)" stroke-width="0.8"/>'
-            )
-        parts.append(
-            f'<text x="{pl - 10}" y="{yc + 3.5:.1f}" text-anchor="end" fill="var(--t2)" '
-            f'font-size="10.5" font-weight="600">{html.escape(r.name)}</text>'
-        )
-        bars = [
-            (r.d_nf_sys_db_per_db_nf, yc - 11.0, "var(--pass)", "dNF/dNF_k"),
-            (r.d_iip3_sys_db_per_db_iip3, yc - 3.5, "var(--copper)", "dIIP3/dIIP3_k"),
-            (r.d_iip3_sys_db_per_db_gain, yc + 4.0, "var(--fail)", "dIIP3/dG_k"),
-        ]
-        for val, by, col, lbl in bars:
-            if val is None or not math.isfinite(val) or abs(val) < 1e-12:
-                continue
-            bx_end = _sx(val)
-            bx = min(x_zero, bx_end)
-            bw_px = max(1.5, abs(bx_end - x_zero))
-            parts.append(
-                f'<rect x="{bx:.1f}" y="{by:.1f}" width="{bw_px:.1f}" height="{bar_h:.1f}" '
-                f'rx="2" fill="{col}" fill-opacity="0.88">'
-                f"<title>{html.escape(r.name)} {lbl} = {val:+.4f} dB/dB</title></rect>"
-            )
-
-    parts.append(
-        f'<text x="{pl}" y="18" fill="var(--fail)" font-size="10" font-weight="600">'
-        "dIIP3_sys / dG_k (dB/dB)</text>"
-        f'<text x="{x_zero:.1f}" y="18" text-anchor="middle" fill="var(--pass)" '
-        'font-size="10" font-weight="600">dNF_sys / dNF_k</text>'
-        f'<text x="{pl + pw}" y="18" text-anchor="end" fill="var(--copper)" '
-        'font-size="10" font-weight="600">dIIP3_sys / dIIP3_k (dB/dB)</text>'
-        f'<text x="{x_zero:.1f}" y="{height - 6}" text-anchor="middle" fill="var(--t3)" '
-        'font-size="9.5">dB / dB</text>'
-        "</svg>"
-    )
-    return "".join(parts)
-
-
-def render_budget_html(result: LinkBudgetResult) -> str:
-    """Render a standalone zero-CDN bilingual dual-theme HTML link budget report."""
-    esc = html.escape
-    theme_css = render_theme_css(brace_escape=False)
-    svg = _render_waterfall_svg(result)
-    tornado_svg = _render_tornado_svg(result)
-    status_color = (
-        "var(--pass)"
-        if result.exit_code == 0 and result.overall_status == CheckStatus.PASS
-        else "var(--partial)"
-        if result.exit_code == 0
-        else "var(--fail)"
-    )
-
-    stage_rows = "".join(
-        "<tr>"
-        f"<td>{r.index}</td>"
-        f"<td><strong>{esc(r.name)}</strong>"
-        f"{' <span class=bn>BN</span>' if r.name == result.bottleneck_stage else ''}</td>"
-        f"<td><code>{esc(r.kind)}</code></td>"
-        f"<td class=num>{esc(_fmt_opt(r.gain_db))}</td>"
-        f"<td class=num>{esc(_fmt_opt(r.nf_db))}</td>"
-        f"<td class=num>{esc(_fmt_opt(r.iip3_dbm))}</td>"
-        f"<td class=num>{esc(_fmt_opt(r.cum_gain_db))}</td>"
-        f"<td class=num>{esc(_fmt_opt(r.cum_nf_db))}</td>"
-        f"<td class=num>{esc(_fmt_opt(r.cum_iip3_dbm))}</td>"
-        f"<td class=num>{esc(_fmt_pct(r.noise_contrib_frac))}</td>"
-        f"<td class=num>{esc(_fmt_pct(r.distortion_contrib_frac))}</td>"
-        f"<td class=num>{esc(_fmt_opt(r.d_nf_sys_db_per_db_nf, prec=3))}</td>"
-        f"<td class=num>{esc(_fmt_opt(r.d_iip3_sys_db_per_db_iip3, prec=3))}</td>"
-        f"<td class=num>{esc(_fmt_opt(r.d_iip3_sys_db_per_db_gain, prec=3))}</td>"
-        "</tr>"
-        for r in result.stages
-    )
-
-    check_rows = "".join(
-        "<tr>"
-        f"<td><code>{esc(c.rule_id)}</code></td>"
-        f"<td><strong>{esc(c.status.value)}</strong></td>"
-        f"<td class=num>{esc(_fmt_opt(c.measured, c.units))}</td>"
-        f"<td class=num>{esc(_fmt_opt(c.limit, c.units))}</td>"
-        f"<td class=num>{esc(_fmt_opt(c.margin, c.units))}</td>"
-        f"<td>{esc(c.message)}</td>"
-        "</tr>"
-        for c in result.results
-    )
-
-    return f"""<!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>rfauto-contract — {esc(result.name)}</title>
-<style>
-{theme_css}
-* {{ box-sizing: border-box; }}
-body {{
-  margin: 0; padding: 20px; background: var(--canvas); color: var(--t1);
-  font-family: "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
-}}
-.wrap {{ max-width: 1120px; margin: 0 auto; display: grid; gap: 14px; }}
-.card {{
-  background: var(--surface); border: 1px solid var(--bezel); border-radius: 8px; overflow: hidden;
-}}
-.head {{
-  display: flex; justify-content: space-between; align-items: center; gap: 10px;
-  padding: 12px 16px; border-bottom: 1px solid var(--border); flex-wrap: wrap;
-}}
-.head h1, .head h2 {{ margin: 0; font-size: 15px; }}
-.toolbar {{ display: flex; gap: 8px; align-items: center; }}
-.body {{ padding: 14px 16px; }}
-.kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; }}
-.kpi {{
-  background: var(--raised); border: 1px solid var(--border);
-  border-radius: 6px; padding: 10px 12px;
-}}
-.kpi .lbl {{ font-size: 11px; color: var(--t3); display: block; }}
-.kpi .val {{ font-size: 17px; font-weight: 700; font-family: ui-monospace, Consolas, monospace; }}
-.scroll {{ overflow-x: auto; }}
-table {{ width: 100%; border-collapse: collapse; font-size: 12.2px; }}
-th, td {{ border-bottom: 1px solid var(--border); padding: 7px 8px; text-align: left; }}
-th {{ font-size: 11px; color: var(--t3); background: var(--raised); white-space: nowrap; }}
-td.num {{ font-family: ui-monospace, Consolas, monospace; text-align: right; white-space: nowrap; }}
-.badge {{
-  padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
-  color: {status_color}; border: 1px solid currentColor;
-}}
-.bn {{
-  font-size: 10px; padding: 1px 5px; border-radius: 4px;
-  background: var(--fail-soft); color: var(--fail); font-weight: 700;
-}}
-.btn {{
-  padding: 5px 10px; border-radius: 5px; border: 1px solid var(--border-strong);
-  background: var(--raised); color: var(--t1); cursor: pointer; font-size: 12px;
-}}
-.wf-svg {{ display: block; max-width: 100%; height: auto; }}
-.note {{ font-size: 11.5px; color: var(--t3); margin: 8px 0 0; }}
-</style>
-</head>
-<body>
-<div class="wrap">
-  <div class="card">
-    <div class="head">
-      <h1><span data-i18n="title">级联链路预算报告</span> · {esc(result.name)}</h1>
-      <div class="toolbar">
-        <span class="badge">{esc(result.overall_status.value)} (exit {result.exit_code})</span>
-        <button class="btn" id="langBtn" onclick="toggleLang()">EN</button>
-        <button class="btn" id="thBtn" onclick="toggleTheme()">Bench Dark</button>
-      </div>
-    </div>
-    <div class="body">
-      <div class="kpis">
-        <div class="kpi">
-          <span class="lbl" data-i18n="k_gain">总增益</span>
-          <span class="val">{esc(_fmt_opt(result.total_gain_db, "dB"))}</span>
-        </div>
-        <div class="kpi">
-          <span class="lbl" data-i18n="k_nf">级联噪声系数</span>
-          <span class="val">{esc(_fmt_opt(result.total_nf_db, "dB"))}</span>
-        </div>
-        <div class="kpi">
-          <span class="lbl" data-i18n="k_iip3">IIP3 (功率叠加)</span>
-          <span class="val">{esc(_fmt_opt(result.total_iip3_dbm, "dBm"))}</span>
-        </div>
-        <div class="kpi">
-          <span class="lbl" data-i18n="k_sfdr">动态范围 SFDR</span>
-          <span class="val">{esc(_fmt_opt(result.sfdr_db, "dB"))}</span>
-        </div>
-        <div class="kpi">
-          <span class="lbl" data-i18n="k_mds">灵敏度底限 MDS</span>
-          <span class="val">{esc(_fmt_opt(result.mds_dbm, "dBm"))}</span>
-        </div>
-        <div class="kpi">
-          <span class="lbl" data-i18n="k_bn">总体瓶颈级</span>
-          <span class="val">{esc(result.bottleneck_stage or "—")}</span>
-        </div>
-      </div>
-      <div style="margin-top:14px">{svg}</div>
-      <p class="note" data-i18n="note">
-        基于 SymPy 核验公式的离线派生计算（零外网依赖）。
-        虚线红线表示保守相干电压叠加 IIP3 警示边界。
-      </p>
-    </div>
-  </div>
-  <div class="card">
-    <div class="head"><h2 data-i18n="t_tornado">裕度弹性与灵敏度龙卷风图 (dB/dB)</h2></div>
-    <div class="body">
-      {tornado_svg}
-      <p class="note" data-i18n="tornado_note">
-        解析偏导数：每增加 +1 dB 单级 NF / IIP3 / 增益时，系统总 NF 与输入参考 IIP3 的变化量。
-      </p>
-    </div>
-  </div>
-  <div class="card">
-    <div class="head"><h2 data-i18n="t_stages">逐级级联明细与贡献占比</h2></div>
-    <div class="body scroll">
-      <table>
-        <thead><tr>
-          <th>#</th><th data-i18n="th_stage">级名称</th><th data-i18n="th_kind">类型</th>
-          <th>Gain (dB)</th><th>NF (dB)</th><th>IIP3 (dBm)</th>
-          <th>Cum G</th><th>Cum NF</th><th>Cum IIP3</th>
-          <th data-i18n="th_nc">噪声占比</th><th data-i18n="th_dc">失真占比</th>
-          <th>dNF/dNFk</th><th>dIIP3/dIIP3k</th><th>dIIP3/dGk</th>
-        </tr></thead>
-        <tbody>{stage_rows}</tbody>
-      </table>
-    </div>
-  </div>
-  <div class="card">
-    <div class="head"><h2 data-i18n="t_checks">系统目标核验结果</h2></div>
-    <div class="body scroll">
-      <table>
-        <thead><tr>
-          <th data-i18n="th_rule">规则</th><th data-i18n="th_st">状态</th>
-          <th data-i18n="th_meas">实测 / 计算值</th><th data-i18n="th_lim">目标门限</th>
-          <th data-i18n="th_mgn">安全裕度</th><th data-i18n="th_msg">说明</th>
-        </tr></thead>
-        <tbody>{check_rows}</tbody>
-      </table>
-    </div>
-  </div>
-</div>
-<script>
-const LANGS = {{
-  zh: {{
-    title: '级联链路预算报告',
-    k_gain: '总增益', k_nf: '级联噪声系数', k_iip3: 'IIP3 (功率叠加)',
-    k_sfdr: '动态范围 SFDR', k_mds: '灵敏度底限 MDS', k_bn: '总体瓶颈级',
-    t_tornado: '裕度弹性与灵敏度龙卷风图 (dB/dB)',
-    tornado_note:
-      '解析偏导数：每增加 +1 dB 单级 NF / IIP3 / 增益时，' +
-      '系统总 NF 与输入参考 IIP3 的变化量。',
-    t_stages: '逐级级联明细与贡献占比', t_checks: '系统目标核验结果',
-    th_stage: '级名称', th_kind: '类型', th_nc: '噪声占比', th_dc: '失真占比',
-    th_rule: '规则', th_st: '状态', th_meas: '实测 / 计算值', th_lim: '目标门限',
-    th_mgn: '安全裕度', th_msg: '说明',
-    note:
-      '基于 SymPy 核验公式的离线派生计算（零外网依赖）。' +
-      '虚线红线表示保守相干电压叠加 IIP3 警示边界。',
-    lang_btn: 'EN',
-  }},
-  en: {{
-    title: 'Cascaded Link Budget Report',
-    k_gain: 'Total Gain', k_nf: 'Cascaded NF', k_iip3: 'IIP3 (Power-Sum)',
-    k_sfdr: 'SFDR', k_mds: 'MDS Floor', k_bn: 'Bottleneck Stage',
-    t_tornado: 'Margin Elasticity & Sensitivity Tornado (dB/dB)',
-    tornado_note:
-      'Analytic partial derivatives: system NF and input-referred IIP3 shift ' +
-      'per +1 dB stage NF / IIP3 / gain perturbation.',
-    t_stages: 'Per-Stage Cascade & Attribution', t_checks: 'System Target Checks',
-    th_stage: 'Stage', th_kind: 'Kind', th_nc: 'Noise %', th_dc: 'IM3 %',
-    th_rule: 'Rule', th_st: 'Status', th_meas: 'Computed', th_lim: 'Limit',
-    th_mgn: 'Margin', th_msg: 'Message',
-    note:
-      'Derived analytical budget using SymPy-verified bounds (zero-CDN). ' +
-      'Red dashed line marks coherent voltage-sum IIP3 warning bound.',
-    lang_btn: '中文',
-  }},
-}};
-let curLang = 'zh';
-function applyLang(l) {{
-  curLang = l === 'en' ? 'en' : 'zh';
-  document.documentElement.lang = curLang === 'zh' ? 'zh-CN' : 'en';
-  const d = LANGS[curLang];
-  document.querySelectorAll('[data-i18n]').forEach(el => {{
-    if (d[el.dataset.i18n]) el.textContent = d[el.dataset.i18n];
-  }});
-  document.getElementById('langBtn').textContent = d.lang_btn;
-}}
-function toggleLang() {{ applyLang(curLang === 'zh' ? 'en' : 'zh'); }}
-function toggleTheme() {{
-  const cur = document.documentElement.getAttribute('data-theme') || 'dark';
-  const next = cur === 'dark' ? 'paper' : 'dark';
-  document.documentElement.setAttribute('data-theme', next);
-  document.getElementById('thBtn').textContent = next === 'dark' ? 'Bench Dark' : 'Lab Paper';
-}}
-applyLang('zh');
-</script>
-</body>
-</html>
-"""
-
-
-def _interp_complex_2port(
-    freqs_dst: np.ndarray, freqs_src: np.ndarray, s_src: np.ndarray
-) -> np.ndarray:
-    out = np.zeros((freqs_dst.size, 2, 2), dtype=np.complex128)
-    for r in range(2):
-        for c in range(2):
-            re = np.interp(freqs_dst, freqs_src, s_src[:, r, c].real)
-            im = np.interp(freqs_dst, freqs_src, s_src[:, r, c].imag)
-            out[:, r, c] = re + 1j * im
-    return out
-
-
-def evaluate_broadband_mismatch_budget(
-    stages: list[Any],
-    *,
-    freqs_hz: np.ndarray | None = None,
-    z0_ohm: float = 50.0,
-    passivity_tol: float = 1e-3,
-    n_grid: int = 201,
-) -> dict[str, Any]:
-    """Compute broadband complex mismatch ripple via Redheffer star-product cascade.
-
-    Refuses silent passivity clamping: any passive stage violating sigma_max(S) > 1 + tol
-    returns HARD_VIOLATION (exit_code == 2).
-    """
-    from collections.abc import Mapping
-
-    from rfauto_contract.checks.forensics import check_passivity
-    from rfauto_contract.core.models import NetworkData
-
-    if not stages:
-        return {
-            "schema_version": "1.0",
-            "status": "OUT_OF_SCOPE",
-            "exit_code": 0,
-            "message": "Abstained: no cascade stages provided.",
-            "derived": True,
-        }
-
-    net_list: list[tuple[str, NetworkData, bool]] = []
-    scalar_list: list[tuple[int, str, float, float, float, bool]] = []
-    for idx, st in enumerate(stages):
-        if isinstance(st, NetworkData):
-            if st.n_ports != 2:
-                raise ValueError(f"Stage #{idx} NetworkData must be 2-port, got {st.n_ports}.")
-            net_list.append((st.name or f"stage_{idx}", st, True))
-        elif isinstance(st, Mapping):
-            from rfauto_contract.core.units import parse_bool
-
-            nm = str(st.get("name") or f"stage_{idx}")
-            is_pas = parse_bool(st.get("passive", True), default=True)
-            if isinstance(st.get("network"), NetworkData):
-                nd = st["network"]
-                if nd.n_ports != 2:
-                    raise ValueError(f"Stage {nm!r} must be 2-port, got {nd.n_ports}.")
-                net_list.append((nm, nd, is_pas))
-            else:
-                g_db = float(st.get("gain_db", 0.0))
-                s11_db = float(st.get("s11_db", -20.0))
-                s22_db = float(st.get("s22_db", -20.0))
-                scalar_list.append((idx, nm, g_db, s11_db, s22_db, is_pas))
-        else:
-            raise TypeError(f"Unsupported stage entry type: {type(st).__name__}")
-
-    # Hard passivity check on every passive measured/simulated stage (zero silent clamping).
-    for nm, nd, is_pas in net_list:
-        if not is_pas:
-            continue
-        if np.any(np.abs(nd.z0 - z0_ohm) > 1e-6):
-            nd_check = renormalize_network(nd, z_ref=z0_ohm)
-        else:
-            nd_check = nd
-        pas = check_passivity(nd_check, tol=passivity_tol)
-        if pas.status == CheckStatus.FAIL:
-            return {
-                "schema_version": "1.0",
-                "status": "HARD_VIOLATION",
-                "tier": VerdictTier.HARD_VIOLATION.value,
-                "exit_code": 2,
-                "violating_stage": nm,
-                "passivity_sigma_max": pas.measured,
-                "worst_freq_hz": pas.worst_freq_hz,
-                "message": (
-                    f"HARD_VIOLATION: passive stage {nm!r} violates passivity "
-                    f"(sigma_max={pas.measured:.6f}); refusing silent enforcement."
-                ),
-                "derived": True,
-            }
-
-    # Build common overlapping frequency grid
-    if freqs_hz is not None:
-        f_grid = np.asarray(freqs_hz, dtype=np.float64)
-        if f_grid.size == 0 or not np.all(np.isfinite(f_grid)):
-            raise ValueError("freqs_hz must be a non-empty finite array.")
-        req_lo = float(np.min(f_grid))
-        req_hi = float(np.max(f_grid))
-        for nm, nd, _ in net_list:
-            st_lo = float(nd.freq_hz[0])
-            st_hi = float(nd.freq_hz[-1])
-            if req_lo < st_lo * (1.0 - 1e-9) or req_hi > st_hi * (1.0 + 1e-9):
-                return {
-                    "schema_version": "1.0",
-                    "status": "OUT_OF_SCOPE",
-                    "exit_code": 0,
-                    "out_of_range_stage": nm,
-                    "requested_band_hz": [req_lo, req_hi],
-                    "stage_band_hz": [st_lo, st_hi],
-                    "message": (
-                        f"Abstained: requested freqs_hz [{req_lo / 1e9:.4g}, "
-                        f"{req_hi / 1e9:.4g}] GHz exceeds stage {nm!r} measured range "
-                        f"[{st_lo / 1e9:.4g}, {st_hi / 1e9:.4g}] GHz."
-                    ),
-                    "derived": True,
-                }
-    elif net_list:
-        f_lo = max(float(nd.freq_hz[0]) for _, nd, _ in net_list)
-        f_hi = min(float(nd.freq_hz[-1]) for _, nd, _ in net_list)
-        if f_hi <= f_lo:
-            return {
-                "schema_version": "1.0",
-                "status": "OUT_OF_SCOPE",
-                "exit_code": 0,
-                "message": "Abstained: measured stages have no overlapping frequency band.",
-                "derived": True,
-            }
-        f_grid = np.linspace(f_lo, f_hi, max(11, n_grid), dtype=np.float64)
-    else:
-        return {
-            "schema_version": "1.0",
-            "status": "OUT_OF_SCOPE",
-            "exit_code": 0,
-            "message": "Abstained: provide freqs_hz or at least one 2-port NetworkData stage.",
-            "derived": True,
-        }
-
-    # Assemble stage S-matrices in original order
-    s_cascade: np.ndarray | None = None
-    scalar_map = {idx: (nm, g, s11, s22, pas) for idx, nm, g, s11, s22, pas in scalar_list}
-    net_iter = iter(net_list)
-    for idx in range(len(stages)):
-        if idx in scalar_map:
-            _, g_db, s11_db, s22_db, _ = scalar_map[idx]
-            s_cur = np.zeros((f_grid.size, 2, 2), dtype=np.complex128)
-            s_cur[:, 0, 0] = 10.0 ** (s11_db / 20.0)
-            s_cur[:, 1, 1] = 10.0 ** (s22_db / 20.0)
-            s_cur[:, 1, 0] = 10.0 ** (g_db / 20.0)
-            s_cur[:, 0, 1] = min(1.0, 10.0 ** (-40.0 / 20.0))
-        else:
-            _, nd, _ = next(net_iter)
-            nd_r = (
-                renormalize_network(nd, z_ref=z0_ohm)
-                if np.any(np.abs(nd.z0 - z0_ohm) > 1e-6)
-                else nd
-            )
-            s_cur = _interp_complex_2port(f_grid, nd_r.freq_hz, nd_r.s)
-        s_cascade = s_cur if s_cascade is None else redheffer_star_2port(s_cascade, s_cur)
-
-    assert s_cascade is not None
-    s21_mag = np.maximum(np.abs(s_cascade[:, 1, 0]), 1e-12)
-    s11_mag = np.minimum(np.abs(s_cascade[:, 0, 0]), 0.999999)
-    s22_mag = np.minimum(np.abs(s_cascade[:, 1, 1]), 0.999999)
-    s21_db = 20.0 * np.log10(s21_mag)
-    s11_db_arr = 20.0 * np.log10(np.maximum(s11_mag, 1e-12))
-    s22_db_arr = 20.0 * np.log10(np.maximum(s22_mag, 1e-12))
-    vswr_in = (1.0 + s11_mag) / (1.0 - s11_mag)
-    vswr_out = (1.0 + s22_mag) / (1.0 - s22_mag)
-
-    ripple_pp_db = float(np.max(s21_db) - np.min(s21_db))
-    worst_idx = int(np.argmin(s21_db))
-    out: dict[str, Any] = {
-        "schema_version": "1.0",
-        "status": "PASS",
-        "exit_code": 0,
-        "z0_ohm": round(float(z0_ohm), 4),
-        "n_freqs": int(f_grid.size),
-        "f_min_hz": round(float(f_grid[0]), 2),
-        "f_max_hz": round(float(f_grid[-1]), 2),
-        "min_gain_db": round(float(np.min(s21_db)), 4),
-        "max_gain_db": round(float(np.max(s21_db)), 4),
-        "mismatch_ripple_pp_db": round(ripple_pp_db, 4),
-        "worst_freq_hz": round(float(f_grid[worst_idx]), 2),
-        "worst_vswr_in": round(float(np.max(vswr_in)), 4),
-        "worst_vswr_out": round(float(np.max(vswr_out)), 4),
-        "freq_hz": [round(float(f), 2) for f in f_grid],
-        "s21_db": [round(float(v), 4) for v in s21_db],
-        "s11_db": [round(float(v), 4) for v in s11_db_arr],
-        "s22_db": [round(float(v), 4) for v in s22_db_arr],
-        "derived": True,
-    }
-    json.dumps(out, allow_nan=False)
-    return out

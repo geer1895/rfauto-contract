@@ -1,4 +1,4 @@
-"""Synthetic unit tests for rfauto-contract v1.5.0 feedback & bridge upgrades."""
+"""Synthetic unit tests for rfauto-contract v1.6.0 feedback & bridge upgrades."""
 
 from __future__ import annotations
 
@@ -86,16 +86,16 @@ def _make_butterworth_bpf(
 
 
 def test_version_144_and_root_flag() -> None:
-    assert __version__ == "1.5.0"
+    assert __version__ == "1.6.0"
     res_long = runner.invoke(app, ["--version"])
     assert res_long.exit_code == 0
-    assert "rf-contract 1.5.0" in res_long.stdout
+    assert "rf-contract 1.6.0" in res_long.stdout
     res_short = runner.invoke(app, ["-V"])
     assert res_short.exit_code == 0
-    assert "rf-contract 1.5.0" in res_short.stdout
+    assert "rf-contract 1.6.0" in res_short.stdout
     res_sub = runner.invoke(app, ["version"])
     assert res_sub.exit_code == 0
-    assert "rf-contract 1.5.0" in res_sub.stdout
+    assert "rf-contract 1.6.0" in res_sub.stdout
 
 
 def test_detect_passband_validation_and_modes() -> None:
@@ -213,7 +213,7 @@ def test_helm_cam_equiv_bridge_anisotropic_and_dc_lvs(tmp_path: Path) -> None:
         "max_xor_ratio": 0.002,
         "tol_xor_ratio": 0.005,
         "chirality_determinant": 1.0,
-        "scale_x": 1.001,
+        "scale_x": 1.0,
         "scale_z": 1.0,
         "scale_match": True,
         "dc_lvs": {"passed": True, "shorts": [], "opens": [], "port_swaps": []},
@@ -248,6 +248,12 @@ def test_helm_cam_equiv_bridge_anisotropic_and_dc_lvs(tmp_path: Path) -> None:
     assert cli_ok.exit_code == 0
     rep_ok = json.loads(cli_ok.stdout)
     assert any(r["rule_id"] == "checks.cam.helm_dc_lvs" for r in rep_ok["results"])
+
+    # scale_match: True must NOT bypass scale_tol=1e-6 HARD_VIOLATION (v1.6.0 fix)
+    bypass_try = dict(raw_ok, scale_x=1.001, scale_z=1.0, scale_match=True)
+    mcp_bypass = rf_audit_cam_signoff(cam_equiv_json=bypass_try)
+    assert mcp_bypass["exit_code"] == 2
+    assert mcp_bypass["is_error"] is True
 
     # DC-LVS short triggers HARD_VIOLATION exit 2
     bad_lvs = dict(raw_ok, dc_lvs={"passed": False, "shorts": ["NET1-GND"], "opens": []})

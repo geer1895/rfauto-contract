@@ -56,11 +56,29 @@ def evaluate_corners(
         label = net.source_path.name if net.source_path is not None else (net.name or "corner")
         corner_results: list[CheckResult] = [check_integrity(net)]
         if spec.forensics.check_passivity and spec.device.passive:
-            corner_results.append(check_passivity(net, tol=spec.forensics.passivity_tol))
+            corner_results.append(
+                check_passivity(
+                    net,
+                    tol=spec.forensics.passivity_tol,
+                    artifact_origin=spec.device.artifact_origin,
+                )
+            )
         if spec.forensics.check_reciprocity and spec.device.reciprocal:
-            corner_results.append(check_reciprocity(net, tol=spec.forensics.reciprocity_tol))
+            corner_results.append(
+                check_reciprocity(
+                    net,
+                    tol=spec.forensics.reciprocity_tol,
+                    artifact_origin=spec.device.artifact_origin,
+                )
+            )
         for rule in spec.specs:
-            corner_results.append(evaluate_spec_rule(net, rule))
+            corner_results.append(
+                evaluate_spec_rule(
+                    net,
+                    rule,
+                    differential_pairs=spec.device.differential_pairs,
+                )
+            )
 
         corner_ok = all(
             r.status != CheckStatus.FAIL and r.status != CheckStatus.ERROR for r in corner_results

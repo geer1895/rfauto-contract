@@ -311,23 +311,11 @@ def parse_band_hz(band: tuple[str | float | int, str | float | int]) -> tuple[fl
     return f_low, f_high
 
 
-def parse_db_or_scalar(raw: str | float | int) -> tuple[float, str]:
-    """Parse a limit string such as '-15.0 dB', '1.05', or '0.8 ns' into (value, unit)."""
-    return _split_value_unit(raw)
-
-
 def db_to_linear_mag(db: float) -> float:
     """Convert amplitude/voltage decibels (20*log10) to linear magnitude."""
     if isinstance(db, bool) or not math.isfinite(db):
         raise ValueError(f"dB value must be a finite number, got {db!r}")
     return float(10.0 ** (db / 20.0))
-
-
-def linear_mag_to_db(mag: float) -> float:
-    """Convert positive linear amplitude/voltage magnitude to decibels (20*log10)."""
-    if isinstance(mag, bool) or not math.isfinite(mag) or mag <= 0.0:
-        raise ValueError(f"Linear magnitude must be finite and > 0, got {mag!r}")
-    return float(20.0 * math.log10(mag))
 
 
 def db_to_linear_power(db: float) -> float:

@@ -1,5 +1,7 @@
-"""Optional read-only MCP server exposing 19 atomic tools + 2 catalog resources.
+"""Optional MCP server: 18 read-only tools + 1 fixture-writing tool + 2 catalog resources.
 
+All tools are strictly read-only except ``rf_inject_fault``, which writes a fault-injected
+copy of an input Touchstone file (never mutating the source file) for referee self-testing.
 The tool & resource functions require zero MCP SDK dependency and can be imported directly.
 Installing ``pip install -e ".[mcp]"`` enables ``create_mcp_server()`` and
 ``run_stdio_server()`` via lazy imports.
@@ -79,9 +81,13 @@ def rf_audit_sparam(
     z_ref_ohm: float | None = None,
 ) -> dict[str, Any]:
     """Audit a Touchstone (.sNp / .ts) file with forensics, TDR, and root-cause synthesis."""
+    import hashlib
+
     try:
         net = load_touchstone(touchstone_path)
-    except TouchstoneLoadError as exc:
+        src_p = Path(touchstone_path)
+        ts_sha = hashlib.sha256(src_p.read_bytes()).hexdigest() if src_p.is_file() else None
+    except (TouchstoneLoadError, OSError) as exc:
         return {"error": str(exc), "exit_code": 3, "is_error": True}
 
     if z_ref_ohm is not None:
@@ -113,8 +119,13 @@ def rf_audit_sparam(
     forensics_clean = all(r.status != CheckStatus.FAIL for r in filtered)
     return {
         "source_path": str(net.source_path) if net.source_path else touchstone_path,
+        "touchstone_sha256": ts_sha,
         "n_ports": net.n_ports,
         "n_freqs": net.n_freqs,
+        "f_min_ghz": report.metadata.get("f_min_ghz"),
+        "f_max_ghz": report.metadata.get("f_max_ghz"),
+        "detected_active": bool(report.metadata.get("detected_active", False)),
+        "active_summary": report.metadata.get("active_summary"),
         "z_ref_ohm": float(z_ref_ohm) if z_ref_ohm is not None else None,
         "artifact_origin": artifact_origin,
         "forensics_clean": forensics_clean,
@@ -184,8 +195,7 @@ def rf_check_feasibility(
         )
     except ValueError as exc:
         return {"error": str(exc), "exit_code": 3, "is_error": True}
-    poly = out.get("polytope") or {}
-    out["is_error"] = not bool(poly.get("feasible", False))
+    out["is_error"] = not bool(out.get("feasible", False))
     return out
 
 
@@ -307,11 +317,10 @@ def rf_audit_si_pi_channel(
     fext_paths: list[str] | None = None,
     next_paths: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Read-only IEEE 802.3ck/dj SI/PI channel signoff (COM + ERL + EQ + FEXT/NEXT)."""
+    """Read-only SI/PI channel signoff (.sNp/.subckt: COM + ERL + EQ + FEXT/NEXT)."""
     from rfauto_contract.checks.si_pi_channel import SiPiChannelSpec, evaluate_si_pi_channel
 
     try:
-        net = load_touchstone(touchstone_path)
         spec = SiPiChannelSpec(
             bit_rate_gbps=bit_rate_gbps,
             modulation=modulation,
@@ -324,14 +333,15 @@ def rf_audit_si_pi_channel(
             min_erl_db=min_erl_db,
             optimize_eq=optimize_eq,
         )
-    except (TouchstoneLoadError, ValueError) as exc:
+        # evaluate_si_pi_channel handles both Touchstone (.sNp) and SPICE .subckt natively.
+        res = evaluate_si_pi_channel(
+            touchstone_path,
+            spec,
+            fext_aggressors=fext_paths,
+            next_aggressors=next_paths,
+        )
+    except (TouchstoneLoadError, ValueError, FileNotFoundError) as exc:
         return {"error": str(exc), "exit_code": 3, "is_error": True}
-    res = evaluate_si_pi_channel(
-        net,
-        spec,
-        fext_aggressors=fext_paths,
-        next_aggressors=next_paths,
-    )
     out = res.model_dump(mode="json")
     out["exit_code"] = (
         2
@@ -483,7 +493,10 @@ def rf_inject_fault(
     fmt: str = "RI",
     force: bool = False,
 ) -> dict[str, Any]:
-    """Deterministically inject a physical fault into a copy of a Touchstone file."""
+    """[WRITE FIXTURE] Inject a physical fault into a NEW copy of a Touchstone file.
+
+    Sole file-generating tool in this MCP server; never mutates ``source_path``.
+    """
     from rfauto_contract.forensics.fault_injector import inject_fault_file
 
     try:
@@ -611,6 +624,7 @@ def rf_plan_spurious(
     f_lo_min_ghz: float | None = None,
     f_lo_max_ghz: float | None = None,
     injection: Literal["high_side", "low_side", "auto"] = "auto",
+    mode: Literal["downconvert", "upconvert"] = "downconvert",
     max_m: int = 5,
     max_n: int = 5,
     guard_band_mhz: float = 0.0,
@@ -631,6 +645,7 @@ def rf_plan_spurious(
             f_lo_min_hz=(f_lo_min_ghz * 1e9) if f_lo_min_ghz is not None else None,
             f_lo_max_hz=(f_lo_max_ghz * 1e9) if f_lo_max_ghz is not None else None,
             injection=injection,
+            mode=mode,
             max_m=max_m,
             max_n=max_n,
             guard_band_hz=guard_band_mhz * 1e6,
@@ -696,7 +711,7 @@ def rf_audit_cam_signoff(
 
 
 def create_mcp_server() -> Any:
-    """Instantiate a FastMCP server exposing 19 atomic tools + 2 read-only catalog resources."""
+    """Instantiate FastMCP server: 18 read-only tools + rf_inject_fault + 2 catalog resources."""
     try:
         from mcp.server.fastmcp import FastMCP
     except ImportError as exc:
@@ -704,7 +719,7 @@ def create_mcp_server() -> Any:
             "Optional MCP dependency is not installed. "
             'Install it with: pip install -e ".[mcp]" '
             "(or from GitHub Release / "
-            "git+https://github.com/geer1895/rfauto-contract.git@v1.5.0#egg=rfauto-contract[mcp])"
+            "git+https://github.com/geer1895/rfauto-contract.git@v1.6.0#egg=rfauto-contract[mcp])"
         ) from exc
 
     server = FastMCP("rfauto-contract")

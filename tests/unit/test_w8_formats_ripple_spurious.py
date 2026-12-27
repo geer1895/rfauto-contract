@@ -12,7 +12,7 @@ import pytest
 from typer.testing import CliRunner
 
 from rfauto_contract import __version__
-from rfauto_contract.core.models import NetworkData
+from rfauto_contract.core.network_math import redheffer_star_2port
 from rfauto_contract.integrations.cli import app
 from rfauto_contract.io import (
     MdifDataset,
@@ -23,10 +23,6 @@ from rfauto_contract.io import (
     parse_touchstone_v21_text,
 )
 from rfauto_contract.io.touchstone import TouchstoneLoadError
-from rfauto_contract.services.budget import (
-    evaluate_broadband_mismatch_budget,
-    redheffer_star_2port,
-)
 from rfauto_contract.services.diagnosis import diagnose_network
 from rfauto_contract.services.spurious_plan import (
     SpuriousPlanSpec,
@@ -231,40 +227,6 @@ def test_w8_redheffer_star_and_broadband_mismatch_ripple() -> None:
     assert np.allclose(cas[:, 1, 0], 0.0)
     assert np.allclose(cas[:, 0, 0], 0.2)
 
-    # Standing-wave mismatch ripple between two reflective passive stages separated by delay line.
-    freqs = np.linspace(2.0e9, 4.0e9, 201)
-    tau = 2.0e-9
-    ph = np.exp(-1j * 2.0 * math.pi * freqs * tau)
-    s_a = np.zeros((freqs.size, 2, 2), dtype=np.complex128)
-    s_a[:, 0, 0] = 0.1
-    s_a[:, 1, 1] = 0.35
-    s_a[:, 1, 0] = s_a[:, 0, 1] = 0.60
-    s_line = np.zeros((freqs.size, 2, 2), dtype=np.complex128)
-    s_line[:, 1, 0] = s_line[:, 0, 1] = 0.98 * ph
-    s_b = np.zeros((freqs.size, 2, 2), dtype=np.complex128)
-    s_b[:, 0, 0] = 0.35
-    s_b[:, 1, 1] = 0.1
-    s_b[:, 1, 0] = s_b[:, 0, 1] = 0.60
-    net_a = NetworkData(freq_hz=freqs, s=s_a, z0=np.array([50.0, 50.0]), name="stage_a")
-    net_line = NetworkData(freq_hz=freqs, s=s_line, z0=np.array([50.0, 50.0]), name="line")
-    net_b = NetworkData(freq_hz=freqs, s=s_b, z0=np.array([50.0, 50.0]), name="stage_b")
-
-    res = evaluate_broadband_mismatch_budget([net_a, net_line, net_b])
-    assert res["status"] == "PASS"
-    assert res["exit_code"] == 0
-    assert res["mismatch_ripple_pp_db"] > 1.0
-    assert res["worst_vswr_in"] > 1.0
-    json.dumps(res, allow_nan=False)
-
-    # Non-passive stage marked passive=True MUST trigger HARD_VIOLATION (exit_code == 2).
-    s_bad = np.zeros((freqs.size, 2, 2), dtype=np.complex128)
-    s_bad[:, 1, 0] = s_bad[:, 0, 1] = 1.25
-    net_bad = NetworkData(freq_hz=freqs, s=s_bad, z0=np.array([50.0, 50.0]), name="bad_passive")
-    res_bad = evaluate_broadband_mismatch_budget([net_a, net_bad])
-    assert res_bad["status"] == "HARD_VIOLATION"
-    assert res_bad["exit_code"] == 2
-    assert res_bad["violating_stage"] == "bad_passive"
-
 
 def test_w8_spurious_plan_and_cli() -> None:
     spec = SpuriousPlanSpec(
@@ -311,7 +273,7 @@ def test_w8_spurious_plan_and_cli() -> None:
 
 
 def test_w8_version_skill_mirrors_and_no_windows_paths() -> None:
-    assert __version__ == "1.5.0"
+    assert __version__ == "1.6.0"
     s1 = (REPO_ROOT / "skills" / "rfauto-contract" / "SKILL.md").read_bytes()
     s2 = (REPO_ROOT / ".agents" / "skills" / "rfauto-contract" / "SKILL.md").read_bytes()
     assert s1 == s2

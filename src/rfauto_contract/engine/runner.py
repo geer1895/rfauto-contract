@@ -108,8 +108,12 @@ def diff_networks(
     spec_deltas: list[dict[str, Any]] = []
     if spec is not None:
         for rule in spec.specs:
-            r_base = evaluate_spec_rule(base, rule)
-            r_cand = evaluate_spec_rule(candidate, rule)
+            r_base = evaluate_spec_rule(
+                base, rule, differential_pairs=spec.device.differential_pairs
+            )
+            r_cand = evaluate_spec_rule(
+                candidate, rule, differential_pairs=spec.device.differential_pairs
+            )
             delta = (
                 (r_cand.margin - r_base.margin)
                 if (r_base.margin is not None and r_cand.margin is not None)

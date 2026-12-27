@@ -38,6 +38,7 @@ class SpuriousPlanSpec(BaseModel):
     f_lo_min_hz: float | None = Field(default=None, gt=0.0)
     f_lo_max_hz: float | None = Field(default=None, gt=0.0)
     injection: Literal["high_side", "low_side", "auto"] = "auto"
+    mode: Literal["downconvert", "upconvert"] = "downconvert"
     max_m: int = Field(default=5, ge=1, le=12)
     max_n: int = Field(default=5, ge=1, le=12)
     guard_band_hz: float = Field(default=0.0, ge=0.0)
@@ -90,24 +91,44 @@ def _evaluate_side(
         assert spec.f_lo_min_hz is not None and spec.f_lo_max_hz is not None
         lo_min, lo_max = spec.f_lo_min_hz, spec.f_lo_max_hz
     elif side == "high_side":
-        lo_min = f_rf_lo + f_if_mid
-        lo_max = f_rf_hi + f_if_mid
-    else:
-        if f_rf_lo < f_if_mid:
+        lo_min = (f_if_lo - f_rf_hi) if spec.mode == "upconvert" else (f_rf_lo + f_if_mid)
+        lo_max = (f_if_hi - f_rf_lo) if spec.mode == "upconvert" else (f_rf_hi + f_if_mid)
+        if lo_max <= 0.0:
             return {
                 "injection": side,
                 "applicable": False,
-                "reason": "Low-side LO would be negative (f_rf_min < f_if_mid).",
+                "reason": "Upconversion sum-LO range is non-positive.",
                 "lo_range_hz": None,
                 "hit_count": 0,
+                "in_band_hit_count": 0,
                 "critical_hit_count": 0,
                 "hits": [],
                 "nearest_miss_hz": None,
                 "nearest_miss_dbc": None,
                 "score": 1e12,
             }
-        lo_min = f_rf_lo - f_if_mid
-        lo_max = f_rf_hi - f_if_mid
+        lo_min = max(0.0, lo_min)
+    else:
+        if spec.mode == "upconvert":
+            lo_min = f_rf_lo + f_if_lo
+            lo_max = f_rf_hi + f_if_hi
+        elif f_rf_lo < f_if_mid:
+            return {
+                "injection": side,
+                "applicable": False,
+                "reason": "Low-side LO would be negative (f_rf_min < f_if_mid).",
+                "lo_range_hz": None,
+                "hit_count": 0,
+                "in_band_hit_count": 0,
+                "critical_hit_count": 0,
+                "hits": [],
+                "nearest_miss_hz": None,
+                "nearest_miss_dbc": None,
+                "score": 1e12,
+            }
+        else:
+            lo_min = f_rf_lo - f_if_mid
+            lo_max = f_rf_hi - f_if_mid
 
     if_guard_lo = max(0.0, f_if_lo - spec.guard_band_hz)
     if_guard_hi = f_if_hi + spec.guard_band_hz
@@ -121,20 +142,34 @@ def _evaluate_side(
             if m == 0 and n == 0:
                 continue
             for sign in (-1, 1):
-                # Exclude the desired fundamental product (1xLO - 1xRF).
-                if m == 1 and n == 1 and sign == -1:
+                # Exclude the desired fundamental product.
+                if spec.mode == "downconvert" and m == 1 and n == 1 and sign == -1:
+                    continue
+                if spec.mode == "upconvert" and (
+                    (side == "high_side" and m == 1 and n == 1 and sign == 1)
+                    or (side == "low_side" and m == 1 and n == 1 and sign == -1)
+                ):
                     continue
                 if m == 0 and sign == -1:
                     continue
                 if n == 0 and sign == -1:
                     continue
                 if coupled_lo:
-                    # Exact coupled LO = RF +/- f_if_mid monotone interval over RF band.
-                    offset = m * f_if_mid if side == "high_side" else -m * f_if_mid
-                    slope = m + sign * n
-                    v1 = slope * f_rf_lo + offset
-                    v2 = slope * f_rf_hi + offset
-                    raw_lo, raw_hi = (v1, v2) if v1 <= v2 else (v2, v1)
+                    # Exact coupled interval over BOTH f_RF in [f_rf_lo, f_rf_hi] and
+                    # f_IF in [f_if_lo, f_if_hi] (fixes half-IF 2*LO - 2*RF collapsing to a point).
+                    if spec.mode == "upconvert":
+                        off_sign = -m if side == "low_side" else m
+                        slope = (m if side == "low_side" else -m) + sign * n
+                    else:
+                        off_sign = m if side == "high_side" else -m
+                        slope = m + sign * n
+                    corners = [
+                        slope * f_rf_lo + off_sign * f_if_lo,
+                        slope * f_rf_lo + off_sign * f_if_hi,
+                        slope * f_rf_hi + off_sign * f_if_lo,
+                        slope * f_rf_hi + off_sign * f_if_hi,
+                    ]
+                    raw_lo, raw_hi = min(corners), max(corners)
                 else:
                     raw_lo = m * lo_min + sign * n * (f_rf_hi if sign < 0 else f_rf_lo)
                     raw_hi = m * lo_max + sign * n * (f_rf_lo if sign < 0 else f_rf_hi)
@@ -209,6 +244,7 @@ def evaluate_spurious_plan(spec: SpuriousPlanSpec) -> dict[str, Any]:
     out: dict[str, Any] = {
         "schema_version": "1.0",
         "derived": True,
+        "mode": spec.mode,
         "recommended_injection": best_side,
         "target_sfdr_dbc": spec.target_sfdr_dbc,
         "max_m": spec.max_m,

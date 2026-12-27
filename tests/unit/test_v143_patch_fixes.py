@@ -36,7 +36,6 @@ from rfauto_contract.integrations.cli import app
 from rfauto_contract.io.touchstone import load_touchstone, write_touchstone
 from rfauto_contract.plugins.rfauto import RfAutoContractOperation
 from rfauto_contract.reporters.markdown_pr import render_diff_markdown
-from rfauto_contract.services.budget import evaluate_broadband_mismatch_budget
 from rfauto_contract.services.datasets import DatasetCatalogService
 from rfauto_contract.services.pareto import compute_pareto_curve
 from rfauto_contract.web.i18n_data.ui_strings import I18N
@@ -89,7 +88,7 @@ def _make_basic_spec(
 
 
 def test_version_143_and_dual_skill_mirrors() -> None:
-    assert __version__ == "1.5.0"
+    assert __version__ == "1.6.0"
     assert I18N["foot_ver"]["en"] == f"v{__version__} · Bench Dark / Lab Paper"
     assert I18N["foot_ver"]["zh"] == f"v{__version__} · Bench Dark / Lab Paper"
     s1 = (REPO_ROOT / "skills" / "rfauto-contract" / "SKILL.md").read_bytes()
@@ -286,16 +285,6 @@ def test_analogous_resampling_and_web_symmetry() -> None:
     assert xt["ps_xtalk_nyq_db"] is None
     assert xt["warnings"]
 
-    # Broadband mismatch budget: explicit freqs_hz outside stage range returns OUT_OF_SCOPE.
-    st = _make_2p(np.linspace(1e9, 5e9, 21), np.full(21, 0.9), np.zeros(21), name="filt")
-    bb = evaluate_broadband_mismatch_budget(
-        [{"name": "filt", "network": st, "passive": True}],
-        freqs_hz=np.linspace(0.5e9, 6e9, 21),
-    )
-    assert bb["status"] == "OUT_OF_SCOPE"
-    assert bb["exit_code"] == 0
-    assert bb["out_of_range_stage"] == "filt"
-
     # Web pair metrics and residual trace are symmetric regardless of base/cand order.
     f_a = np.linspace(1e9, 5e9, 9)
     f_b = np.linspace(1e9, 5e9, 17)
@@ -451,13 +440,6 @@ def test_parse_bool_and_all_call_sites(tmp_path: Path) -> None:
     p_bool = compute_pareto_curve("chu_harrington", {"single_mode_linear_pol": False})
     assert p_false == p_bool
     assert compute_pareto_curve("chu_harrington", {"single_mode_linear_pol": "bad"}) is None
-
-    # Broadband mismatch budget rejects invalid passive string & honors "false".
-    with pytest.raises(ValueError):
-        evaluate_broadband_mismatch_budget(
-            [{"name": "amp", "gain_db": 10.0, "passive": "bad"}],
-            freqs_hz=np.linspace(1e9, 2e9, 5),
-        )
 
     # RfAutoContractOperation rejects invalid bounds_only string.
     op = RfAutoContractOperation()

@@ -19,7 +19,7 @@ DATASET_DIR = Path(__file__).resolve().parents[2] / "datasets" / "real_world"
 def test_web_api_all_endpoints_and_security() -> None:
     code, _, body = handle_api_request("GET", "/api/health", "", b"", DATASET_DIR)
     assert code == 200
-    assert json.loads(body)["version"] == "1.5.0"
+    assert json.loads(body)["version"] == "1.6.0"
 
     code, _, body = handle_api_request("GET", "/api/catalog", "", b"", DATASET_DIR)
     cat = json.loads(body)
@@ -184,7 +184,8 @@ def test_live_workbench_http_server_ephemeral_port() -> None:
         with urllib.request.urlopen(p_req, timeout=5) as resp:
             p_data = json.loads(resp.read().decode("utf-8"))
             assert p_data["curve"] is not None
-            assert "30.0 Ohm" in p_data["curve"]["annotation"]
+            assert "30.0" in p_data["curve"]["annotation"]
+            assert "Ω" in p_data["curve"]["annotation"]
 
         # Test /api/diff with 4-port dataset (mixed_mode + pairs)
         d_req = urllib.request.Request(

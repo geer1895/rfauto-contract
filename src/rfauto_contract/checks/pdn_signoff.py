@@ -86,6 +86,12 @@ def _estimate_peak_q(
     hi = idx
     while hi < z_mag.size - 1 and float(z_mag[hi + 1]) >= level:
         hi += 1
+    # Guard: if the -3 dB half-power crossing was never reached inside the sweep bounds,
+    # the peak bandwidth is truncated and Q cannot be honestly estimated.
+    if (lo == 0 and float(z_mag[0]) >= level) or (
+        hi == z_mag.size - 1 and float(z_mag[-1]) >= level
+    ):
+        return None
     bw = float(freqs_hz[hi] - freqs_hz[lo])
     if bw <= 1e-9:
         return None
@@ -181,8 +187,11 @@ def evaluate_pdn_signoff(
             ),
         )
     use_shunt = cfg.mode == "shunt_thru_z21" or (cfg.mode == "auto" and net.n_ports >= 2)
+    shunt_consistency_err: float | None = None
     if use_shunt and net.n_ports >= 2:
+        s11 = s_eval[:, 0, 0]
         s21 = s_eval[:, 1, 0]
+        shunt_consistency_err = float(np.max(np.abs((1.0 + s11) - s21)))
         den = 1.0 - s21
         safe_den = np.where(np.abs(den) > 1e-12, den, 1e-12 + 0j)
         z_complex = 0.5 * z0_val * (s21 / safe_den)
@@ -253,6 +262,12 @@ def evaluate_pdn_signoff(
         "status": status.value,
         "mode_used": mode_used,
         "z0_ohm": round(z0_val, 4),
+        "shunt_consistency_err": (
+            round(shunt_consistency_err, 6) if shunt_consistency_err is not None else None
+        ),
+        "shunt_relation_ok": (
+            bool(shunt_consistency_err <= 0.15) if shunt_consistency_err is not None else None
+        ),
         "z_target_base_ohm": round(base_target, 6) if base_target is not None else None,
         "z_max_ohm": round(float(np.max(z_mag[finite_mask])), 6),
         "z_worst_ohm": round(worst_z_ohm, 6),

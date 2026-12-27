@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 from scipy import optimize
 
-from rfauto_contract.bounds import compute_bode_fano_min_gamma, compute_s1p_pick_min_rho
+from rfauto_contract.bounds import compute_bode_fano_min_gamma, compute_s1p_helton_min_rho
 from rfauto_contract.core.models import NetworkData
 
 
@@ -62,7 +62,7 @@ def test_lc_ladder_matching_never_beats_bode_fano_or_pick_parallel_rc() -> None:
         z0=np.array([50.0], dtype=np.complex128),
         name="parallel_rc_load",
     )
-    pick_res = compute_s1p_pick_min_rho(load_net, f_low, f_high)
+    pick_res = compute_s1p_helton_min_rho(load_net, f_low, f_high)
     assert pick_res is not None
     rho_pick, _ = pick_res
     assert 0.0 < rho_pick <= gamma_bf + 0.05  # Necessary lower bound close to Bode-Fano

@@ -556,7 +556,13 @@ def _inject_intergrid_non_passive(
             pv = valid[1:] & valid[:-1] & (d_w > 0.0)
             if np.any(pv):
                 tau_est = max(0.0, -float(np.median(d_phi[pv] / d_w[pv])))
-        phase_carrier = np.exp(-1j * 2.0 * math.pi * freqs * tau_est)
+        # Align bump carrier phase to the base S21 phase at f_peak so the Lorentzian
+        # adds constructively instead of cancelling out when arg(S21(f_peak)) != 0.
+        s21_lo = s21[k_mid] * np.exp(1j * 2.0 * math.pi * float(freqs[k_mid]) * tau_est)
+        s21_hi = s21[k_mid + 1] * np.exp(1j * 2.0 * math.pi * float(freqs[k_mid + 1]) * tau_est)
+        avg_phasor = s21_lo + s21_hi
+        phi0 = float(np.angle(avg_phasor)) if abs(avg_phasor) > 1e-12 else 0.0
+        phase_carrier = np.exp(1j * (phi0 - 2.0 * math.pi * freqs * tau_est))
         bump = (amp / (1.0 + 1j * 2.0 * (freqs - f_peak) / bw_hz)) * phase_carrier
         s_mod[:, 1, 0] = s_mod[:, 1, 0] + bump
         s_mod[:, 0, 1] = s_mod[:, 0, 1] + bump

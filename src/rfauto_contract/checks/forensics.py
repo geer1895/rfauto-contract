@@ -846,7 +846,7 @@ def _hamiltonian_imag_freqs(
 
     h11 = a_mat - b_mat @ r_inv_dh @ c_mat
     h12 = -b_mat @ r_inv_bh
-    h21 = c_mat.conj().T @ q_inv_c
+    h21 = (gamma * gamma) * (c_mat.conj().T @ q_inv_c)
     h22 = -h11.conj().T
     h_mat = np.block([[h11, h12], [h21, h22]])
     eigvals = scipy_linalg.eigvals(h_mat)

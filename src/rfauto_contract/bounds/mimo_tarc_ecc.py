@@ -106,6 +106,14 @@ def compute_phased_array_active_scan(
     blindness_events: list[dict[str, Any]] = []
     reverse_power_events: list[dict[str, Any]] = []
     active_elems = np.abs(w) > 1e-15
+    w_peak = float(np.max(np.abs(w)))
+    # Deeply tapered edge elements (|w_n| < 0.20 * max|w|) can exhibit |b_n / a_n| > 1
+    # purely from mutual coupling driven by high-weight neighbors; exclude them from
+    # triggering false array-wide scan-blindness alarms.
+    core_elems = active_elems & ((np.abs(w) / w_peak) >= 0.20)
+    if not bool(np.any(core_elems)):
+        core_elems = active_elems
+    taper_excluded_ports = [int(i) + 1 for i in np.where(active_elems & ~core_elems)[0]]
 
     # Vectorized over all frequencies for each scan angle (theta, phi).
     for theta_deg, phi_deg in angles:
@@ -132,8 +140,10 @@ def compute_phased_array_active_scan(
 
         gamma_mag = np.zeros_like(b_vec, dtype=np.float64)
         gamma_mag[:, active_elems] = np.abs(b_vec[:, active_elems] / a_vec[:, active_elems])
-        fi, ei = np.unravel_index(int(np.argmax(gamma_mag)), gamma_mag.shape)
-        g_val = float(gamma_mag[fi, ei])
+        gamma_core = np.zeros_like(gamma_mag)
+        gamma_core[:, core_elems] = gamma_mag[:, core_elems]
+        fi, ei = np.unravel_index(int(np.argmax(gamma_core)), gamma_core.shape)
+        g_val = float(gamma_core[fi, ei])
         if g_val > worst_gamma:
             worst_gamma = g_val
             worst_gamma_info = {
@@ -155,14 +165,17 @@ def compute_phased_array_active_scan(
                     "active_gamma_mag": g_val,
                 }
             )
-        if g_val > 1.0 + 1e-4 and len(reverse_power_events) < 32:
+        fi_r, ei_r = np.unravel_index(int(np.argmax(gamma_mag)), gamma_mag.shape)
+        g_rev = float(gamma_mag[fi_r, ei_r])
+        if g_rev > 1.0 + 1e-4 and len(reverse_power_events) < 32:
             reverse_power_events.append(
                 {
-                    "freq_hz": float(freqs[fi]),
+                    "freq_hz": float(freqs[fi_r]),
                     "theta_deg": theta_deg,
                     "phi_deg": phi_deg,
-                    "element_port": int(ei) + 1,
-                    "active_gamma_mag": g_val,
+                    "element_port": int(ei_r) + 1,
+                    "active_gamma_mag": g_rev,
+                    "taper_low_drive": bool(not core_elems[ei_r]),
                 }
             )
 
@@ -203,6 +216,7 @@ def compute_phased_array_active_scan(
         "active_gamma_limit": float(active_gamma_limit) if active_gamma_limit is not None else None,
         "scan_blindness_detected": has_blindness,
         "blindness_events": blindness_events,
+        "taper_excluded_ports": taper_excluded_ports,
         "reverse_power_hazard_detected": has_reverse_power,
         "reverse_power_events": reverse_power_events,
         "passivity_enforced_silently": False,

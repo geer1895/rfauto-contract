@@ -35,7 +35,33 @@ _MDIF_VAR_RE = re.compile(
 )
 _MDIF_XS_COL_RE = re.compile(r"^x[_]?s(?:\[?(\d+)[_,](\d+)\]?|(\d)(\d))$", re.IGNORECASE)
 _MDIF_XT_COL_RE = re.compile(r"^x[_]?t(?:\[?(\d+)[_,](\d+)\]?|(\d)(\d))$", re.IGNORECASE)
+_MDIF_XS4_COL_RE = re.compile(
+    r"^x[_]?s\[\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\]$", re.IGNORECASE
+)
+_MDIF_XT4_COL_RE = re.compile(
+    r"^x[_]?t\[\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\]$", re.IGNORECASE
+)
+_MDIF_XF_COL_RE = re.compile(r"^x[_]?f\[\s*(\d+)\s*,\s*(\d+)\s*\]$", re.IGNORECASE)
 _MDIF_S_COL_RE = re.compile(r"^s\[(\d+),(\d+)\]$", re.IGNORECASE)
+
+
+def _parse_option_line_ls(
+    line: str, f_scale: float, data_fmt: str, z0_val: float, label: str
+) -> tuple[float, str, float]:
+    """Shared parser for ``# <UNIT> [RI|MA|DB] R <Z0>`` option lines."""
+    toks = line[1:].upper().split()
+    i = 0
+    while i < len(toks):
+        tok = toks[i]
+        if tok in _FREQ_SCALES:
+            f_scale = _FREQ_SCALES[tok]
+        elif tok in ("RI", "MA", "DB"):
+            data_fmt = tok
+        elif tok == "R" and i + 1 < len(toks):
+            z0_val = _parse_float(toks[i + 1], f"{label} R")
+            i += 1
+        i += 1
+    return f_scale, data_fmt, z0_val
 
 
 def _pair_to_complex(a: float, b: float, fmt: str) -> complex:
@@ -56,7 +82,8 @@ def _parse_mdif_xnp_text(text: str, src: Path) -> dict[str, Any]:
     f_scale = 1.0
     z0_val = 50.0
     data_fmt = "RI"
-    pending_vars: dict[str, Any] = {}
+    outer_vars: dict[str, Any] = {}
+    block_vars: dict[str, Any] = {}
     in_block = False
     block_name = ""
     header_cols: list[str] = []
@@ -67,7 +94,8 @@ def _parse_mdif_xnp_text(text: str, src: Path) -> dict[str, Any]:
         nonlocal header_cols, block_rows, block_name
         if not block_rows:
             return
-        # Map header columns (handling % freq(real) XS[1,1](complex) ... style)
+        eff_vars = {**outer_vars, **block_vars}
+        # Map header columns (handling % freq(real) XS[1,1](complex) and XS[p,h,q,k](complex))
         clean_cols: list[tuple[str, str]] = []
         for raw_c in header_cols:
             low = raw_c.lower()
@@ -81,6 +109,9 @@ def _parse_mdif_xnp_text(text: str, src: Path) -> dict[str, Any]:
         opt_offs: dict[str, int] = {}
         xs_pairs: dict[tuple[int, int], tuple[int, int]] = {}
         xt_pairs: dict[tuple[int, int], tuple[int, int]] = {}
+        xs4_pairs: dict[tuple[int, int, int, int], tuple[int, int]] = {}
+        xt4_pairs: dict[tuple[int, int, int, int], tuple[int, int]] = {}
+        xf_pairs: dict[tuple[int, int], tuple[int, int]] = {}
         xs_ri: dict[tuple[int, int, str], int] = {}
         xt_ri: dict[tuple[int, int, str], int] = {}
         harm_off: int | None = None
@@ -130,6 +161,32 @@ def _parse_mdif_xnp_text(text: str, src: Path) -> dict[str, Any]:
                 idx_c += 1
                 continue
 
+            m_xs4 = _MDIF_XS4_COL_RE.match(b_low)
+            m_xt4 = _MDIF_XT4_COL_RE.match(b_low)
+            m_xf = _MDIF_XF_COL_RE.match(b_low)
+            if m_xs4 and kind == "complex":
+                p_i, h_i, q_i, k_i = (int(g) for g in m_xs4.groups())
+                xs4_pairs[(p_i, h_i, q_i, k_i)] = (cur_off, cur_off + 1)
+                if h_i == 1 and k_i == 1:
+                    xs_pairs[(p_i - 1, q_i - 1)] = (cur_off, cur_off + 1)
+                cur_off += 2
+                idx_c += 1
+                continue
+            if m_xt4 and kind == "complex":
+                p_i, h_i, q_i, k_i = (int(g) for g in m_xt4.groups())
+                xt4_pairs[(p_i, h_i, q_i, k_i)] = (cur_off, cur_off + 1)
+                if h_i == 1 and k_i == 1:
+                    xt_pairs[(p_i - 1, q_i - 1)] = (cur_off, cur_off + 1)
+                cur_off += 2
+                idx_c += 1
+                continue
+            if m_xf and kind == "complex":
+                p_i, h_i = int(m_xf.group(1)), int(m_xf.group(2))
+                xf_pairs[(p_i, h_i)] = (cur_off, cur_off + 1)
+                cur_off += 2
+                idx_c += 1
+                continue
+
             m_xs = _MDIF_XS_COL_RE.match(b_low) or _MDIF_S_COL_RE.match(b_low)
             m_xt = _MDIF_XT_COL_RE.match(b_low)
             if m_xs and kind == "complex":
@@ -165,28 +222,34 @@ def _parse_mdif_xnp_text(text: str, src: Path) -> dict[str, Any]:
 
         var_freq: float | None = None
         for vk in ("freq_hz", "freq_ghz", "freq", "fund_1", "f0"):
-            if vk in pending_vars:
-                raw_vf = pending_vars[vk]
+            if vk in eff_vars:
+                raw_vf = eff_vars[vk]
                 if isinstance(raw_vf, (int, float)):
                     var_freq = float(raw_vf) * (1e9 if vk == "freq_ghz" else f_scale)
                     break
         var_pin: float | None = None
         for pk in ("pin_dbm", "pin", "pavs_dbm", "drive_dbm"):
-            if pk in pending_vars and isinstance(pending_vars[pk], (int, float)):
-                var_pin = float(pending_vars[pk])
+            if pk in eff_vars and isinstance(eff_vars[pk], (int, float)):
+                var_pin = float(eff_vars[pk])
                 break
 
         if xs_pairs:
             n_ports = max(max(r, c) for r, c in xs_pairs) + 1
         elif xs_ri:
             n_ports = max(max(r, c) for r, c, _ in xs_ri) + 1
+        elif xs4_pairs:
+            n_ports = max(max(p_i, q_i) for p_i, _, q_i, _ in xs4_pairs)
         else:
             # Skip non-X-parameter MDIF metadata blocks (e.g. DC/bias tables)
             return
 
+        harm_points_by_h: dict[int, list[dict[str, Any]]] = {}
         for row in block_rows:
-            if harm_off is not None and harm_off < len(row) and int(round(row[harm_off])) != 1:
-                continue
+            harm_idx = (
+                int(round(row[harm_off]))
+                if (harm_off is not None and harm_off < len(row))
+                else 1
+            )
             if freq_off is not None and freq_off < len(row):
                 f_hz = row[freq_off] * local_f_scale
             elif var_freq is not None:
@@ -226,54 +289,82 @@ def _parse_mdif_xnp_text(text: str, src: Path) -> dict[str, Any]:
             pin_val = (
                 row[pin_off] if (pin_off is not None and pin_off < len(row)) else var_pin
             )
+            if harm_idx != 1:
+                harm_points_by_h.setdefault(harm_idx, []).append(
+                    {"freq_hz": f_hz, "harmonic": harm_idx, "x_s": x_s, "x_t": x_t}
+                )
+                continue
             rec: dict[str, Any] = {
                 "freq_hz": f_hz,
                 "pin_dbm": pin_val,
                 "x_s": x_s,
                 "x_t": x_t,
             }
+            # Preserve higher-order 4-index X-parameters (h >= 2 or k >= 2) and XF terms.
+            xs_h: dict[str, complex] = {}
+            for (p_i, h_i, q_i, k_i), (i_a, i_b) in xs4_pairs.items():
+                if (h_i != 1 or k_i != 1) and max(i_a, i_b) < len(row):
+                    xs_h[f"{p_i},{h_i},{q_i},{k_i}"] = _pair_to_complex(
+                        row[i_a], row[i_b], data_fmt
+                    )
+            if xs_h:
+                rec["x_s_harmonics"] = xs_h
+            xt_h: dict[str, complex] = {}
+            for (p_i, h_i, q_i, k_i), (i_a, i_b) in xt4_pairs.items():
+                if (h_i != 1 or k_i != 1) and max(i_a, i_b) < len(row):
+                    xt_h[f"{p_i},{h_i},{q_i},{k_i}"] = _pair_to_complex(
+                        row[i_a], row[i_b], data_fmt
+                    )
+            if xt_h:
+                rec["x_t_harmonics"] = xt_h
+            if xf_pairs:
+                xf_d: dict[str, complex] = {}
+                for (p_i, h_i), (i_a, i_b) in xf_pairs.items():
+                    if max(i_a, i_b) < len(row):
+                        xf_d[f"{p_i},{h_i}"] = _pair_to_complex(row[i_a], row[i_b], data_fmt)
+                if xf_d:
+                    rec["x_f"] = xf_d
             for opt_k, off in opt_offs.items():
                 if off < len(row):
                     rec[opt_k] = row[off]
             points.append(rec)
+        if harm_points_by_h and points:
+            points[-1]["higher_harmonic_rows"] = harm_points_by_h
 
     for lineno, raw_line in enumerate(text.splitlines(), start=1):
         line = raw_line.split("!", 1)[0].strip()
         if not line:
             continue
         if line.startswith("#"):
-            toks = line[1:].upper().split()
-            i = 0
-            while i < len(toks):
-                tok = toks[i]
-                if tok in _FREQ_SCALES:
-                    f_scale = _FREQ_SCALES[tok]
-                elif tok in ("RI", "MA", "DB"):
-                    data_fmt = tok
-                elif tok == "R" and i + 1 < len(toks):
-                    z0_val = _parse_float(toks[i + 1], f"line {lineno} R")
-                    i += 1
-                i += 1
+            f_scale, data_fmt, z0_val = _parse_option_line_ls(
+                line, f_scale, data_fmt, z0_val, f"line {lineno}"
+            )
             continue
         m_var = _MDIF_VAR_RE.match(line)
         if m_var:
             vname = _norm_key(m_var.group(1))
             vkind = (m_var.group(2) or "real").lower()
             vraw = m_var.group(3).strip()
+            parsed_val: Any
             if vkind == "string":
-                pending_vars[vname] = vraw.strip('"')
+                parsed_val = vraw.strip('"')
             elif vkind in ("int", "integer"):
-                pending_vars[vname] = int(float(vraw))
+                parsed_val = int(float(vraw))
             else:
                 try:
-                    pending_vars[vname] = float(vraw)
+                    parsed_val = float(vraw)
                 except ValueError:
-                    pending_vars[vname] = vraw
+                    parsed_val = vraw
+            if in_block:
+                block_vars[vname] = parsed_val
+            else:
+                outer_vars[vname] = parsed_val
             continue
         up = line.upper()
         if up.startswith("BEGIN"):
             in_block = True
             block_name = line.split(None, 1)[1].strip() if len(line.split()) > 1 else "XDATA"
+            block_vars = {}
             header_cols = []
             block_rows = []
             continue
@@ -281,7 +372,7 @@ def _parse_mdif_xnp_text(text: str, src: Path) -> dict[str, Any]:
             if in_block:
                 _flush_block()
                 in_block = False
-                pending_vars = {}
+                block_vars = {}
             continue
         if in_block:
             if line.startswith("%"):
@@ -505,16 +596,9 @@ def parse_xnp_file(path: str | Path) -> dict[str, Any]:
         if not line:
             continue
         if line.startswith("#"):
-            toks = line[1:].upper().split()
-            i = 0
-            while i < len(toks):
-                tok = toks[i]
-                if tok in _FREQ_SCALES:
-                    f_scale = _FREQ_SCALES[tok]
-                elif tok == "R" and i + 1 < len(toks):
-                    z0_val = _parse_float(toks[i + 1], f"line {lineno} R")
-                    i += 1
-                i += 1
+            f_scale, _, z0_val = _parse_option_line_ls(
+                line, f_scale, "RI", z0_val, f"line {lineno}"
+            )
             continue
         if header_cols is None:
             cand = line.replace(",", " ").replace("\t", " ").split()
@@ -797,6 +881,14 @@ def _extract_lp_state(
         state["pdc_w"] = _parse_float(norm["vdc"], f"state[{idx}].vdc") * _parse_float(
             norm["idc"], f"state[{idx}].idc"
         )
+    elif "vdd" in norm and "idd" in norm:
+        state["pdc_w"] = _parse_float(norm["vdd"], f"state[{idx}].vdd") * _parse_float(
+            norm["idd"], f"state[{idx}].idd"
+        )
+    elif "vds" in norm and "ids" in norm:
+        state["pdc_w"] = _parse_float(norm["vds"], f"state[{idx}].vds") * _parse_float(
+            norm["ids"], f"state[{idx}].ids"
+        )
     else:
         state["pdc_w"] = None
 
@@ -816,7 +908,19 @@ def _extract_lp_state(
     elif "pae_frac" in norm and norm["pae_frac"] is not None:
         state["pae_pct"] = _parse_float(norm["pae_frac"], f"state[{idx}].pae_frac") * 100.0
     elif "pae" in norm and norm["pae"] is not None:
-        state["pae_pct"] = _parse_float(norm["pae"], f"state[{idx}].pae")
+        raw_pae = _parse_float(norm["pae"], f"state[{idx}].pae")
+        # Disambiguate fractional PAE (e.g. 0.55) from percentage (55.0) using physics
+        # when Pin/Pout/Pdc are available; otherwise treat (0, 1] as percentage only if
+        # clearly inconsistent with fraction.
+        if 0.0 < raw_pae <= 1.0:
+            p_dc = state.get("pdc_w")
+            p_out = state.get("pout_w")
+            p_in = state.get("pin_w")
+            if p_dc is not None and p_out is not None and p_in is not None and p_dc > 1e-6:
+                phys_pct = 100.0 * (p_out - p_in) / p_dc
+                if abs(raw_pae * 100.0 - phys_pct) < abs(raw_pae - phys_pct):
+                    raw_pae *= 100.0
+        state["pae_pct"] = raw_pae
     else:
         state["pae_pct"] = None
 
@@ -895,27 +999,48 @@ def parse_load_pull_file(path: str | Path, *, z0_ohm: float = 50.0) -> dict[str,
             "states": states,
         }
 
-    # Text CSV / TSV / whitespace-delimited .lp
+    # Text CSV / TSV / Maury (.lp) / Focus (.lpd) / whitespace-delimited table
     f_scale = 1.0
     local_z0 = z0_ohm
     body_lines: list[str] = []
+    block_states: list[dict[str, Any]] = []
+    cur_block: dict[str, Any] | None = None
+    in_lp_block = False
     for raw_line in text.splitlines():
-        clean = raw_line.split("!", 1)[0].strip()
-        if not clean:
+        clean = raw_line.split("!", 1)[0].split("//", 1)[0].strip()
+        if not clean or clean.startswith("*"):
             continue
         if clean.startswith("#"):
-            toks = clean[1:].upper().split()
-            i = 0
-            while i < len(toks):
-                tok = toks[i]
-                if tok in _FREQ_SCALES:
-                    f_scale = _FREQ_SCALES[tok]
-                elif tok == "R" and i + 1 < len(toks):
-                    local_z0 = _parse_float(toks[i + 1], "option line R")
-                    i += 1
-                i += 1
+            f_scale, _, local_z0 = _parse_option_line_ls(
+                clean, f_scale, "RI", local_z0, "option line"
+            )
+            continue
+        up = clean.upper()
+        if up.startswith(("POINT", "BEGIN")):
+            in_lp_block = True
+            cur_block = {}
+            continue
+        if in_lp_block and (up == "END" or up.startswith("END ")):
+            if cur_block:
+                block_states.append(
+                    _extract_lp_state(cur_block, local_z0, f_scale, len(block_states))
+                )
+            cur_block = None
+            in_lp_block = False
+            continue
+        if in_lp_block and cur_block is not None and "=" in clean:
+            k_raw, v_raw = clean.split("=", 1)
+            cur_block[k_raw.strip()] = v_raw.strip()
             continue
         body_lines.append(clean)
+
+    if block_states:
+        return {
+            "format": "load_pull_block",
+            "source_path": str(src),
+            "z0_ohm": local_z0,
+            "states": block_states,
+        }
 
     if len(body_lines) < 2:
         raise ValueError(f"Load-Pull table requires a header and >= 1 data row: {src}")
@@ -1024,6 +1149,18 @@ def _check_power_point(
             f"state[{idx}]: PAE={pae:.2f}% exceeds drain efficiency DE={de:.2f}%"
         )
     if (
+        de is not None
+        and p_out is not None
+        and p_dc is not None
+        and p_dc > energy_tol_w
+    ):
+        de_phys = 100.0 * p_out / p_dc
+        if abs(de - de_phys) > 1.5:
+            hard_violations.append(
+                f"state[{idx}]: reported drain_eff_pct={de:.2f}% contradicts physical "
+                f"100*Pout/Pdc={de_phys:.2f}%"
+            )
+    if (
         pae is not None
         and p_in is not None
         and p_out is not None
@@ -1089,24 +1226,35 @@ def _audit_xnp(
         min_pin = None
         low_pts = points
 
-    max_xt_ratio: float | None = None
-    for pt in low_pts:
-        if pt.get("x_t") is None:
-            continue
-        xs = np.asarray(pt["x_s"], dtype=np.complex128)
-        xt = np.asarray(pt["x_t"], dtype=np.complex128)
-        if not (np.all(np.isfinite(xs)) and np.all(np.isfinite(xt))):
-            continue
-        xs_norm = max(float(np.linalg.norm(xs)), 1e-12)
-        ratio = float(np.linalg.norm(xt)) / xs_norm
-        max_xt_ratio = ratio if max_xt_ratio is None else max(max_xt_ratio, ratio)
-    if max_xt_ratio is not None and max_xt_ratio > 0.15:
-        tier2_failures.append(
-            f"low-drive conjugate term |X^(T)|/|X^(S)|={max_xt_ratio:.4f} > 0.15"
+    # Guard: high-drive-only datasets (min Pin > 0 dBm) are NOT small-signal regimes;
+    # do not emit false X^(T)/X^(S) or .s2p correspondence failures.
+    high_drive_only = min_pin is not None and min_pin > 0.0
+    small_signal_note: str | None = None
+    if high_drive_only:
+        small_signal_note = (
+            f"Skipped small-signal X^(T)/X^(S) and .s2p checks: lowest drive "
+            f"min_pin={min_pin:.2f} dBm > 0 dBm (large-signal regime)."
         )
 
+    max_xt_ratio: float | None = None
+    if not high_drive_only:
+        for pt in low_pts:
+            if pt.get("x_t") is None:
+                continue
+            xs = np.asarray(pt["x_s"], dtype=np.complex128)
+            xt = np.asarray(pt["x_t"], dtype=np.complex128)
+            if not (np.all(np.isfinite(xs)) and np.all(np.isfinite(xt))):
+                continue
+            xs_norm = max(float(np.linalg.norm(xs)), 1e-12)
+            ratio = float(np.linalg.norm(xt)) / xs_norm
+            max_xt_ratio = ratio if max_xt_ratio is None else max(max_xt_ratio, ratio)
+        if max_xt_ratio is not None and max_xt_ratio > 0.15:
+            tier2_failures.append(
+                f"low-drive conjugate term |X^(T)|/|X^(S)|={max_xt_ratio:.4f} > 0.15"
+            )
+
     s2p_max_err: float | None = None
-    if small_signal_s2p is not None:
+    if small_signal_s2p is not None and not high_drive_only:
         try:
             ref_net = load_touchstone(Path(small_signal_s2p))
             ref_ren = renormalize_network(ref_net, z_ref=z0_ohm)
@@ -1116,6 +1264,7 @@ def _audit_xnp(
             raise ValueError("Reference small_signal_s2p contains non-finite S-parameters.")
         ref_f = ref_ren.freq_hz
         ref_s = ref_ren.s
+        src_z0 = float(parsed.get("z0_ohm", z0_ohm))
         max_err = 0.0
         compared = 0
         for pt in low_pts:
@@ -1128,9 +1277,17 @@ def _audit_xnp(
             f_hz = float(pt["freq_hz"])
             if not math.isfinite(f_hz):
                 continue
+            if abs(src_z0 - z0_ohm) > 1e-6:
+                from rfauto_contract.core.models import NetworkData
+
+                xs_net = NetworkData(
+                    freq_hz=np.array([f_hz], dtype=np.float64),
+                    s=xs[None, :, :],
+                    z0=np.full(ref_ren.n_ports, src_z0, dtype=np.complex128),
+                )
+                xs = renormalize_network(xs_net, z_ref=z0_ohm).s[0]
             if f_hz < float(ref_f[0]) - 1e-6 or f_hz > float(ref_f[-1]) + 1e-6:
                 continue
-            # Linear real/imag interpolation on reference S(f).
             s_ref_pt = np.empty_like(xs)
             for r in range(ref_ren.n_ports):
                 for c in range(ref_ren.n_ports):
@@ -1206,6 +1363,7 @@ def _audit_xnp(
         },
         "hard_violations": hard_violations,
         "tier2_failures": tier2_failures,
+        "small_signal_note": small_signal_note,
         "passivity_enforced_silently": False,
     }
 

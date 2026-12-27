@@ -20,11 +20,6 @@ def _mtime(path: Path) -> float:
         return 0.0
 
 
-def _merge_counts(dst: dict[str, int], src: dict[str, int]) -> None:
-    for k, v in src.items():
-        dst[k] = dst.get(k, 0) + int(v)
-
-
 def _load_merged_index(datasets_dir: Path) -> dict[str, Any]:
     real_manifest = datasets_dir / "MANIFEST.json"
     sibling_corpus_dir = datasets_dir.parent / "physics_corpus"

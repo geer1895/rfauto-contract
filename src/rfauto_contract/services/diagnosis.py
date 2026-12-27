@@ -184,8 +184,28 @@ def diagnose_network(
         for p_idx in range(net.n_ports):
             zr = float(np.real(z0_row[p_idx]))
             port_z_refs.append(zr if np.isfinite(zr) and zr > 0.0 else 50.0)
-        for p_idx, z_ref_p in enumerate(port_z_refs, start=1):
-            prof = compute_tdr_profiles_batch(net, ports=[p_idx], z_ref=z_ref_p)[0]
+        all_ports = list(range(1, net.n_ports + 1))
+        uniform_z_ref = len(set(round(z, 6) for z in port_z_refs)) == 1
+        if uniform_z_ref:
+            batch_profs = compute_tdr_profiles_batch(
+                net, ports=all_ports, z_ref=port_z_refs[0]
+            )
+        else:
+            # Group ports sharing z_ref so we avoid per-port redundant IFFTs.
+            prof_by_port: dict[int, Any] = {}
+            by_z: dict[float, list[int]] = {}
+            for p_idx, z_ref_p in enumerate(port_z_refs, start=1):
+                by_z.setdefault(round(z_ref_p, 6), []).append(p_idx)
+            for z_key, p_group in by_z.items():
+                grp_profs = compute_tdr_profiles_batch(net, ports=p_group, z_ref=z_key)
+                for p_num, p_prof in zip(p_group, grp_profs, strict=True):
+                    prof_by_port[p_num] = p_prof
+            batch_profs = [prof_by_port[p] for p in all_ports]
+        worst_port_idx = 1
+        worst_precursor = -1.0
+        for p_idx, (z_ref_p, prof) in enumerate(
+            zip(port_z_refs, batch_profs, strict=True), start=1
+        ):
             loc = localize_tdr_fault(prof, z_ref=z_ref_p, eps_eff=eps_eff)
             p_status = CheckStatus.WARN if prof.precursor_energy_ratio > 0.05 else CheckStatus.PASS
             per_port_tdr.append(
@@ -200,8 +220,12 @@ def diagnose_network(
                     "fault_localization": loc,
                 }
             )
-            if worst_tdr is None or prof.precursor_energy_ratio > float(worst_tdr.measured or 0.0):
-                worst_tdr = check_tdr_profile(net, port=p_idx, z_ref=z_ref_p, eps_eff=eps_eff)
+            if prof.precursor_energy_ratio > worst_precursor:
+                worst_precursor = prof.precursor_energy_ratio
+                worst_port_idx = p_idx
+        worst_tdr = check_tdr_profile(
+            net, port=worst_port_idx, z_ref=port_z_refs[worst_port_idx - 1], eps_eff=eps_eff
+        )
     else:
         worst_tdr = check_tdr_profile(net, port=1, eps_eff=eps_eff)
     if worst_tdr is not None:
@@ -310,16 +334,3 @@ def diagnose_file(
     if cache is not None and cache_key is not None:
         cache.put(cache_key, report.model_dump(mode="json"))
     return report
-
-
-def diagnose_any(
-    obj: Any,
-    *,
-    origin: str = "em_simulation",
-    name: str | None = None,
-) -> ContractReport:
-    """Run X-Ray diagnosis on NetworkData, Touchstone path, skrf.Network, or rfauto objects."""
-    from rfauto_contract.plugins.rfauto import network_from_rfauto
-
-    net, mask = network_from_rfauto(obj)
-    return diagnose_network(net, origin=origin, name=name, measured_mask=mask)
