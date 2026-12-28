@@ -1,9 +1,9 @@
 ---
 name: rfauto-contract
-description: Standalone RF/microwave physical contract verifier and zero-coupling rfauto family plugin for Touchstone (.s1p/.s2p/.s4p/.sNp/.ts/TS 2.1), CITIfile (.cti), and MDIF (.mdf) S-parameters & noise data, 40 SymPy-verified RF-Bounds rules (30 core_rf + 10 rf_system; 6 .sNp data-driven + 34 analytical pre-flight) with 27 live Pareto curves, 29 plugin metrics, 2,581-file tiered Touchstone corpus, zero-skrf fast loading, inter-grid Hamiltonian passivity, Pospieszalski/Bosma noise axioms, Triverio-FDR & Bode-Blaschke causality, AAA undersampling & group delay, batched all-port TDR mm localization, T-10 gated filter forensics (`filter-audit`), IEEE 370-inspired 2P/4P fixture, `vna-12term` & `trl-kit` checks, manufacturing/IPC-D-356A LVS/RF-DFM/CAM equivalence signoff (`cam-signoff`), 9-fault physics injector, 2P & 2K-port mixed-mode stability (K/B1/mu1/mu2/mu_DD/mu_CC/circles/MAG/MSG), constraint-relaxation hints, per-port/mode violation blame, VNA GUM uncertainty margin classification, stateless batch verification, Cpk/Clopper-Pearson corners, 6-control referee self-test, HTML Dashboard, Loop Bench Web Workbench (v1.8.1), 24 read-only + 1 fixture-writing MCP tool (`rf_inject_fault`), and dual-solver arbitration.
+description: Standalone RF/microwave physical contract verifier and zero-coupling rfauto family plugin for Touchstone (.s1p/.s2p/.s4p/.sNp/.ts/TS 2.1), CITIfile (.cti), and MDIF (.mdf) S-parameters & noise data, 40 SymPy-verified RF-Bounds rules (30 core_rf + 10 rf_system; 6 .sNp data-driven + 34 analytical pre-flight) with 27 live Pareto curves, 29 plugin metrics, 2,581-file tiered Touchstone corpus, zero-skrf fast loading, inter-grid Hamiltonian passivity, Pospieszalski/Bosma noise axioms, Triverio-FDR & Bode-Blaschke causality, AAA undersampling & group delay, batched all-port TDR mm localization, T-10 gated filter forensics (`filter-audit`), IEEE 370-inspired 2P/4P fixture, `vna-12term` & `trl-kit` checks, manufacturing/IPC-D-356A LVS/RF-DFM/CAM equivalence signoff (`cam-signoff`), 9-fault physics injector, 2P & 2K-port mixed-mode stability (K/B1/mu1/mu2/mu_DD/mu_CC/circles/MAG/MSG), constraint-relaxation hints, per-port/mode violation blame, VNA GUM uncertainty margin classification, stateless batch verification, Cpk/Clopper-Pearson corners, 6-control referee self-test, HTML Dashboard, Loop Bench Web Workbench (v1.9.0), 24 read-only + 1 fixture-writing MCP tool (`rf_inject_fault`), and dual-solver arbitration.
 ---
 
-# `rfauto-contract` Agent Skill (`v1.8.1`)
+# `rfauto-contract` Agent Skill (`v1.9.0`)
 
 Use `rfauto-contract` as a read-only, deterministic physics compiler when planning, auditing, or comparing RF/microwave designs. It runs standalone with zero EM solver coupling, zero LLM dependency, and zero `rfauto` imports, and auto-mounts into `rfauto` via Python `entry_points` (`rfauto.hooks`, `rfauto.exporters`, `rfauto.candidate_gates`).
 
@@ -26,7 +26,7 @@ Use `rfauto-contract` as a read-only, deterministic physics compiler when planni
    rfauto-contract fixture <file> --mode 2x-thru|1x-reflect|4n|deembed --eps-eff 3.48 --json
    rfauto-contract batch-diagnose datasets/real_world --workers 4
    ```
-2. **Rule taxonomy, JSON Schema export, and local zero-CDN Web Workbench (`v1.8.1`)**:
+2. **Rule taxonomy, JSON Schema export, and local zero-CDN Web Workbench (`v1.9.0`)**:
    ```bash
    rfauto-contract rules --json
    rfauto-contract schema --kind contract|budget|cam --out schemas/rfauto_contract.schema.json
@@ -63,4 +63,4 @@ Use `rfauto-contract` as a read-only, deterministic physics compiler when planni
 ## Progressive References
 
 - [`references/bounds-assumptions.md`](references/bounds-assumptions.md) — All 40 `RF-Bounds` rules (B1–B40), aliases, tiers, and preconditions.
-- [`references/schema-reference.md`](references/schema-reference.md) — `rf-contract.yaml` fields, all 29 metrics, Web Workbench `v1.8.1` API, and 25 MCP tools (24 read-only + `rf_inject_fault` fixture writer) + 2 resources.
+- [`references/schema-reference.md`](references/schema-reference.md) — `rf-contract.yaml` fields, all 29 metrics, Web Workbench `v1.9.0` API, and 25 MCP tools (24 read-only + `rf_inject_fault` fixture writer) + 2 resources.

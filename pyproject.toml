@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rfauto-contract"
-version = "1.8.1"
+version = "1.9.0"
 description = "Standalone RF/microwave physical contract verifier, bounds oracle, and zero-coupling rfauto family plugin."
 readme = "README.md"
 license = "Apache-2.0"
@@ -76,6 +76,18 @@ contract-report = "rfauto_contract.plugins.rfauto:rfauto_contract_exporter"
 
 [project.entry-points."rfauto.candidate_gates"]
 rfauto_contract = "rfauto_contract.plugins.rfauto:rfauto_contract_gate"
+
+[project.entry-points."rfauto_contract.bounds"]
+passive = "rfauto_contract.bounds.packs.passive:get_rules"
+active = "rfauto_contract.bounds.packs.active:get_rules"
+antenna = "rfauto_contract.bounds.packs.antenna:get_rules"
+system = "rfauto_contract.bounds.packs.system:get_rules"
+
+[project.entry-points."rfauto_contract.metrics"]
+
+[project.entry-points."rfauto_contract.checks"]
+
+[project.entry-points."rfauto_contract.formats"]
 
 [project.urls]
 Homepage = "https://github.com/geer1895/rfauto-contract"

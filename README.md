@@ -18,14 +18,14 @@
   <img alt="RFAuto Ecosystem" src="https://img.shields.io/badge/RFAuto-S--Param%20Checker-059669?style=flat-square" />
   <img alt="100% Standalone" src="https://img.shields.io/badge/100%25-Standalone-059669?style=flat-square" />
   <img alt="Zero-Solver · Zero-LLM" src="https://img.shields.io/badge/Zero--Solver-Zero--LLM-475569?style=flat-square" />
-  <img alt="Status: Maintenance v1.8.1" src="https://img.shields.io/badge/Status-Maintenance%20(v1.8.1)-059669?style=flat-square" />
+  <img alt="Status: Maintenance v1.9.0" src="https://img.shields.io/badge/Status-Maintenance%20(v1.9.0)-059669?style=flat-square" />
 </p>
 
 <p align="center">
   <strong>Technical Guide:</strong> <a href="docs/TECHNICAL_OVERVIEW.md">Illustrated Technical Guide (EN)</a> · <a href="docs/TECHNICAL_OVERVIEW_zh.md">图文技术指南 (中文)</a> · <a href="AGENTS.md">AGENTS.md</a> · <a href="llms.txt">llms.txt</a>
 </p>
 
-> **Project Status — Bug-Fix Maintenance (`v1.8.1`):** Core checking features are finished and tested: 40/40 SymPy-and-code cross-checked physical bounds, read-only `.sNp`/`.ts`/`.cti`/`.mdf` checks, multi-port mixed-mode and NDF loop stability, phased-array `array-scan`, raw `.xnp`/Load-Pull `large-signal` checks, IEEE 370/TRL/12-term metrology, and pre-fab `cam-signoff`. No further major features are planned; future updates will cover bug fixes and file-format compatibility. Start with the [Technical Guide (EN)](docs/TECHNICAL_OVERVIEW.md) ([中文指南](docs/TECHNICAL_OVERVIEW_zh.md)), [FIDELITY.md](docs/FIDELITY.md), [MATHEMATICAL_SPEC.md](docs/MATHEMATICAL_SPEC.md), or [TUTORIAL.md](docs/TUTORIAL.md).
+> **Project Status — Bug-Fix Maintenance (`v1.9.0`):** Core checking features are finished and tested: 40/40 SymPy-and-code cross-checked physical bounds, read-only `.sNp`/`.ts`/`.cti`/`.mdf` checks, multi-port mixed-mode and NDF loop stability, phased-array `array-scan`, raw `.xnp`/Load-Pull `large-signal` checks, IEEE 370/TRL/12-term metrology, and pre-fab `cam-signoff`. No further major features are planned; future updates will cover bug fixes and file-format compatibility. Start with the [Technical Guide (EN)](docs/TECHNICAL_OVERVIEW.md) ([中文指南](docs/TECHNICAL_OVERVIEW_zh.md)), [FIDELITY.md](docs/FIDELITY.md), [MATHEMATICAL_SPEC.md](docs/MATHEMATICAL_SPEC.md), or [TUTORIAL.md](docs/TUTORIAL.md).
 
 ## What Is This in 30 Seconds?
 
@@ -81,7 +81,7 @@ Think of **`rfauto-contract`** as **an automated health checkup for RF/microwave
 
 ```bash
 # Option A: Install directly from a downloaded GitHub Release wheel (offline-ready)
-pip install rfauto_contract-1.8.1-py3-none-any.whl
+pip install rfauto_contract-1.9.0-py3-none-any.whl
 
 # Option B: Unzip a GitHub source archive (ZIP/tar.gz) and install
 pip install .   # or with MCP tools: pip install ".[mcp]"
@@ -92,7 +92,7 @@ cd rfauto-contract
 pip install -e ".[mcp]"   # or: pip install -e .  /  pip install -e ".[dev]"
 
 # Option D: Pinned install from a GitHub tag (handy for CI)
-pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.8.1"
+pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.9.0"
 ```
 
 When installed alongside `rfauto`, `rfauto-kb`, or `rfauto-helm`, zero cross-repo imports are needed — tools share standard `.rfpack.zip` and JSON files and register optional `entry_points`.
@@ -186,7 +186,7 @@ Built in plain HTML/CSS/Canvas JS (zero external CDN calls, strict offline CSP h
 - **Drop-in `rfauto` plugin (zero coupling)**: automatically registers `rfauto.hooks`, `rfauto.exporters`, and `rfauto.candidate_gates` when co-installed, with zero `import rfauto` inside `src/rfauto_contract/`.
 
 <details>
-<summary><b>Expand technical details &amp; corpus summary (`v1.8.1`)</b></summary>
+<summary><b>Expand technical details &amp; corpus summary (`v1.9.0`)</b></summary>
 
 - **File loading**: pure-NumPy fast Touchstone 1.0/2.0 loader (`io/touchstone_fast.py`) plus unified `.cti` / `.mdf` / TS 2.1 dispatch (`io/touchstone.py`).
 - **Bounds & metrics**: 40 SymPy-and-code cross-checked rules (`30` core RF + `10` system; `6` reading `.sNp` + `34` analytical), 27 live trade-off curves, and 29 metrics (including wrap-free group delay and phase linearity).
@@ -216,7 +216,7 @@ Built in plain HTML/CSS/Canvas JS (zero external CDN calls, strict offline CSP h
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {1.8.1},
+  version = {1.9.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -226,4 +226,4 @@ Built in plain HTML/CSS/Canvas JS (zero external CDN calls, strict offline CSP h
 
 ## Release Notes
 
-Release Notes: `v1.8.1` closes remaining CLI/MCP parity, schema persistence, and documentation gaps on top of `v1.8.0`. Adds `--diff-pairs` and `--z-ref` to `stability` and `diagnose`, `--arbitrate` to `diff`, `--weights` and `--scan-angles-deg` to `array-scan`, defensive non-zero `CheckStatus.FAIL` exit handling to `tdr`, and `fail_on_out_of_scope` to `rf_diff_sparams` (keeping MCP tool count at 25). Persists `schemas/link-budget.schema.json` and `schemas/cam-signoff.schema.json` alongside `schemas/rfauto_contract.schema.json` with automated 0-drift tests. Replaces outdated `"linear-programming feasibility ball"` wording in `docs/TECHNICAL_OVERVIEW.md` with honest independent per-rule 4-axis feasibility evaluation, and syncs `v1.8.x` capabilities (`diff` `--symmetric`/`--fail-on-disagreement`/`--port-map`/`--auto-align-ports`/`--arbitrate`, Touchstone `! Port[k]` / `!Data is not renormalized` comments, `topology_class` synonyms, and new CLI flags) across all docs. Current version: `v1.8.1`.
+Release Notes: `v1.9.0` (Wave 4.1 plugin-architecture release) refactors `rfauto-contract` around 4 canonical `entry_points`-backed lazy plugin registries (`rfauto_contract.bounds`, `rfauto_contract.metrics`, `rfauto_contract.checks`, `rfauto_contract.formats`), splits `bounds/analytical_bounds.py` into 4 domain packs (`passive`, `active`, `antenna`, `system`) with a backward-compatible facade, modularizes `integrations/cli.py` into `integrations/cli_commands/`, adds `rfauto-contract plugins --json`, and keeps 40 bounds, 29 metrics, and 25 MCP tools unchanged. Fixes stale `linprog` wording in `docs/FIDELITY.md` and `27 metrics` docstring drift in `services/catalog.py`. Current version: `v1.9.0`.

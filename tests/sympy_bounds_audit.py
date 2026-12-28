@@ -1590,7 +1590,7 @@ def run_b1_b40_sympy_audit() -> dict[str, Any]:
     import sympy as sp  # type: ignore[import-untyped]
 
     reg = create_default_bound_registry()
-    reg_ids = set(reg._rules.keys())
+    reg_ids = set(reg.list_rule_ids())
     cat_ids = {e["rule_id"] for e in BOUNDS_AUDIT_CATALOG}
     if reg_ids != cat_ids or len(BOUNDS_AUDIT_CATALOG) != 40:
         raise AssertionError(

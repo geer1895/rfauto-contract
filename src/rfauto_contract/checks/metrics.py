@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import importlib.metadata
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -12,6 +14,7 @@ import numpy.typing as npt
 from rfauto_contract.bounds.active_two_port import compute_two_port_invariants
 from rfauto_contract.core.models import NetworkData, SpecRuleConfig
 from rfauto_contract.core.ports import detect_input_port, detect_output_ports
+from rfauto_contract.core.protocols import PluginDescriptor
 from rfauto_contract.core.units import (
     parse_angle_deg,
     parse_db,
@@ -36,11 +39,15 @@ class MetricDefinition:
     fn: MetricFn
 
 
+ENTRY_POINT_GROUP = "rfauto_contract.metrics"
+
+
 class MetricRegistry:
     """Extensible plugin registry mapping metric names to vectorized evaluators."""
 
     def __init__(self) -> None:
         self._metrics: dict[str, MetricDefinition] = {}
+        self._plugin_descriptors: list[PluginDescriptor] = []
 
     def register(
         self,
@@ -55,6 +62,71 @@ class MetricRegistry:
         self._metrics[key] = MetricDefinition(
             name=key, category=category, units=units, description=description, fn=fn
         )
+
+    def register_definition(self, defn: MetricDefinition) -> None:
+        """Register a pre-constructed MetricDefinition plugin."""
+        key = defn.name.strip().lower()
+        self._metrics[key] = MetricDefinition(
+            name=key,
+            category=defn.category,
+            units=defn.units,
+            description=defn.description,
+            fn=defn.fn,
+        )
+
+    def discover_entry_points(self, group: str = ENTRY_POINT_GROUP) -> list[str]:
+        """Discover external MetricDefinition plugins via importlib.metadata.entry_points."""
+        added: list[str] = []
+        for ep in importlib.metadata.entry_points(group=group):
+            try:
+                loaded: Any = ep.load()
+                if isinstance(loaded, MetricDefinition):
+                    items: list[MetricDefinition] = [loaded]
+                elif callable(loaded):
+                    res = loaded()
+                    if isinstance(res, MetricDefinition):
+                        items = [res]
+                    elif isinstance(res, Iterable) and not isinstance(res, (str, bytes, dict)):
+                        items = [m for m in res if isinstance(m, MetricDefinition)]
+                    else:
+                        raise TypeError(f"Unsupported metric plugin return: {res!r}")
+                elif isinstance(loaded, Iterable) and not isinstance(loaded, (str, bytes, dict)):
+                    items = [m for m in loaded if isinstance(m, MetricDefinition)]
+                else:
+                    raise TypeError(f"Unsupported metric plugin entry: {loaded!r}")
+
+                reg_ids: list[str] = []
+                for defn in items:
+                    key = defn.name.strip().lower()
+                    if key in self._metrics:
+                        continue
+                    self.register_definition(defn)
+                    reg_ids.append(key)
+                    added.append(key)
+                self._plugin_descriptors.append(
+                    PluginDescriptor(
+                        group=group,
+                        name=ep.name,
+                        value=ep.value,
+                        status="loaded" if reg_ids else "builtin_shadowed",
+                        registered_ids=tuple(reg_ids),
+                    )
+                )
+            except Exception as exc:  # pragma: no cover - defensive external plugin boundary
+                self._plugin_descriptors.append(
+                    PluginDescriptor(
+                        group=group,
+                        name=ep.name,
+                        value=ep.value,
+                        status="error",
+                        error=f"{type(exc).__name__}: {exc}",
+                    )
+                )
+        return added
+
+    def discovered_plugins(self) -> list[PluginDescriptor]:
+        """Return entry-point discovery metadata recorded by this registry."""
+        return list(self._plugin_descriptors)
 
     def get(self, name: str) -> MetricDefinition | None:
         return self._metrics.get(name.strip().lower())
@@ -570,7 +642,7 @@ def _make_noise_fn(metric: str) -> MetricFn:
     return _fn
 
 
-def create_default_metric_registry() -> MetricRegistry:
+def create_default_metric_registry(*, load_entry_points: bool = True) -> MetricRegistry:
     """Create a MetricRegistry pre-populated with all 29 built-in RF/SI/noise metrics."""
     reg = MetricRegistry()
     reg.register("s_db", _m_s_db, category="scalar", units="dB", description="S_ij magnitude (dB)")
@@ -698,4 +770,6 @@ def create_default_metric_registry() -> MetricRegistry:
         units="dB",
         description="50-Ohm NF",
     )
+    if load_entry_points:
+        reg.discover_entry_points()
     return reg

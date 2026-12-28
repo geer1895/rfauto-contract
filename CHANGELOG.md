@@ -2,6 +2,26 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [1.9.0] - 2026-12-28
+
+> **Note:** This is the **Wave 4.1 plugin-architecture release** on the post-pruning `40 bounds / 29 metrics / 25 MCP tools` baseline, distinct from the historical pre-pruning `2026-12-23` `[1.9.0]` entry archived further below.
+
+### Added & Refactored (4-Registry `entry_points` Plugin Architecture & Modularization)
+- **4 canonical `entry_points`-backed lazy plugin registries (`pyproject.toml` `[project.entry-points]`)**:
+  - `rfauto_contract.bounds`: upgraded `BoundRegistry` (`bounds/registry.py`) to true lazy loading (`register_lazy`, `loaded_rule_ids`, `load_all`) with `importlib.metadata.entry_points(group="rfauto_contract.bounds")` discovery and deduplication; converted `bounds/__init__.py` to PEP 562 lazy `__getattr__` exports so importing `bounds.registry` does not eagerly import rule packs.
+  - Split 4,001L `bounds/analytical_bounds.py` into 4 cohesive domain packs under `bounds/packs/` (`passive.py` 14 rules, `active.py` 4 rules, `antenna.py` 4 rules, `system.py` 10 rules), keeping `bounds/analytical_bounds.py` (297L) as a backward-compatible re-export facade.
+  - `rfauto_contract.metrics`: added `register_definition` and `entry_points("rfauto_contract.metrics")` discovery to `MetricRegistry` (`checks/metrics.py`, 29 built-ins unchanged).
+  - `rfauto_contract.checks`: upgraded `CheckRegistry` (`checks/registry.py`) to lazy loading + `entry_points("rfauto_contract.checks")` discovery covering all 6 pipeline `CheckRule` plugins and 10 standalone forensic/signoff check modules (`tdr`, `stability`, `fixture_forensics`, `filter_forensics`, `si_pi_channel`, `pdn_signoff`, `cam_signoff`, `large_signal_forensics`, `array_scan`, `ndf_stability`).
+  - `rfauto_contract.formats`: added `FormatReaderRegistry` (`io/registry.py`) with `entry_points("rfauto_contract.formats")` discovery and longest-matched-extension dispatch for `.rfpack.zip`, `.sNp`/`.ts`, `.cti`/`.citi`, `.mdf`/`.mdif`, `.xnp`, `.lp`, `.d356`/`.ipc`, and `.subckt`/`.sp`/`.ckt`.
+  - Shared `PluginDescriptor` dataclass in `core/protocols.py`; extended `RuleCatalogService` (`services/catalog.py`) with `list_checks()`, `list_formats()`, and `list_plugins()`.
+- **CLI modularization & `plugins` introspection command**:
+  - Split 2,604L `integrations/cli.py` into `integrations/cli_commands/{_common,contract_cmds,inspect_cmds,analysis_cmds,bench_cmds}.py`, leaving `integrations/cli.py` as a 44L facade with identical commands/flags.
+  - Added `rfauto-contract plugins --json` listing all 4 plugin registries and discovered `entry_points`.
+- **Docs & tests**:
+  - Fixed stale `"linprog 求解最大内接 Chebyshev 球"` wording in `docs/FIDELITY.md:80` to match the honest per-rule 4-axis implementation in `services/feasibility.py`.
+  - Fixed `services/catalog.py` docstring (`27 metrics` -> `29 metrics`).
+  - Added `tests/test_v190_plugin_registries.py`; updated `tests/sympy_bounds_audit.py` to use public `list_rule_ids()` and `tests/unit/test_sympy_audit_40.py` to monkeypatch `bounds.packs.passive` constants directly.
+
 ## [1.8.1] - 2026-12-28
 
 ### Fixed & Completed (CLI↔MCP Parity, Schema Persistence & Doc Sync)

@@ -101,7 +101,7 @@ def _make_cameron_filter_2p(
 
 
 def test_v130_version_counts_and_dual_mirror_skill() -> None:
-    assert __version__ == "1.8.1"
+    assert __version__ == "1.9.0"
     assert len(SUPPORTED_FAULTS) == 9
     assert "intergrid_non_passive" in SUPPORTED_FAULTS
     m_reg = create_default_metric_registry()

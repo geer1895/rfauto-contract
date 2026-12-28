@@ -2,10 +2,23 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
 from rfauto_contract.core.models import CheckResult, ContractReport, ContractSpec, NetworkData
+
+
+@dataclass(frozen=True, slots=True)
+class PluginDescriptor:
+    """Metadata describing a discovered ``importlib.metadata`` entry-point plugin."""
+
+    group: str
+    name: str
+    value: str
+    status: str  # "loaded" | "builtin_shadowed" | "error"
+    registered_ids: tuple[str, ...] = ()
+    error: str = ""
 
 
 class BoundRule(Protocol):

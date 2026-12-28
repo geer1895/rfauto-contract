@@ -1,4 +1,4 @@
-# 验证保真度、适用域与已知盲区说明书（FIDELITY, v1.8.1）
+# 验证保真度、适用域与已知盲区说明书（FIDELITY, v1.9.0）
 
 借鉴开源硬件 CI 标杆项目的透明工程哲学，本文档如实披露 `rfauto-contract` 中全部 **40 条 `RF-Bounds` 规则（`30 core_rf` + `10 rf_system`；其中 6 条读取 `.sNp` 数据、34 条为解析型事前估算）+ 27 条动态 Pareto 权衡曲线 + 29 项插件指标 + 取证/哈密顿网格间无源/滤波 T-10 取证/夹具/TRL/TDR/仲裁/统计良率/SI-PI/PDN 模块**的验证等级、裁决层级、SymPy 符号证明覆盖、强制前置假设与已知盲区。核心信条：**宁可诚实返回 `OUT_OF_SCOPE`，绝不制造一起冤假错案。**
 
@@ -78,7 +78,7 @@
 | `checks.si_pi_channel` | `PROXY_HEURISTIC` | `Tier 1/2` | 覆盖 Nyquist 的 `.s2p`/`.s4p`/`.subckt` | **简化解析 COM/ERL 近似**（非完整 IEEE 802.3ck/dj 认证仿真器）；带外诚实 `OUT_OF_SCOPE` |
 | `checks.pdn_signoff` | `AXIOM_VERIFIED` | `Tier 1/2` | 真实 1/2 端口无源 PDN Touchstone 文件 | 宽带目标阻抗与反谐振峰核验；非无源硬返 `exit_code == 2` |
 | `checks.uncertainty` | `CONDITIONAL_THEOREM` | `Tier 2` | 确定性种子与完整误差分量 | GUM JCGM 100/101/102 复数 MC、EURAMET cg-12、OTA 与联合角点良率 |
-| `services.feasibility` | `AXIOM_VERIFIED` | `Derived` | 4 条耦合经典极限 | `linprog` 求解最大内接 Chebyshev 球（`bode_fano_canonical`、`chu_harrington`、`cohn_filter_loss`、`friis_noise`） |
+| `services.feasibility` | `AXIOM_VERIFIED` | `Derived` | 4 条独立经典单极限 | 逐规则独立评估 4 条解析极限与放宽建议（`bode_fano_canonical`、`chu_harrington`、`cohn_filter_loss`、`friis_noise`），不宣称 4D 耦合多胞体证明 |
 | `bounds.array_scan` | `AXIOM_VERIFIED` | `Tier 1/2` | 无源 N 端口阵列 `.sNp` 与单元坐标 | 计算有源反射系数 ARC、扫描角 TARC、盲点及逆功率风险；不含互耦辐射方向图畸变 |
 | `bounds.ndf_loop_stability` | `AXIOM_VERIFIED` | `Tier 1/2` | 单调递增频点与开环返回比/环路矩阵/NDF | 分支割线无关 Cauchy 绕数 + 欠采样 `OUT_OF_SCOPE`；假设开环内部极点稳定（`P = 0`） |
 | `checks.large_signal_forensics` | `AXIOM_VERIFIED` | `Tier 1/2` | 只读 `.xnp` 或 Load-Pull（`.lp`/`.csv`/`.tsv`/`.json`） | 能量守恒、`PAE`/漏极效率、`\|Gamma_L\| <= 1`、小信号 `X^(S)` 与热结温 SOA；不拟合非线性模型 |

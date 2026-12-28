@@ -1,6 +1,6 @@
 # `AGENTS.md` — Rapid-Start Handbook for AI Coding Agents
 
-Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` forensic judge (`rfauto-contract`, CLI alias `rf-contract`, `v1.8.1`). Part of the decoupled **RFAuto** ecosystem; 100% standalone.
+Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` forensic judge (`rfauto-contract`, CLI alias `rf-contract`, `v1.9.0`). Part of the decoupled **RFAuto** ecosystem; 100% standalone.
 
 ## Task → Command Decision Table
 
@@ -32,6 +32,7 @@ Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Tou
 | Internal multi-stage loop stability (NDF / Cauchy winding, GM/PM) | `rfauto-contract ndf-stability <ndf.json> --json` |
 | Raw X-parameter (`.xnp`) or Load-Pull (`.lp`/`.csv`/`.json`) forensics | `rfauto-contract large-signal <data> [--small-signal-s2p ref.s2p] [--rth R --tj-max T] --json` |
 | Referee self-test (6 positive/negative physics controls) | `rfauto-contract self-test` |
+| List all 4 `entry_points`-backed plugin registries (`bounds`, `metrics`, `checks`, `formats`) | `rfauto-contract plugins --json` |
 
 Other utilities: `rfauto-contract rules --json` (`40` bounds = `6` `.sNp` data-driven + `34` analytical pre-flight, `29` metrics), `rfauto-contract schema --kind contract|budget|cam --out schema.json`, `rfauto-contract lock <file.yaml>`, `rfauto-contract validate-suite benchmarks/suite_v1 --strict`, `rfauto-contract version`.
 
@@ -64,7 +65,7 @@ from rfauto_contract.integrations.mcp_server import (
 
 ## Optional MCP Server (24 Read-Only + 1 Fixture-Writing Tool + 2 Resources)
 
-Install with `pip install -e ".[mcp]"` (GitHub-only, no PyPI; or `git+https://github.com/geer1895/rfauto-contract.git@v1.8.1`), then run via stdio:
+Install with `pip install -e ".[mcp]"` (GitHub-only, no PyPI; or `git+https://github.com/geer1895/rfauto-contract.git@v1.9.0`), then run via stdio:
 
 ```bash
 python -c "from rfauto_contract.integrations.mcp_server import run_stdio_server; run_stdio_server()"

@@ -13,6 +13,11 @@ from rfauto_contract.io.contract_loader import (
     write_contract_lock,
 )
 from rfauto_contract.io.mdif import MdifBlock, MdifDataset, load_mdif, parse_mdif_text
+from rfauto_contract.io.registry import (
+    FormatReaderRegistry,
+    FormatReaderSpec,
+    create_default_format_registry,
+)
 from rfauto_contract.io.rfpack import (
     RFPACK_BUNDLE_TYPE,
     RFPACK_SCHEMA_VERSION,
@@ -38,6 +43,8 @@ __all__ = [
     "RFPACK_BUNDLE_TYPE",
     "RFPACK_SCHEMA_VERSION",
     "ContractLoadError",
+    "FormatReaderRegistry",
+    "FormatReaderSpec",
     "LoadedContract",
     "MdifBlock",
     "MdifDataset",
@@ -45,6 +52,7 @@ __all__ = [
     "build_contract_from_prior",
     "build_mixed_mode_transform",
     "compute_contract_sha256",
+    "create_default_format_registry",
     "export_contract_mask",
     "export_rfpack",
     "from_skrf_network",

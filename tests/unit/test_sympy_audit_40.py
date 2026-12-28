@@ -46,8 +46,12 @@ def test_live_checks_catch_small_angle_evm(monkeypatch: pytest.MonkeyPatch) -> N
 
 def test_live_checks_catch_rounded_db_constants(monkeypatch: pytest.MonkeyPatch) -> None:
     """Negative controls: rounded 4.343 (B7) and 27.3 (B15) constants must be detected."""
+    from rfauto_contract.bounds.packs import passive
+
     monkeypatch.setattr(analytical_bounds, "_DB_PER_NEPER", 4.343)
+    monkeypatch.setattr(passive, "_DB_PER_NEPER", 4.343)
     monkeypatch.setattr(analytical_bounds, "_ALPHA_D_DB_COEFF", 27.3)
+    monkeypatch.setattr(passive, "_ALPHA_D_DB_COEFF", 27.3)
     res = _live_impl_checks(sp, codes=("B7", "B15"))
     assert res["B7"][0] is False
     assert res["B15"][0] is False
