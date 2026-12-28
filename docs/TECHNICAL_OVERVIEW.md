@@ -1,6 +1,6 @@
 # `rfauto-contract` Technical Guide: Pre-Simulation Physical Bounds, S-Parameter Checks, and PCB Signoff
 
-**Version:** `1.8.0` · **License:** Apache-2.0 · **Stack:** Python 3.11+ (`NumPy`, `SciPy`, `Pydantic v2`; optional `FastMCP` & `SymPy`) · **简体中文:** [TECHNICAL_OVERVIEW_zh.md](TECHNICAL_OVERVIEW_zh.md)
+**Version:** `1.8.1` · **License:** Apache-2.0 · **Stack:** Python 3.11+ (`NumPy`, `SciPy`, `Pydantic v2`; optional `FastMCP` & `SymPy`) · **简体中文:** [TECHNICAL_OVERVIEW_zh.md](TECHNICAL_OVERVIEW_zh.md)
 
 ## What This Tool Solves
 
@@ -19,7 +19,7 @@ Every run returns one of four fixed exit codes (`0 / 1 / 2 / 3`), honestly repor
     <img alt="rfauto-contract overall architecture" src="../assets/contract-architecture-light.svg" width="100%" />
   </picture>
 </p>
-<p align="center"><em>Fig. 1. Overall layout of <code>rfauto-contract</code> (v1.8.0): strict YAML inputs and pre-flight bounds on the left, fast read-only network loaders and physical checks in the middle, and deterministic exit codes, HTML reports, and <code>.rfpack.zip</code> outputs on the right.</em></p>
+<p align="center"><em>Fig. 1. Overall layout of <code>rfauto-contract</code> (v1.8.1): strict YAML inputs and pre-flight bounds on the left, fast read-only network loaders and physical checks in the middle, and deterministic exit codes, HTML reports, and <code>.rfpack.zip</code> outputs on the right.</em></p>
 
 ---
 
@@ -70,7 +70,7 @@ Rules are split into three tiers so hard physics and rough design guidance never
 - **Conditional theoretical bounds (Tier-2)**: Bode-Fano, Nevanlinna-Pick, Chu-Harrington, Friis cascaded noise, stability circles, waveguide/microstrip cutoffs, and PA thermal/Doherty efficiency. Breaches return `FAIL` (`1`); missing preconditions honestly return `OUT_OF_SCOPE` (`0`).
 - **Design cues (Tier-3)**: narrowband rules of thumb such as Cohn's approximation return `WARN` (`0`) without breaking CI.
 
-Six bounds consume `.sNp` data directly (`B3`, `B5`, `B8`, `B11`, `B13`, `B14`); the other 34 run analytically before any solver starts, backed by 27 interactive trade-off curves and a linear-programming feasibility ball (`feasibility`).
+Six bounds consume `.sNp` data directly (`B3`, `B5`, `B8`, `B11`, `B13`, `B14`); the other 34 run analytically before any solver starts, backed by 27 interactive trade-off curves and an independent per-rule 4-axis feasibility evaluation (`feasibility`).
 
 <p align="center">
   <img alt="Lab Paper Bounds Studio showing live Doherty back-off efficiency curve" src="../assets/workbench-bounds-light.png" width="100%" />
@@ -91,7 +91,7 @@ Six bounds consume `.sNp` data directly (`B3`, `B5`, `B8`, `B11`, `B13`, `B14`);
 
 ### 3.3 Comparing Two Solver Exports (Port Delay vs Real Divergence)
 
-When HFSS and ADS (or simulation and VNA data) disagree, the cause is often a small reference-plane offset rather than a wrong model. `diff` estimates per-port delay shifts first and scores the remainder with IEEE Std 1597.1 FSV so you know whether to align ports or actually debug the model.
+When HFSS and ADS (or simulation and VNA data) disagree, the cause is often a small reference-plane offset rather than a wrong model. `diff` estimates per-port delay shifts first and scores the remainder with IEEE Std 1597.1 FSV so you know whether to align ports or actually debug the model. It also supports opt-in `--symmetric`, `--fail-on-disagreement`, `--port-map`, `--auto-align-ports`, and `--arbitrate` alongside Touchstone `! Port[k]` / `!Data is not renormalized` metadata and `topology_class` RF synonyms.
 
 <p align="center">
   <img alt="Bench Dark Compare View isolating a port reference-plane delay offset" src="../assets/workbench-compare-dark.png" width="100%" />
@@ -172,6 +172,6 @@ flowchart TD
 
 ## 7. Current Status & Further Reading
 
-- **Status — Feature-Complete (`v1.8.0`, Maintenance Mode)**: The 40 bounds and post-simulation checks cover day-to-day passive, active, phased-array, packaging, large-signal, and pre-fabrication workflows. Rather than growing into an endless formula catalog, future updates are limited to bug fixes and instrument file compatibility.
+- **Status — Feature-Complete (`v1.8.1`, Maintenance Mode)**: The 40 bounds and post-simulation checks cover day-to-day passive, active, phased-array, packaging, large-signal, and pre-fabrication workflows. Rather than growing into an endless formula catalog, future updates are limited to bug fixes and instrument file compatibility.
 - **Scope limits**: `si-pi` `COM/ERL` values are simplified analytical estimates, not full IEEE 802.3 certification simulations. Input files (`.sNp`, `.cti`, `.mdf`, `.xnp`, `.lp`, `.d356`, `.rfpack.zip`) are never altered in place. Zero LLM runtime dependency and zero reverse `import rfauto`.
 - **More docs**: [`FIDELITY.md`](FIDELITY.md) (assumptions & blind spots for B1–B40) · [`MATHEMATICAL_SPEC.md`](MATHEMATICAL_SPEC.md) · [`TUTORIAL.md`](TUTORIAL.md) · [`GITHUB_ACTION.md`](GITHUB_ACTION.md) · [`DOCS_SPEC.md`](DOCS_SPEC.md).

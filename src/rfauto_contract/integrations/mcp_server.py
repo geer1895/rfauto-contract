@@ -165,6 +165,7 @@ def rf_diff_sparams(
     max_mag_diff_db: float | None = None,
     max_complex_rel_err: float | None = None,
     fail_on_divergence: bool = False,
+    fail_on_out_of_scope: bool = False,
     symmetric: bool = False,
     fail_on_disagreement: bool = False,
     port_map: list[int] | None = None,
@@ -220,11 +221,15 @@ def rf_diff_sparams(
     except ValueError as exc:
         return {"error": str(exc), "exit_code": 3, "is_error": True}
     if symmetric or fail_on_disagreement:
-        fail_flag = bool(out.get("any_disagreement", False))
+        fail_flag = bool(
+            out.get("any_disagreement", False)
+            or (fail_on_out_of_scope and out.get("diff_status") == "OUT_OF_SCOPE")
+        )
     else:
         fail_flag = bool(
             out.get("any_regression", False)
             or (fail_on_divergence and out.get("diverged", False))
+            or (fail_on_out_of_scope and out.get("diff_status") == "OUT_OF_SCOPE")
         )
     out["exit_code"] = 1 if fail_flag else 0
     out["is_error"] = fail_flag
@@ -1064,7 +1069,7 @@ def create_mcp_server() -> Any:
             "Optional MCP dependency is not installed. "
             'Install it with: pip install -e ".[mcp]" '
             "(or from GitHub Release / "
-            "git+https://github.com/geer1895/rfauto-contract.git@v1.8.0#egg=rfauto-contract[mcp])"
+            "git+https://github.com/geer1895/rfauto-contract.git@v1.8.1#egg=rfauto-contract[mcp])"
         ) from exc
 
     server = FastMCP("rfauto-contract")

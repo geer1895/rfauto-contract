@@ -74,7 +74,7 @@ def _encode_utf16_le_bom(text: str) -> bytes:
 
 
 def test_version_141() -> None:
-    assert __version__ == "1.8.0"
+    assert __version__ == "1.8.1"
 
 
 def test_text_io_bom_and_multi_format_utf16_le(tmp_path: Path) -> None:

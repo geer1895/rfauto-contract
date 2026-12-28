@@ -153,7 +153,7 @@ def test_multi_aggressor_fext_next_power_sum_fail_and_hard_violation(tmp_path: P
 
 
 def test_w16_invariants_and_version_sync() -> None:
-    assert __version__ == "1.8.0"
+    assert __version__ == "1.8.1"
     cat = RuleCatalogService().summary()
     assert cat["bounds_count"] == 40
     assert cat["core_rf_count"] == 30

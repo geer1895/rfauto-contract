@@ -1,17 +1,17 @@
 # `AGENTS.md` — Rapid-Start Handbook for AI Coding Agents
 
-Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` forensic judge (`rfauto-contract`, CLI alias `rf-contract`, `v1.8.0`). Part of the decoupled **RFAuto** ecosystem; 100% standalone.
+Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` forensic judge (`rfauto-contract`, CLI alias `rf-contract`, `v1.8.1`). Part of the decoupled **RFAuto** ecosystem; 100% standalone.
 
 ## Task → Command Decision Table
 
 | Task | Exact Command |
 | :--- | :--- |
-| Instant health check on any `.sNp` / `.ts` / `.cti` / `.mdf` file (no YAML needed) | `rfauto-contract diagnose <file> --origin vna_measurement --eps-eff 3.48 --stability --strict --json` |
+| Instant health check on any `.sNp` / `.ts` / `.cti` / `.mdf` file (no YAML needed) | `rfauto-contract diagnose <file> --origin vna_measurement --eps-eff 3.48 --stability [--z-ref 50] [--diff-pairs 1,2;3,4] --strict --json` |
 | Deterministic 9-fault physics injector + ground-truth manifest | `rfauto-contract inject-fault <in.sNp> --fault intergrid_non_passive --out rf_reports/fault.s2p --manifest rf_reports/manifest.json --json` |
 | Read-only filter forensics (poles/zeros, `Q_u`, T-10 gated Cameron `N+2`) | `rfauto-contract filter-audit <filter.s2p> --json` |
 | Audit 12-term VNA error box coefficients (JSON) | `rfauto-contract vna-12term <error_terms.json> --json` |
 | Audit 3-standard TRL calibration kit (Thru/Reflect/Line) | `rfauto-contract trl-kit <thru.s2p> <reflect.s1p> <line.s2p> --json` |
-| 2-port stability (`K`/`B1`/`mu1`/`mu2`/circles/`MAG`/`MSG`) & N-port passivity check | `rfauto-contract stability <file.sNp> --json` |
+| 2-port stability (`K`/`B1`/`mu1`/`mu2`/circles/`MAG`/`MSG`) & N-port passivity check | `rfauto-contract stability <file.sNp> [--diff-pairs 1,2;3,4] [--z-ref 50] --json` |
 | TDR impedance profile & mm-precision discontinuity localization | `rfauto-contract tdr <file.sNp> --eps-eff 3.48 --json` |
 | Stateless low-latency batch verifier (zero disk cache) | `rfauto-contract batch-verify <files...> --eps-eff 3.48 --stability --json` |
 | IEEE Std 370 fixture & de-embedding quality forensics | `rfauto-contract fixture <file> --mode 2x-thru --json` |
@@ -19,7 +19,7 @@ Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Tou
 | Generate starter `rf-contract.yaml` in 5 seconds | `rfauto-contract inspect <file.sNp> --init -o rf_reports/contract.yaml` |
 | Pre-flight physics bounds check (no `.sNp` required) | `rfauto-contract bounds <file.yaml> --json` |
 | Full contract check (bounds + forensics + masks + corners + diff) | `rfauto-contract check <file.yaml> --format cli,json,markdown --out-dir rf_reports/` |
-| Compare two solver exports with port-delay arbitration | `rfauto-contract diff <base.sNp> <cand.sNp> --markdown` |
+| Compare two solver exports with port-delay arbitration | `rfauto-contract diff <base.sNp> <cand.sNp> [--arbitrate] [--symmetric] [--fail-on-disagreement] [--port-map 1,2] [--auto-align-ports] --markdown` |
 | Launch local zero-CDN Web Workbench (`zh`/`en`, dark/light) | `rfauto-contract web --host 127.0.0.1 --port 8765` |
 | Pre-flight feasibility radar map (4 coupled canonical bounds) | `rfauto-contract feasibility --f-ghz 3.5 --bw-frac 0.06 --out rf_reports/feas.json --html rf_reports/feas.html` |
 | Validate & inspect neutral `.rfpack.zip` bundle | `rfauto-contract rfpack-inspect bundle.rfpack.zip --json --html rf_reports/report.html` |
@@ -28,7 +28,7 @@ Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Tou
 | PDN target impedance & anti-resonance signoff (`.s1p`/`.s2p`) | `rfauto-contract pdn pdn.s2p --vdd-v 1.0 --delta-i-max-a 10 --json` |
 | Manufacturing, IPC-D-356A LVS, RF-DFM & CAD/CAM equivalence signoff | `rfauto-contract cam-signoff <manifest.json> [--ipc356 test.d356] [--cad-snp cad.s2p --cam-snp cam.s2p] --json` |
 | Mixer spurious planning (interval arithmetic) | `rfauto-contract spurious --f-rf-min-ghz 2.4 --f-rf-max-ghz 2.5 --f-if-min-ghz 0.4 --f-if-max-ghz 0.45 --json` |
-| Phased-array Active Reflection Coefficient (ARC), TARC & scan-blindness check | `rfauto-contract array-scan <array.sNp> --positions <pos.json> --theta-max-deg 60 --json` |
+| Phased-array Active Reflection Coefficient (ARC), TARC & scan-blindness check | `rfauto-contract array-scan <array.sNp> --positions <pos.json> [--weights w.json] [--scan-angles-deg a.json] --theta-max-deg 60 --json` |
 | Internal multi-stage loop stability (NDF / Cauchy winding, GM/PM) | `rfauto-contract ndf-stability <ndf.json> --json` |
 | Raw X-parameter (`.xnp`) or Load-Pull (`.lp`/`.csv`/`.json`) forensics | `rfauto-contract large-signal <data> [--small-signal-s2p ref.s2p] [--rth R --tj-max T] --json` |
 | Referee self-test (6 positive/negative physics controls) | `rfauto-contract self-test` |
@@ -64,7 +64,7 @@ from rfauto_contract.integrations.mcp_server import (
 
 ## Optional MCP Server (24 Read-Only + 1 Fixture-Writing Tool + 2 Resources)
 
-Install with `pip install -e ".[mcp]"` (GitHub-only, no PyPI; or `git+https://github.com/geer1895/rfauto-contract.git@v1.8.0`), then run via stdio:
+Install with `pip install -e ".[mcp]"` (GitHub-only, no PyPI; or `git+https://github.com/geer1895/rfauto-contract.git@v1.8.1`), then run via stdio:
 
 ```bash
 python -c "from rfauto_contract.integrations.mcp_server import run_stdio_server; run_stdio_server()"

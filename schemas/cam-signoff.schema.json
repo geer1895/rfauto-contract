@@ -1,0 +1,501 @@
+{
+  "$defs": {
+    "GeometricEquivSpec": {
+      "additionalProperties": false,
+      "description": "CAD-vs-CAM geometric equivalence summary emitted by layout/CAM tooling.",
+      "properties": {
+        "expected_layer_count": {
+          "minimum": 1,
+          "title": "Expected Layer Count",
+          "type": "integer"
+        },
+        "actual_layer_count": {
+          "minimum": 0,
+          "title": "Actual Layer Count",
+          "type": "integer"
+        },
+        "scale_factor": {
+          "default": 1.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Scale Factor",
+          "type": "number"
+        },
+        "chirality_det": {
+          "default": 1.0,
+          "title": "Chirality Det",
+          "type": "number"
+        },
+        "transform_matrix_2x2": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array"
+                },
+                {
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Transform Matrix 2X2"
+        },
+        "hausdorff_um": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Hausdorff Um",
+          "type": "number"
+        },
+        "xor_ratio": {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Xor Ratio",
+          "type": "number"
+        },
+        "scale_tol": {
+          "default": 1e-06,
+          "exclusiveMinimum": 0.0,
+          "title": "Scale Tol",
+          "type": "number"
+        },
+        "max_hausdorff_um": {
+          "default": 5.0,
+          "minimum": 0.0,
+          "title": "Max Hausdorff Um",
+          "type": "number"
+        },
+        "max_xor_ratio": {
+          "default": 0.005,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Max Xor Ratio",
+          "type": "number"
+        }
+      },
+      "required": [
+        "expected_layer_count",
+        "actual_layer_count"
+      ],
+      "title": "GeometricEquivSpec",
+      "type": "object"
+    },
+    "LvsExpectationSpec": {
+      "additionalProperties": false,
+      "description": "Expected net connectivity and RF port assignments for bare-board LVS.",
+      "properties": {
+        "expected_nets": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": "Expected Nets",
+          "type": "object"
+        },
+        "rf_ports": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Rf Ports",
+          "type": "object"
+        }
+      },
+      "title": "LvsExpectationSpec",
+      "type": "object"
+    },
+    "SnpArbitrationThresholds": {
+      "additionalProperties": false,
+      "description": "Thresholds for optional CAD-vs-CAM Touchstone S-parameter arbitration.",
+      "properties": {
+        "max_delta_s_abs": {
+          "default": 0.05,
+          "exclusiveMinimum": 0.0,
+          "maximum": 2.0,
+          "title": "Max Delta S Abs",
+          "type": "number"
+        },
+        "max_tdr_delta_z0_ohm": {
+          "default": 3.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Max Tdr Delta Z0 Ohm",
+          "type": "number"
+        },
+        "z_ref_ohm": {
+          "default": 50.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Z Ref Ohm",
+          "type": "number"
+        }
+      },
+      "title": "SnpArbitrationThresholds",
+      "type": "object"
+    },
+    "StackupDfmSpec": {
+      "additionalProperties": false,
+      "description": "RF stackup & DFM physical verification parameters.",
+      "properties": {
+        "f_max_hz": {
+          "exclusiveMinimum": 0.0,
+          "title": "F Max Hz",
+          "type": "number"
+        },
+        "eps_eff": {
+          "minimum": 1.0,
+          "title": "Eps Eff",
+          "type": "number"
+        },
+        "bulk_eps_r": {
+          "anyOf": [
+            {
+              "minimum": 1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bulk Eps R"
+        },
+        "z0_nominal_ohm": {
+          "default": 50.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Z0 Nominal Ohm",
+          "type": "number"
+        },
+        "l_stub_max_mm": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "L Stub Max Mm"
+        },
+        "min_backdrill_ratio": {
+          "default": 1.5,
+          "exclusiveMinimum": 0.0,
+          "title": "Min Backdrill Ratio",
+          "type": "number"
+        },
+        "solder_mask_windowed": {
+          "default": true,
+          "title": "Solder Mask Windowed",
+          "type": "boolean"
+        },
+        "mask_er": {
+          "default": 3.6,
+          "minimum": 1.0,
+          "title": "Mask Er",
+          "type": "number"
+        },
+        "mask_loss_tan": {
+          "default": 0.025,
+          "minimum": 0.0,
+          "title": "Mask Loss Tan",
+          "type": "number"
+        },
+        "mask_thickness_um": {
+          "default": 20.0,
+          "minimum": 0.0,
+          "title": "Mask Thickness Um",
+          "type": "number"
+        },
+        "substrate_height_um": {
+          "default": 127.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Substrate Height Um",
+          "type": "number"
+        },
+        "rf_line_length_mm": {
+          "default": 25.0,
+          "minimum": 0.0,
+          "title": "Rf Line Length Mm",
+          "type": "number"
+        },
+        "max_solder_mask_delta_z0_ohm": {
+          "default": 3.0,
+          "minimum": 0.0,
+          "title": "Max Solder Mask Delta Z0 Ohm",
+          "type": "number"
+        },
+        "max_solder_mask_delta_il_db": {
+          "default": 0.5,
+          "minimum": 0.0,
+          "title": "Max Solder Mask Delta Il Db",
+          "type": "number"
+        },
+        "etch_sidewall_deg": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 90.0,
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Etch Sidewall Deg"
+        },
+        "etch_sidewall_min_deg": {
+          "default": 45.0,
+          "exclusiveMaximum": 90.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Etch Sidewall Min Deg",
+          "type": "number"
+        },
+        "etch_sidewall_max_deg": {
+          "default": 75.0,
+          "exclusiveMaximum": 90.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Etch Sidewall Max Deg",
+          "type": "number"
+        },
+        "copper_thickness_um": {
+          "default": 35.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Copper Thickness Um",
+          "type": "number"
+        },
+        "trace_width_um": {
+          "default": 250.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Trace Width Um",
+          "type": "number"
+        },
+        "foil_rq_um": {
+          "default": 0.8,
+          "minimum": 0.0,
+          "title": "Foil Rq Um",
+          "type": "number"
+        },
+        "huray_sphere_radius_um": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Huray Sphere Radius Um"
+        },
+        "huray_surface_ratio": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Huray Surface Ratio"
+        },
+        "max_z0_corner_delta_ohm": {
+          "default": 5.0,
+          "minimum": 0.0,
+          "title": "Max Z0 Corner Delta Ohm",
+          "type": "number"
+        },
+        "via_fence_pitch_mm": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Via Fence Pitch Mm"
+        },
+        "max_via_fence_lambda_frac": {
+          "default": 0.125,
+          "exclusiveMinimum": 0.0,
+          "maximum": 0.5,
+          "title": "Max Via Fence Lambda Frac",
+          "type": "number"
+        },
+        "ref_plane_splits_crossed": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Ref Plane Splits Crossed",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "f_max_hz",
+        "eps_eff"
+      ],
+      "title": "StackupDfmSpec",
+      "type": "object"
+    },
+    "SubBoardSignoffSpec": {
+      "additionalProperties": false,
+      "description": "Per-sub-board CAM signoff specification (strict, non-recursive).",
+      "properties": {
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "geometric_equiv": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GeometricEquivSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "lvs": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LvsExpectationSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stackup_dfm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StackupDfmSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "snp_thresholds": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SnpArbitrationThresholds"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "SubBoardSignoffSpec",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Strict input manifest for `rfauto-contract cam-signoff`.",
+  "properties": {
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "design_name": {
+      "default": "unnamed_rf_board",
+      "title": "Design Name",
+      "type": "string"
+    },
+    "geometric_equiv": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/GeometricEquivSpec"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "lvs": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LvsExpectationSpec"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "stackup_dfm": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/StackupDfmSpec"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "snp_thresholds": {
+      "$ref": "#/$defs/SnpArbitrationThresholds"
+    },
+    "sub_boards": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/SubBoardSignoffSpec"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Sub Boards"
+    }
+  },
+  "title": "CamSignoffManifest",
+  "type": "object"
+}

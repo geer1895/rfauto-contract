@@ -122,6 +122,87 @@ forensics:
 """
 
 
+def _parse_diff_pairs(raw: str) -> list[tuple[int, int]]:
+    """Parse differential port pairs from '1,2;3,4' or JSON '[[1,2],[3,4]]'."""
+    dp_raw = raw.strip()
+    if not dp_raw:
+        raise ValueError("empty diff-pairs specification")
+    if dp_raw.startswith("["):
+        arr_p = json.loads(dp_raw)
+        if not isinstance(arr_p, list):
+            raise ValueError("JSON diff-pairs must be a list of [p1, p2] pairs.")
+        out: list[tuple[int, int]] = []
+        for item in arr_p:
+            if not isinstance(item, (list, tuple)) or len(item) != 2:
+                raise ValueError(f"Bad pair entry: {item!r}")
+            out.append((int(item[0]), int(item[1])))
+        if not out:
+            raise ValueError("empty diff-pairs specification")
+        return out
+    parsed: list[tuple[int, int]] = []
+    for chunk in dp_raw.split(";"):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        parts = [x.strip() for x in chunk.split(",") if x.strip()]
+        if len(parts) != 2:
+            raise ValueError(f"Bad pair token: {chunk!r}")
+        parsed.append((int(parts[0]), int(parts[1])))
+    if not parsed:
+        raise ValueError("empty diff-pairs specification")
+    return parsed
+
+
+def _parse_complex_weights(raw: str) -> list[complex]:
+    """Parse excitation weights from JSON file path or inline JSON array."""
+    w_path = Path(raw)
+    if w_path.is_file():
+        data = json.loads(read_text_auto(w_path))
+    elif raw.lstrip().startswith("["):
+        data = json.loads(raw)
+    else:
+        raise FileNotFoundError(
+            f"Weights file not found (and not an inline JSON array): {raw}"
+        )
+    if not isinstance(data, list) or not data:
+        raise ValueError("weights must be a non-empty JSON list.")
+    weights: list[complex] = []
+    for item in data:
+        if isinstance(item, dict) and "re" in item and "im" in item:
+            weights.append(complex(float(item["re"]), float(item["im"])))
+        elif isinstance(item, (list, tuple)) and len(item) == 2:
+            weights.append(complex(float(item[0]), float(item[1])))
+        elif isinstance(item, (int, float)) and not isinstance(item, bool):
+            weights.append(complex(float(item), 0.0))
+        else:
+            raise ValueError(f"Unsupported weight entry: {item!r}")
+    return weights
+
+
+def _parse_scan_angles(raw: str) -> list[tuple[float, float]]:
+    """Parse (theta_deg, phi_deg) scan angles from JSON file path or inline JSON array."""
+    a_path = Path(raw)
+    if a_path.is_file():
+        data = json.loads(read_text_auto(a_path))
+    elif raw.lstrip().startswith("["):
+        data = json.loads(raw)
+    else:
+        raise FileNotFoundError(
+            f"Scan angles file not found (and not an inline JSON array): {raw}"
+        )
+    if not isinstance(data, list) or not data:
+        raise ValueError("scan_angles_deg must be a non-empty JSON list of [theta, phi] pairs.")
+    angles: list[tuple[float, float]] = []
+    for item in data:
+        if not isinstance(item, (list, tuple)) or len(item) != 2:
+            raise ValueError(f"Bad scan angle entry: {item!r}")
+        th, ph = float(item[0]), float(item[1])
+        if not (math.isfinite(th) and math.isfinite(ph)):
+            raise ValueError(f"Non-finite scan angle entry: {item!r}")
+        angles.append((th, ph))
+    return angles
+
+
 def _load_json_dict(path: Path, label: str) -> dict[str, Any]:
     """Load and validate a JSON object from disk."""
     try:
@@ -467,6 +548,13 @@ def diff(
             help="Automatically align candidate ports to base by exact normalized port_names.",
         ),
     ] = False,
+    arbitrate: Annotated[
+        bool,
+        typer.Option(
+            "--arbitrate",
+            help="Run decoupled dual-solver arbitration (renorm -> delay/polarity -> freq shift).",
+        ),
+    ] = False,
     markdown: Annotated[
         bool, typer.Option("--markdown", help="Emit PR-friendly Markdown diff.")
     ] = False,
@@ -476,6 +564,10 @@ def diff(
     ] = False,
 ) -> None:
     """Compute a semantic diff between two S-parameter files."""
+    if markdown and as_json:
+        typer.echo("Pass only one of --markdown or --json.", err=True)
+        raise typer.Exit(code=3)
+
     parsed_port_map: list[int] | None = None
     if port_map is not None:
         try:
@@ -494,6 +586,43 @@ def diff(
         typer.echo(f"Input error: {exc}", err=True)
         raise typer.Exit(code=3) from exc
 
+    if arbitrate:
+        from rfauto_contract.checks.arbitration import arbitrate_solvers
+        from rfauto_contract.core.enums import CheckStatus, VerdictTier
+        from rfauto_contract.core.ports import infer_port_alignment, permute_network
+
+        if parsed_port_map is not None:
+            try:
+                net_cand = permute_network(net_cand, parsed_port_map)
+            except ValueError as exc:
+                typer.echo(f"Input error: {exc}", err=True)
+                raise typer.Exit(code=3) from exc
+        elif auto_align_ports:
+            inferred = infer_port_alignment(net_base, net_cand)
+            if inferred is not None and inferred != list(range(1, net_base.n_ports + 1)):
+                net_cand = permute_network(net_cand, inferred)
+
+        arb_kw: dict[str, Any] = {}
+        if max_delta_db is not None:
+            arb_kw["max_mag_diff_db"] = max_delta_db
+        if max_rel_err is not None:
+            arb_kw["max_complex_rel_err"] = max_rel_err
+        arb = arbitrate_solvers(net_base, net_cand, **arb_kw)
+        ec = (
+            2
+            if arb.status == CheckStatus.FAIL and arb.tier == VerdictTier.HARD_VIOLATION
+            else (1 if arb.status == CheckStatus.FAIL else 0)
+        )
+        data = arb.model_dump(mode="json")
+        data["exit_code"] = ec
+        if markdown and not as_json:
+            typer.echo(f"**{arb.status.value}** (`{arb.rule_id}`, exit `{ec}`): {arb.message}")
+        else:
+            typer.echo(json.dumps(data, indent=2, allow_nan=False))
+        if ec != 0:
+            raise typer.Exit(code=ec)
+        return
+
     try:
         summary = diff_networks(
             net_base,
@@ -509,9 +638,6 @@ def diff(
     except ValueError as exc:
         typer.echo(f"Input error: {exc}", err=True)
         raise typer.Exit(code=3) from exc
-    if markdown and as_json:
-        typer.echo("Pass only one of --markdown or --json.", err=True)
-        raise typer.Exit(code=3)
     if markdown and not as_json:
         typer.echo(render_diff_markdown(summary))
     else:
@@ -871,6 +997,17 @@ def diagnose(
             help="Include full stability analysis (K/B1/mu/circles/MAG/MSG).",
         ),
     ] = False,
+    z_ref_ohm: Annotated[
+        float | None,
+        typer.Option("--z-ref", help="Optional target reference impedance (Ohm) to renormalize."),
+    ] = None,
+    diff_pairs: Annotated[
+        str | None,
+        typer.Option(
+            "--diff-pairs",
+            help='Optional differential port pairs, e.g. "1,2;3,4" or JSON [[1,2],[3,4]].',
+        ),
+    ] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Emit structured JSON summary.")] = False,
     html_out: Annotated[
         Path | None,
@@ -897,11 +1034,28 @@ def diagnose(
     ] = False,
 ) -> None:
     """Zero-YAML instant RF X-Ray triage for any Touchstone (.sNp / .ts) file."""
+    from rfauto_contract.core.renorm import renormalize_network
+
+    parsed_pairs: list[tuple[int, int]] | None = None
+    if diff_pairs is not None:
+        try:
+            parsed_pairs = _parse_diff_pairs(diff_pairs)
+        except Exception as exc:
+            typer.echo(f"Invalid --diff-pairs: {exc}", err=True)
+            raise typer.Exit(code=3) from exc
+
     try:
         net = load_touchstone(sparam)
     except TouchstoneLoadError as exc:
         typer.echo(f"Input error: {exc}", err=True)
         raise typer.Exit(code=3) from exc
+
+    if z_ref_ohm is not None:
+        try:
+            net = renormalize_network(net, z_ref=float(z_ref_ohm))
+        except ValueError as exc:
+            typer.echo(f"Diagnose input error: {exc}", err=True)
+            raise typer.Exit(code=3) from exc
 
     cert_doc = _load_json_dict(cert, "Certificate") if cert is not None else None
     ts_sha = hashlib.sha256(sparam.read_bytes()).hexdigest() if sparam.is_file() else None
@@ -912,10 +1066,13 @@ def diagnose(
             name=sparam.name,
             eps_eff=eps_eff,
             include_stability=stability,
+            differential_pairs=parsed_pairs,
         )
     except ValueError as exc:
         typer.echo(f"Diagnose input error: {exc}", err=True)
         raise typer.Exit(code=3) from exc
+    if z_ref_ohm is not None:
+        report.metadata["z_ref_ohm"] = float(z_ref_ohm)
     if ts_sha is not None:
         report.metadata["touchstone_sha256"] = ts_sha
     if cert_doc is not None:
@@ -1509,17 +1666,7 @@ def si_pi_cmd(
     parsed_pairs: list[tuple[int, int]] | None = None
     if diff_pairs is not None:
         try:
-            dp_raw = diff_pairs.strip()
-            if dp_raw.startswith("["):
-                arr_p = json.loads(dp_raw)
-                parsed_pairs = [(int(p[0]), int(p[1])) for p in arr_p]
-            else:
-                parsed_pairs = []
-                for chunk in dp_raw.split(";"):
-                    parts = [x.strip() for x in chunk.split(",") if x.strip()]
-                    if len(parts) != 2:
-                        raise ValueError(f"Bad pair token: {chunk!r}")
-                    parsed_pairs.append((int(parts[0]), int(parts[1])))
+            parsed_pairs = _parse_diff_pairs(diff_pairs)
         except Exception as exc:
             typer.echo(f"Invalid --diff-pairs: {exc}", err=True)
             raise typer.Exit(code=3) from exc
@@ -1790,11 +1937,29 @@ def stability_cmd(
         bool,
         typer.Option("--require-unconditional", help="Exit 1 if not unconditionally stable."),
     ] = False,
+    diff_pairs: Annotated[
+        str | None,
+        typer.Option(
+            "--diff-pairs",
+            help='Optional differential port pairs, e.g. "1,2;3,4" or JSON [[1,2],[3,4]].',
+        ),
+    ] = None,
+    z_ref_ohm: Annotated[
+        float, typer.Option("--z-ref", help="Reference impedance in Ohm.")
+    ] = 50.0,
     as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
 ) -> None:
     """Compute 2-port Rollett K/B1, Edwards-Sinsky mu1/mu2, circles, MAG/MSG or N-port check."""
     from rfauto_contract.bounds.stability_circles import compute_stability_analysis
     from rfauto_contract.core.units import parse_band_hz
+
+    parsed_pairs: list[tuple[int, int]] | None = None
+    if diff_pairs is not None:
+        try:
+            parsed_pairs = _parse_diff_pairs(diff_pairs)
+        except Exception as exc:
+            typer.echo(f"Invalid --diff-pairs: {exc}", err=True)
+            raise typer.Exit(code=3) from exc
 
     try:
         net = load_touchstone(sparam)
@@ -1809,6 +1974,8 @@ def stability_cmd(
             net,
             band_hz=band_hz,
             require_unconditional=require_unconditional,
+            differential_pairs=parsed_pairs,
+            z_ref=z_ref_ohm,
         )
     except (TouchstoneLoadError, ValueError, FileNotFoundError) as exc:
         typer.echo(f"Stability error: {exc}", err=True)
@@ -1858,6 +2025,7 @@ def tdr_cmd(
     from typing import Literal, cast
 
     from rfauto_contract.checks.time_domain import check_tdr_profile
+    from rfauto_contract.core.enums import CheckStatus, VerdictTier
 
     m_low = method.strip().lower()
     if m_low not in ("auto", "hermitian_irfft", "causal_windowed_tdr"):
@@ -1883,6 +2051,8 @@ def tdr_cmd(
         typer.echo(json.dumps(res.model_dump(mode="json"), indent=2, allow_nan=False))
     else:
         typer.echo(f"{res.status.value}: {res.message}")
+    if res.status == CheckStatus.FAIL:
+        raise typer.Exit(code=2 if res.tier == VerdictTier.HARD_VIOLATION else 1)
 
 
 @app.command("batch-verify")
@@ -2112,6 +2282,20 @@ def array_scan_cmd(
     z_ref_ohm: Annotated[
         float, typer.Option("--z-ref", help="Reference impedance in Ohm.")
     ] = 50.0,
+    weights: Annotated[
+        str | None,
+        typer.Option(
+            "--weights",
+            help="Optional element excitation weights (JSON file or inline JSON list).",
+        ),
+    ] = None,
+    scan_angles_deg: Annotated[
+        str | None,
+        typer.Option(
+            "--scan-angles-deg",
+            help="Optional explicit [theta, phi] scan angles (JSON file or inline JSON list).",
+        ),
+    ] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
 ) -> None:
     """Compute phased-array Active Reflection Coefficient (ARC), TARC & scan-blindness checks."""
@@ -2130,34 +2314,41 @@ def array_scan_cmd(
             )
         if not isinstance(raw_pos, list):
             raise ValueError("positions must be a JSON list of [x_m, y_m] pairs.")
-        if (
-            not math.isfinite(theta_step_deg)
-            or not math.isfinite(theta_max_deg)
-            or theta_step_deg <= 0.0
-            or theta_max_deg < 0.0
-            or theta_max_deg > 180.0
-        ):
-            raise ValueError(
-                "theta_step_deg must be finite and > 0; theta_max_deg must be finite in [0, 180]."
-            )
         if not math.isfinite(blindness_gamma) or not math.isfinite(z_ref_ohm):
             raise ValueError("blindness_gamma and z_ref_ohm must be finite.")
         if max_active_gamma is not None and not math.isfinite(max_active_gamma):
             raise ValueError("max_active_gamma must be finite.")
-        phis = [float(tok.strip()) for tok in phi_deg.split(",") if tok.strip()]
-        if not phis or not all(math.isfinite(p) for p in phis):
-            raise ValueError("phi_deg must contain at least one finite azimuth angle.")
-        n_steps = int(math.floor((theta_max_deg + 1e-9) / theta_step_deg)) + 1
-        if n_steps > 10_000:
-            raise ValueError(
-                f"Scan grid has {n_steps} theta points (> 10000 limit); increase --theta-step-deg."
-            )
-        thetas = [round(i * theta_step_deg, 6) for i in range(n_steps)]
-        angles = [(th, ph) for ph in phis for th in thetas]
+        parsed_weights = _parse_complex_weights(weights) if weights is not None else None
+        if scan_angles_deg is not None:
+            angles = _parse_scan_angles(scan_angles_deg)
+        else:
+            if (
+                not math.isfinite(theta_step_deg)
+                or not math.isfinite(theta_max_deg)
+                or theta_step_deg <= 0.0
+                or theta_max_deg < 0.0
+                or theta_max_deg > 180.0
+            ):
+                raise ValueError(
+                    "theta_step_deg must be finite and > 0; "
+                    "theta_max_deg must be finite in [0, 180]."
+                )
+            phis = [float(tok.strip()) for tok in phi_deg.split(",") if tok.strip()]
+            if not phis or not all(math.isfinite(p) for p in phis):
+                raise ValueError("phi_deg must contain at least one finite azimuth angle.")
+            n_steps = int(math.floor((theta_max_deg + 1e-9) / theta_step_deg)) + 1
+            if n_steps > 10_000:
+                raise ValueError(
+                    f"Scan grid has {n_steps} theta points (> 10000 limit); "
+                    "increase --theta-step-deg."
+                )
+            thetas = [round(i * theta_step_deg, 6) for i in range(n_steps)]
+            angles = [(th, ph) for ph in phis for th in thetas]
         res = compute_phased_array_active_scan(
             net,
             element_positions_m=raw_pos,
             scan_angles_deg=angles,
+            weights=parsed_weights,
             blindness_gamma=blindness_gamma,
             active_gamma_limit=max_active_gamma,
             z_ref_ohm=z_ref_ohm,

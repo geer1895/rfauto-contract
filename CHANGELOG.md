@@ -2,6 +2,18 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [1.8.1] - 2026-12-28
+
+### Fixed & Completed (CLI↔MCP Parity, Schema Persistence & Doc Sync)
+- **CLI ↔ MCP parameter & exit-code parity**:
+  - `integrations/cli.py`: added `--diff-pairs` and `--z-ref` to `stability` and `diagnose`; added `--arbitrate` to `diff` (mirroring `rf_diff_sparams`); added `--weights` and `--scan-angles-deg` (JSON file or inline JSON) to `array-scan`; added defensive `CheckStatus.FAIL` non-zero exit-code handling (`2` for `HARD_VIOLATION`, `1` otherwise) to `tdr`.
+  - `integrations/mcp_server.py`: added `fail_on_out_of_scope: bool = False` to `rf_diff_sparams` (MCP tool count remains `25`).
+- **Schema persistence & 0-drift verification**:
+  - Generated and committed `schemas/link-budget.schema.json` and `schemas/cam-signoff.schema.json` alongside `schemas/rfauto_contract.schema.json`, guarded by automated 0-drift unit tests.
+- **Honest docs & full `v1.8.x` synchronization**:
+  - Replaced outdated `"linear-programming feasibility ball"` / `"基于线性规划的可行域评估"` wording in `docs/TECHNICAL_OVERVIEW{,_zh}.md` with honest independent per-rule 4-axis feasibility evaluation.
+  - Synced `v1.8.1` and `v1.8.x` capabilities (`diff --symmetric/--fail-on-disagreement/--port-map/--auto-align-ports/--arbitrate`, `! Port[k]` / `!Data is not renormalized`, `topology_class` synonyms, and new CLI flags) across `pyproject.toml`, `__init__.py`, `AGENTS.md`, mirrored `SKILL.md` cards, `llms.txt`, `README*.md`, `docs/`, `action.yml`, and `web/static/*`.
+
 ## [1.8.0] - 2026-12-28
 
 ### Fixed & Enhanced (Real-World Multi-Port, Diff Symmetry & Encoding Hardening)

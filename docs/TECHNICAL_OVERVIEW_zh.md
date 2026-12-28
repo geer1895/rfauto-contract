@@ -1,6 +1,6 @@
 # `rfauto-contract` 技术说明：仿真前算物理极限，仿真后查 S 参数与加工文件
 
-**版本：** `1.8.0` · **协议：** Apache-2.0 · **运行环境：** Python 3.11+（依赖 `NumPy`、`SciPy`、`Pydantic v2`；可选 `FastMCP` 与 `SymPy`） · **English:** [TECHNICAL_OVERVIEW.md](TECHNICAL_OVERVIEW.md)
+**版本：** `1.8.1` · **协议：** Apache-2.0 · **运行环境：** Python 3.11+（依赖 `NumPy`、`SciPy`、`Pydantic v2`；可选 `FastMCP` 与 `SymPy`） · **English:** [TECHNICAL_OVERVIEW.md](TECHNICAL_OVERVIEW.md)
 
 ## 这个工具解决什么问题
 
@@ -19,7 +19,7 @@
     <img alt="rfauto-contract 总体结构图" src="../assets/contract-architecture-zh-light.svg" width="100%" />
   </picture>
 </p>
-<p align="center"><em>图 1. <code>rfauto-contract</code>（v1.8.0）的整体结构：前面是指标文件检查和物理极限计算，中间是快速读取与各项只读检查，最后输出明确的退出码、HTML 报告和可复查的数据包。</em></p>
+<p align="center"><em>图 1. <code>rfauto-contract</code>（v1.8.1）的整体结构：前面是指标文件检查和物理极限计算，中间是快速读取与各项只读检查，最后输出明确的退出码、HTML 报告和可复查的数据包。</em></p>
 
 ---
 
@@ -70,7 +70,7 @@ flowchart LR
 - **带前提条件的理论极限（Tier-2）**：Bode-Fano、Nevanlinna-Pick、Chu-Harrington、Friis 级联噪声、稳定圆、波导/微带高次模截止、功放热结温与 Doherty 效率等。违背返回 `FAIL`（退出码 `1`）；如果没给全前提条件，就诚实返回 `OUT_OF_SCOPE`（退出码 `0`）。
 - **经验提醒（Tier-3）**：比如 Cohn 窄带近似这类提示，只给 `WARN`（退出码 `0`），不阻断流程。
 
-这 40 条规则里，`6` 条直接读 `.sNp` 数据（`B3`、`B5`、`B8`、`B11`、`B13`、`B14`），其余 `34` 条只需要填设计参数就能预估，另外配合 `27` 条可交互曲线和基于线性规划的可行域评估（`feasibility`）。
+这 40 条规则里，`6` 条直接读 `.sNp` 数据（`B3`、`B5`、`B8`、`B11`、`B13`、`B14`），其余 `34` 条只需要填设计参数就能预估，另外配合 `27` 条可交互曲线和逐规则独立的 4 轴可行域评估（`feasibility`）。
 
 <p align="center">
   <img alt="浅色主题下的物理极限速算界面" src="../assets/workbench-bounds-light.png" width="100%" />
@@ -91,7 +91,7 @@ flowchart LR
 
 ### 3.3 双软件结果对比（分开端口延时与真分歧）
 
-拿 HFSS 和 ADS（或者仿真和实测）的结果做对比时，最烦人的情况是两边其实曲线形状一样，只是端口参考面多出一段馈线延时，直接算误差会吓一跳。`diff` 命令会先估算各端口的参考面延时偏移，再给出 IEEE Std 1597.1 FSV 评分，帮你快速看清到底要不要重新建模。
+拿 HFSS 和 ADS（或者仿真和实测）的结果做对比时，最烦人的情况是两边其实曲线形状一样，只是端口参考面多出一段馈线延时，直接算误差会吓一跳。`diff` 命令会先估算各端口的参考面延时偏移，再给出 IEEE Std 1597.1 FSV 评分，帮你快速看清到底要不要重新建模。同时支持可选的 `--symmetric`、`--fail-on-disagreement`、`--port-map`、`--auto-align-ports` 与 `--arbitrate`，并保留 Touchstone `! Port[k]` / `!Data is not renormalized` 注释信息及常见 `topology_class` 同义词规范化。
 
 <p align="center">
   <img alt="深色主题下的双文件对比界面" src="../assets/workbench-compare-dark.png" width="100%" />
@@ -172,6 +172,6 @@ flowchart TD
 
 ## 7. 当前状态与延伸阅读
 
-- **项目状态（`v1.8.0` 功能完备封板，维护模式）**：日常无源、有源、相控阵、封装、大信号与投板前加工文件检查都已经补齐并验证完备。为了不把它堆成一个无边无际的公式百科全书，后续不再加新功能，只修 Bug 和适配仪器导出文件的格式差异。
+- **项目状态（`v1.8.1` 功能完备封板，维护模式）**：日常无源、有源、相控阵、封装、大信号与投板前加工文件检查都已经补齐并验证完备。为了不把它堆成一个无边无际的公式百科全书，后续不再加新功能，只修 Bug 和适配仪器导出文件的格式差异。
 - **使用边界**：`si-pi` 里的 `COM/ERL` 是简化解析估算，不能替代完整的 IEEE 802.3 认证仿真；所有输入文件（`.sNp`、`.cti`、`.mdf`、`.xnp`、`.lp`、`.d356`、`.rfpack.zip`）永远不会被原地改动；运行时不调用任何大模型，也不反向 `import rfauto`。
 - **延伸阅读**：[`FIDELITY.md`](FIDELITY.md)（40 条规则的适用条件和盲区） · [`MATHEMATICAL_SPEC.md`](MATHEMATICAL_SPEC.md) · [`TUTORIAL_zh.md`](TUTORIAL_zh.md) · [`GITHUB_ACTION.md`](GITHUB_ACTION.md) · [`DOCS_SPEC.md`](DOCS_SPEC.md)。
