@@ -226,4 +226,4 @@ print(report.overall_status.value, report.exit_code)
 
 ## 更新日志
 
-更新日志：本次更新了 `v1.9.1`（稳健性与插件安全加固版），加固了全部 4 个解析物理极限包的参数边界校验（统一拦截 `bool`、`NaN`/`Inf` 与非法负值并干净返回 `OUT_OF_SCOPE`，40 条 SymPy 解析公式保持 100% 不变），修复了 `BoundRegistry`/`CheckRegistry` 对类形态外部 `entry_point` 未实例化及 YAML 别名劫持问题，在 `MetricRegistry`/`FormatReaderRegistry` 中拒收含非法或空元素的可迭代返回值，区分内置覆盖（`builtin_shadowed`）与外部重名冲突（`duplicate_ignored`）并实现幂等发现，为其余 10 处 CLI/MCP `json.dumps` 补齐 `allow_nan=False`，并在 `ndf-stability` 复数数组解析中拒绝布尔值。目前版本 v1.9.1
+更新日志：本次更新了全部 4 个解析物理极限包的参数边界校验（统一拦截 `bool`、`NaN`/`Inf` 与非法负值并干净返回 `OUT_OF_SCOPE`，40 条 SymPy 解析公式保持 100% 不变）、同步更新了双语架构图并对齐文档版本引用（`v1.9.1`）；优化了 4 组 `entry_points` 注册表的外部插件安全机制（类形态目标实例化、YAML 别名防劫持、拒收非法/空返回值、区分 `builtin_shadowed` 与 `duplicate_ignored` 冲突并实现幂等发现）；以及对于其余 10 处 CLI/MCP `json.dumps`（补齐 `allow_nan=False`）与 `ndf-stability` 复数数组解析（拒绝布尔值）实现了更改。目前版本 v1.9.1
