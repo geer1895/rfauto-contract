@@ -2056,3 +2056,267 @@ def emit_stage_contracts(result: LinkBudgetResult, out_dir: str | Path) -> list[
         )
         written.append(out_path)
     return written
+
+
+def _interp_complex_2port(
+    freqs_dst: np.ndarray, freqs_src: np.ndarray, s_src: np.ndarray
+) -> np.ndarray:
+    out = np.zeros((freqs_dst.size, 2, 2), dtype=np.complex128)
+    for r in range(2):
+        for c in range(2):
+            re = np.interp(freqs_dst, freqs_src, s_src[:, r, c].real)
+            im = np.interp(freqs_dst, freqs_src, s_src[:, r, c].imag)
+            out[:, r, c] = re + 1j * im
+    return out
+
+
+def evaluate_broadband_mismatch_budget(
+    stages: list[Any],
+    *,
+    freqs_hz: np.ndarray | None = None,
+    z0_ohm: float = 50.0,
+    passivity_tol: float = 1e-3,
+    n_grid: int = 201,
+) -> dict[str, Any]:
+    """Compute broadband complex mismatch ripple via Redheffer star-product cascade.
+
+    Refuses silent passivity clamping: any passive stage violating sigma_max(S) > 1 + tol
+    returns HARD_VIOLATION (exit_code == 2).
+    """
+    from collections.abc import Mapping
+
+    from rfauto_contract.checks.forensics import check_passivity
+    from rfauto_contract.core.models import NetworkData
+    from rfauto_contract.core.network_math import redheffer_star_2port
+    from rfauto_contract.core.units import parse_bool
+
+    if not stages:
+        return {
+            "schema_version": "1.0",
+            "status": "OUT_OF_SCOPE",
+            "exit_code": 0,
+            "message": "Abstained: no cascade stages provided.",
+            "derived": True,
+        }
+
+    net_list: list[tuple[str, NetworkData, bool]] = []
+    scalar_list: list[tuple[int, str, float, float, float, bool]] = []
+    for idx, st in enumerate(stages):
+        if isinstance(st, NetworkData):
+            if st.n_ports != 2:
+                raise ValueError(f"Stage #{idx} NetworkData must be 2-port, got {st.n_ports}.")
+            net_list.append((st.name or f"stage_{idx}", st, True))
+        elif isinstance(st, Mapping):
+            nm = str(st.get("name") or f"stage_{idx}")
+            is_pas = parse_bool(st.get("passive", True), default=True)
+            if isinstance(st.get("network"), NetworkData):
+                nd = st["network"]
+                if nd.n_ports != 2:
+                    raise ValueError(f"Stage {nm!r} must be 2-port, got {nd.n_ports}.")
+                net_list.append((nm, nd, is_pas))
+            else:
+                g_db = float(st.get("gain_db", 0.0))
+                s11_db = float(st.get("s11_db", -20.0))
+                s22_db = float(st.get("s22_db", -20.0))
+                scalar_list.append((idx, nm, g_db, s11_db, s22_db, is_pas))
+        else:
+            raise TypeError(f"Unsupported stage entry type: {type(st).__name__}")
+
+    # Hard passivity check on every passive measured/simulated stage (zero silent clamping).
+    for nm, nd, is_pas in net_list:
+        if not is_pas:
+            continue
+        nd_check = (
+            renormalize_network(nd, z_ref=z0_ohm)
+            if np.any(np.abs(nd.z0 - z0_ohm) > 1e-6)
+            else nd
+        )
+        pas = check_passivity(nd_check, tol=passivity_tol)
+        if pas.status == CheckStatus.FAIL:
+            return {
+                "schema_version": "1.0",
+                "status": "HARD_VIOLATION",
+                "tier": VerdictTier.HARD_VIOLATION.value,
+                "exit_code": 2,
+                "violating_stage": nm,
+                "passivity_sigma_max": pas.measured,
+                "worst_freq_hz": pas.worst_freq_hz,
+                "message": (
+                    f"HARD_VIOLATION: passive stage {nm!r} violates passivity "
+                    f"(sigma_max={pas.measured:.6f}); refusing silent enforcement."
+                ),
+                "derived": True,
+            }
+
+    # Build common overlapping frequency grid
+    if freqs_hz is not None:
+        f_grid = np.asarray(freqs_hz, dtype=np.float64)
+        if f_grid.size == 0 or not np.all(np.isfinite(f_grid)):
+            raise ValueError("freqs_hz must be a non-empty finite array.")
+        req_lo = float(np.min(f_grid))
+        req_hi = float(np.max(f_grid))
+        for nm, nd, _ in net_list:
+            st_lo = float(nd.freq_hz[0])
+            st_hi = float(nd.freq_hz[-1])
+            if req_lo < st_lo * (1.0 - 1e-9) or req_hi > st_hi * (1.0 + 1e-9):
+                return {
+                    "schema_version": "1.0",
+                    "status": "OUT_OF_SCOPE",
+                    "exit_code": 0,
+                    "out_of_range_stage": nm,
+                    "requested_band_hz": [req_lo, req_hi],
+                    "stage_band_hz": [st_lo, st_hi],
+                    "message": (
+                        f"Abstained: requested freqs_hz [{req_lo / 1e9:.4g}, "
+                        f"{req_hi / 1e9:.4g}] GHz exceeds stage {nm!r} measured range "
+                        f"[{st_lo / 1e9:.4g}, {st_hi / 1e9:.4g}] GHz."
+                    ),
+                    "derived": True,
+                }
+    elif net_list:
+        f_lo = max(float(nd.freq_hz[0]) for _, nd, _ in net_list)
+        f_hi = min(float(nd.freq_hz[-1]) for _, nd, _ in net_list)
+        if f_hi <= f_lo:
+            return {
+                "schema_version": "1.0",
+                "status": "OUT_OF_SCOPE",
+                "exit_code": 0,
+                "message": "Abstained: measured stages have no overlapping frequency band.",
+                "derived": True,
+            }
+        f_grid = np.linspace(f_lo, f_hi, max(11, n_grid), dtype=np.float64)
+    else:
+        return {
+            "schema_version": "1.0",
+            "status": "OUT_OF_SCOPE",
+            "exit_code": 0,
+            "message": "Abstained: provide freqs_hz or at least one 2-port NetworkData stage.",
+            "derived": True,
+        }
+
+    # Assemble stage S-matrices in original order
+    s_cascade: np.ndarray | None = None
+    scalar_map = {idx: (nm, g, s11, s22, pas) for idx, nm, g, s11, s22, pas in scalar_list}
+    net_iter = iter(net_list)
+    for idx in range(len(stages)):
+        if idx in scalar_map:
+            _, g_db, s11_db, s22_db, _ = scalar_map[idx]
+            s_cur = np.zeros((f_grid.size, 2, 2), dtype=np.complex128)
+            s_cur[:, 0, 0] = 10.0 ** (s11_db / 20.0)
+            s_cur[:, 1, 1] = 10.0 ** (s22_db / 20.0)
+            s_cur[:, 1, 0] = 10.0 ** (g_db / 20.0)
+            s_cur[:, 0, 1] = min(1.0, 10.0 ** (-40.0 / 20.0))
+        else:
+            _, nd, _ = next(net_iter)
+            nd_r = (
+                renormalize_network(nd, z_ref=z0_ohm)
+                if np.any(np.abs(nd.z0 - z0_ohm) > 1e-6)
+                else nd
+            )
+            s_cur = _interp_complex_2port(f_grid, nd_r.freq_hz, nd_r.s)
+        s_cascade = s_cur if s_cascade is None else redheffer_star_2port(s_cascade, s_cur)
+
+    assert s_cascade is not None
+    s21_mag = np.maximum(np.abs(s_cascade[:, 1, 0]), 1e-12)
+    s11_mag = np.minimum(np.abs(s_cascade[:, 0, 0]), 0.999999)
+    s22_mag = np.minimum(np.abs(s_cascade[:, 1, 1]), 0.999999)
+    s21_db = 20.0 * np.log10(s21_mag)
+    s11_db_arr = 20.0 * np.log10(np.maximum(s11_mag, 1e-12))
+    s22_db_arr = 20.0 * np.log10(np.maximum(s22_mag, 1e-12))
+    vswr_in = (1.0 + s11_mag) / (1.0 - s11_mag)
+    vswr_out = (1.0 + s22_mag) / (1.0 - s22_mag)
+
+    ripple_pp_db = float(np.max(s21_db) - np.min(s21_db))
+    worst_idx = int(np.argmin(s21_db))
+    out: dict[str, Any] = {
+        "schema_version": "1.0",
+        "status": "PASS",
+        "exit_code": 0,
+        "z0_ohm": round(float(z0_ohm), 4),
+        "n_freqs": int(f_grid.size),
+        "f_min_hz": round(float(f_grid[0]), 2),
+        "f_max_hz": round(float(f_grid[-1]), 2),
+        "min_gain_db": round(float(np.min(s21_db)), 4),
+        "max_gain_db": round(float(np.max(s21_db)), 4),
+        "mismatch_ripple_pp_db": round(ripple_pp_db, 4),
+        "worst_freq_hz": round(float(f_grid[worst_idx]), 2),
+        "worst_vswr_in": round(float(np.max(vswr_in)), 4),
+        "worst_vswr_out": round(float(np.max(vswr_out)), 4),
+        "freq_hz": [round(float(f), 2) for f in f_grid],
+        "s21_db": [round(float(v), 4) for v in s21_db],
+        "s11_db": [round(float(v), 4) for v in s11_db_arr],
+        "s22_db": [round(float(v), 4) for v in s22_db_arr],
+        "derived": True,
+    }
+    json.dumps(out, allow_nan=False)
+    return out
+
+
+def evaluate_broadband_for_spec(
+    spec: LinkBudgetSpec,
+    *,
+    base_dir: Path | None = None,
+    z0_ohm: float = 50.0,
+    passivity_tol: float = 1e-3,
+    n_grid: int = 201,
+) -> dict[str, Any]:
+    """Build stage entries from a LinkBudgetSpec and run broadband Redheffer cascade."""
+    from rfauto_contract.io.rfpack import load_rfpack
+    from rfauto_contract.io.touchstone import load_touchstone
+
+    entries: list[Any] = []
+    for st in spec.stages:
+        if st.kind == "adc":
+            continue
+        is_passive = st.kind in PASSIVE_STAGE_KINDS
+        if st.sparam_path or st.rfpack_path:
+            if st.rfpack_path:
+                rp = Path(st.rfpack_path)
+                if not rp.is_absolute() and base_dir is not None:
+                    rp = (base_dir / rp).resolve()
+                loaded = load_rfpack(rp)
+                nd = loaded["network"]
+                if nd is None:
+                    raise LinkBudgetLoadError(
+                        f"Stage {st.name!r} rfpack {rp} contains no S-parameter network."
+                    )
+            else:
+                assert st.sparam_path is not None
+                p = Path(st.sparam_path)
+                if not p.is_absolute() and base_dir is not None:
+                    p = (base_dir / p).resolve()
+                nd = load_touchstone(p)
+            entries.append({"name": st.name, "network": nd, "passive": is_passive})
+        else:
+            g_db = _resolve_stage_gain_db(st)
+            if g_db is None:
+                continue
+            entries.append(
+                {
+                    "name": st.name,
+                    "gain_db": float(g_db),
+                    "s11_db": -20.0,
+                    "s22_db": -20.0,
+                    "passive": is_passive,
+                }
+            )
+    has_net = any(isinstance(e, dict) and "network" in e for e in entries)
+    freqs_hz: np.ndarray | None = None
+    if not has_net:
+        if spec.band is not None:
+            f_lo, f_hi = parse_band_hz(spec.band)
+            freqs_hz = np.linspace(f_lo, f_hi, max(11, n_grid), dtype=np.float64)
+        else:
+            f_c = _resolve_center_freq_hz(spec.freq, spec.band)
+            bw = _resolve_bandwidth_hz(spec.bandwidth, spec.band)
+            if f_c is not None and bw is not None:
+                f_lo = max(1.0, f_c - 0.5 * bw)
+                f_hi = f_c + 0.5 * bw
+                freqs_hz = np.linspace(f_lo, f_hi, max(11, n_grid), dtype=np.float64)
+    return evaluate_broadband_mismatch_budget(
+        entries,
+        freqs_hz=freqs_hz,
+        z0_ohm=z0_ohm,
+        passivity_tol=passivity_tol,
+        n_grid=n_grid,
+    )

@@ -439,15 +439,14 @@ def _parse_ts2(lines: list[str], path: Path) -> NetworkData:
 
     if len(ref_vals) == n_ports:
         z0_arr = np.asarray(ref_vals, dtype=np.complex128)
-        z0_noise = float(ref_vals[0])
     elif len(ref_vals) == 1:
         z0_arr = np.full(n_ports, complex(ref_vals[0], 0.0), dtype=np.complex128)
-        z0_noise = float(ref_vals[0])
     elif not ref_vals:
         z0_arr = np.full(n_ports, complex(z0_default, 0.0), dtype=np.complex128)
-        z0_noise = z0_default
     else:
         raise FallbackToSkrf(f"Unexpected [Reference] length {len(ref_vals)} for {n_ports}P.")
+    # Touchstone 2.x spec: [Noise Data] Rn is normalized to the option line # ... R <val>.
+    z0_noise = float(z0_default)
 
     noise_tokens_arr = (
         np.fromstring(" ".join(noise_chunks), sep=" ", dtype=np.float64)

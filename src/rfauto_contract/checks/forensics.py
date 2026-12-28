@@ -141,16 +141,25 @@ def compute_2x2_sigma_max(s: np.ndarray) -> np.ndarray:
     return out
 
 
-def _compute_mixed_mode_blocks(s_mat: np.ndarray, n_ports: int) -> dict[str, np.ndarray] | None:
+def _compute_mixed_mode_blocks(
+    s_mat: np.ndarray,
+    n_ports: int,
+    differential_pairs: list[tuple[int, int]] | None = None,
+) -> dict[str, np.ndarray] | None:
     """Split an even-port (4/8/12P...) matrix into DD/DC/CD/CC mixed-mode blocks."""
     if n_ports < 4 or n_ports % 2 != 0:
         return None
     from rfauto_contract.io.touchstone21 import build_mixed_mode_transform
 
-    k = n_ports // 2
-    tokens = [f"D{2 * i + 1},{2 * i + 2}" for i in range(k)] + [
-        f"C{2 * i + 1},{2 * i + 2}" for i in range(k)
-    ]
+    if differential_pairs is not None:
+        pairs = list(differential_pairs)
+        k = len(pairs)
+        if k * 2 != n_ports:
+            return None
+    else:
+        k = n_ports // 2
+        pairs = [(2 * i + 1, 2 * i + 2) for i in range(k)]
+    tokens = [f"D{p1},{p2}" for p1, p2 in pairs] + [f"C{p1},{p2}" for p1, p2 in pairs]
     m_mat = build_mixed_mode_transform(tokens, n_ports)
     s_mm = m_mat @ s_mat @ m_mat.conj().T
     return {
@@ -161,7 +170,12 @@ def _compute_mixed_mode_blocks(s_mat: np.ndarray, n_ports: int) -> dict[str, np.
     }
 
 
-def compute_passivity_blame(s_worst: np.ndarray, worst_freq_hz: float) -> dict[str, object]:
+def compute_passivity_blame(
+    s_worst: np.ndarray,
+    worst_freq_hz: float,
+    *,
+    differential_pairs: list[tuple[int, int]] | None = None,
+) -> dict[str, object]:
     """Attribute passivity violation energy to specific ports and (4/8/12P) mixed modes."""
     n_ports = int(s_worst.shape[0])
     u_mat, sv, vh = np.linalg.svd(s_worst)
@@ -192,7 +206,9 @@ def compute_passivity_blame(s_worst: np.ndarray, worst_freq_hz: float) -> dict[s
         "dominant_output_port": int(np.argmax(out_weights)) + 1,
         "per_port": per_port,
     }
-    blocks = _compute_mixed_mode_blocks(s_worst, n_ports)
+    blocks = _compute_mixed_mode_blocks(
+        s_worst, n_ports, differential_pairs=differential_pairs
+    )
     if blocks is not None:
         per_mode: dict[str, dict[str, float]] = {}
         mode_energies = {name: float(np.sum(np.abs(blk) ** 2)) for name, blk in blocks.items()}
@@ -209,7 +225,12 @@ def compute_passivity_blame(s_worst: np.ndarray, worst_freq_hz: float) -> dict[s
     return blame
 
 
-def compute_reciprocity_blame(s_worst: np.ndarray, worst_freq_hz: float) -> dict[str, object]:
+def compute_reciprocity_blame(
+    s_worst: np.ndarray,
+    worst_freq_hz: float,
+    *,
+    differential_pairs: list[tuple[int, int]] | None = None,
+) -> dict[str, object]:
     """Attribute reciprocity violation energy |S - S^T| to port pairs, ports, and modes."""
     n_ports = int(s_worst.shape[0])
     asym = s_worst - s_worst.T
@@ -251,7 +272,7 @@ def compute_reciprocity_blame(s_worst: np.ndarray, worst_freq_hz: float) -> dict
         "port_pairs": pairs[:8],
         "per_port": per_port,
     }
-    blocks = _compute_mixed_mode_blocks(asym, n_ports)
+    blocks = _compute_mixed_mode_blocks(asym, n_ports, differential_pairs=differential_pairs)
     if blocks is not None:
         per_mode: dict[str, dict[str, float]] = {}
         blk_e = {name: float(np.sum(np.abs(blk) ** 2)) for name, blk in blocks.items()}
@@ -429,6 +450,7 @@ def check_passivity(
     artifact_origin: str = "em_simulation",
     z_ref_ohm: float = 50.0,
     measured_mask: np.ndarray | None = None,
+    differential_pairs: list[tuple[int, int]] | None = None,
 ) -> CheckResult:
     """Check max_f sigma_max(S(f)) <= 1 + tol after power-wave renormalization to real z_ref.
 
@@ -496,7 +518,7 @@ def check_passivity(
     details_out: dict[str, object] = {"pqmi_percent": pqmi, "renorm_z_ref_ohm": z_ref_ohm}
     if not passed:
         details_out["blame_attribution"] = compute_passivity_blame(
-            renorm.s[worst_idx], worst_freq
+            renorm.s[worst_idx], worst_freq, differential_pairs=differential_pairs
         )
 
     return CheckResult(
@@ -649,6 +671,7 @@ def check_reciprocity(
     artifact_origin: str = "em_simulation",
     z_ref_ohm: float = 50.0,
     measured_mask: np.ndarray | None = None,
+    differential_pairs: list[tuple[int, int]] | None = None,
 ) -> CheckResult:
     """Check max_f ||S(f) - S(f)^T||_inf <= tol after power-wave renormalization.
 
@@ -781,7 +804,7 @@ def check_reciprocity(
     }
     if not passed:
         rec_details["blame_attribution"] = compute_reciprocity_blame(
-            renorm.s[worst_idx], worst_freq
+            renorm.s[worst_idx], worst_freq, differential_pairs=differential_pairs
         )
 
     return CheckResult(
@@ -890,14 +913,14 @@ def check_intergrid_passivity(
             status=CheckStatus.OUT_OF_SCOPE,
             message="Abstained: requires >= 11 finite strictly ascending frequency points.",
         )
-    if net.n_ports > 6:
+    if net.n_ports > 16:
         return CheckResult(
             rule_id=rule_id,
             category="forensics",
             tier=VerdictTier.CONDITIONAL_BOUND,
             status=CheckStatus.OUT_OF_SCOPE,
             message=(
-                f"Abstained: full-matrix Hamiltonian check supports N <= 6 ports "
+                f"Abstained: full-matrix Hamiltonian check supports N <= 16 ports "
                 f"(got {net.n_ports})."
             ),
         )

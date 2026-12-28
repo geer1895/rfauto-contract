@@ -91,33 +91,41 @@ def _evaluate_side(
         assert spec.f_lo_min_hz is not None and spec.f_lo_max_hz is not None
         lo_min, lo_max = spec.f_lo_min_hz, spec.f_lo_max_hz
     elif side == "high_side":
-        lo_min = (f_if_lo - f_rf_hi) if spec.mode == "upconvert" else (f_rf_lo + f_if_mid)
-        lo_max = (f_if_hi - f_rf_lo) if spec.mode == "upconvert" else (f_rf_hi + f_if_mid)
-        if lo_max <= 0.0:
-            return {
-                "injection": side,
-                "applicable": False,
-                "reason": "Upconversion sum-LO range is non-positive.",
-                "lo_range_hz": None,
-                "hit_count": 0,
-                "in_band_hit_count": 0,
-                "critical_hit_count": 0,
-                "hits": [],
-                "nearest_miss_hz": None,
-                "nearest_miss_dbc": None,
-                "score": 1e12,
-            }
-        lo_min = max(0.0, lo_min)
+        if spec.mode == "upconvert":
+            # High-side LO for upconversion: f_LO > f_out (= f_IF), i.e. f_LO = f_IF + f_RF.
+            lo_min = f_if_lo + f_rf_lo
+            lo_max = f_if_hi + f_rf_hi
+        else:
+            lo_min = f_rf_lo + f_if_mid
+            lo_max = f_rf_hi + f_if_mid
     else:
         if spec.mode == "upconvert":
-            lo_min = f_rf_lo + f_if_lo
-            lo_max = f_rf_hi + f_if_hi
+            # Low-side LO for upconversion: f_LO < f_out (= f_IF), i.e. f_LO = f_IF - f_RF.
+            lo_min = f_if_lo - f_rf_hi
+            lo_max = f_if_hi - f_rf_lo
+            if lo_max <= 0.0:
+                return {
+                    "injection": side,
+                    "applicable": False,
+                    "reason": "Upconversion low-side LO (f_IF - f_RF) is non-positive.",
+                    "lo_range_hz": None,
+                    "f_lo_range_hz": None,
+                    "hit_count": 0,
+                    "in_band_hit_count": 0,
+                    "critical_hit_count": 0,
+                    "hits": [],
+                    "nearest_miss_hz": None,
+                    "nearest_miss_dbc": None,
+                    "score": 1e12,
+                }
+            lo_min = max(0.0, lo_min)
         elif f_rf_lo < f_if_mid:
             return {
                 "injection": side,
                 "applicable": False,
                 "reason": "Low-side LO would be negative (f_rf_min < f_if_mid).",
                 "lo_range_hz": None,
+                "f_lo_range_hz": None,
                 "hit_count": 0,
                 "in_band_hit_count": 0,
                 "critical_hit_count": 0,
@@ -146,8 +154,8 @@ def _evaluate_side(
                 if spec.mode == "downconvert" and m == 1 and n == 1 and sign == -1:
                     continue
                 if spec.mode == "upconvert" and (
-                    (side == "high_side" and m == 1 and n == 1 and sign == 1)
-                    or (side == "low_side" and m == 1 and n == 1 and sign == -1)
+                    (side == "high_side" and m == 1 and n == 1 and sign == -1)
+                    or (side == "low_side" and m == 1 and n == 1 and sign == 1)
                 ):
                     continue
                 if m == 0 and sign == -1:
@@ -158,8 +166,10 @@ def _evaluate_side(
                     # Exact coupled interval over BOTH f_RF in [f_rf_lo, f_rf_hi] and
                     # f_IF in [f_if_lo, f_if_hi] (fixes half-IF 2*LO - 2*RF collapsing to a point).
                     if spec.mode == "upconvert":
-                        off_sign = -m if side == "low_side" else m
-                        slope = (m if side == "low_side" else -m) + sign * n
+                        # high_side: f_LO = f_IF + f_RF => m*(f_IF + f_RF) + sign*n*f_RF
+                        # low_side:  f_LO = f_IF - f_RF => m*(f_IF - f_RF) + sign*n*f_RF
+                        off_sign = m
+                        slope = (m if side == "high_side" else -m) + sign * n
                     else:
                         off_sign = m if side == "high_side" else -m
                         slope = m + sign * n

@@ -114,7 +114,6 @@ export const state = {
   cascadeResp: null,
   budgetResp: null,
   feasResp: null,
-  feasSlice: "fbw_vs_rl",
   // Compare
   cmpBaseUpload: null,
   cmpCandUpload: null,

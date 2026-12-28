@@ -1135,6 +1135,13 @@ def budget(
     force: Annotated[
         bool, typer.Option("--force", help="Overwrite existing output files if present.")
     ] = False,
+    broadband: Annotated[
+        bool,
+        typer.Option(
+            "--broadband",
+            help="Also run broadband Redheffer star-product mismatch cascade (strict passivity).",
+        ),
+    ] = False,
 ) -> None:
     """Evaluate a cascaded RF link budget (Gain, NF, IIP3, IP1dB, SFDR, MDS, EVM, ADC).
 
@@ -1161,11 +1168,22 @@ def budget(
             )
             raise typer.Exit(code=3)
 
+    base_dir = link_yaml.resolve().parent
     try:
-        res = evaluate_link_budget(spec, base_dir=link_yaml.resolve().parent)
+        res = evaluate_link_budget(spec, base_dir=base_dir)
     except LinkBudgetLoadError as exc:
         typer.echo(f"Link budget error: {exc}", err=True)
         raise typer.Exit(code=3) from exc
+
+    bb_res: dict[str, Any] | None = None
+    if broadband:
+        from rfauto_contract.services.budget import evaluate_broadband_for_spec
+
+        try:
+            bb_res = evaluate_broadband_for_spec(spec, base_dir=base_dir)
+        except (LinkBudgetLoadError, ValueError, FileNotFoundError) as exc:
+            typer.echo(f"Broadband budget error: {exc}", err=True)
+            raise typer.Exit(code=3) from exc
 
     if html_out is not None:
         html_out.parent.mkdir(parents=True, exist_ok=True)
@@ -1176,20 +1194,36 @@ def budget(
         written = emit_stage_contracts(res, emit_contracts_dir)
         typer.echo(f"Emitted {len(written)} stage contract(s) to {emit_contracts_dir}", err=True)
 
+    eff_exit = int(res.exit_code)
+    if bb_res is not None:
+        eff_exit = max(eff_exit, int(bb_res.get("exit_code", 0)))
+
     if as_json:
-        typer.echo(res.model_dump_json(indent=2))
+        if bb_res is not None:
+            payload = res.model_dump(mode="json")
+            payload["broadband"] = bb_res
+            payload["exit_code"] = eff_exit
+            typer.echo(json.dumps(payload, indent=2, allow_nan=False))
+        else:
+            typer.echo(res.model_dump_json(indent=2))
     elif markdown:
         typer.echo(render_budget_markdown(res))
     else:
+        bb_note = ""
+        if bb_res is not None:
+            bb_note = (
+                f" | BB={bb_res.get('status')}"
+                f"(ripple={bb_res.get('mismatch_ripple_pp_db', 'N/A')} dB)"
+            )
         typer.echo(
             f"[rf-contract budget] {res.name}: {res.overall_status.value} "
-            f"(exit {res.exit_code}) | G={res.total_gain_db} dB | "
+            f"(exit {eff_exit}) | G={res.total_gain_db} dB | "
             f"NF={res.total_nf_db} dB | IIP3={res.total_iip3_dbm} dBm | "
-            f"SFDR={res.sfdr_db} dB | Bottleneck={res.bottleneck_stage or 'none'}"
+            f"SFDR={res.sfdr_db} dB | Bottleneck={res.bottleneck_stage or 'none'}{bb_note}"
         )
 
-    if res.exit_code != 0:
-        raise typer.Exit(code=res.exit_code)
+    if eff_exit != 0:
+        raise typer.Exit(code=eff_exit)
 
 
 @app.command()
@@ -1360,6 +1394,13 @@ def si_pi_cmd(
         list[Path] | None,
         typer.Option("--next", help="Optional NEXT aggressor Touchstone path (repeatable)."),
     ] = None,
+    diff_pairs: Annotated[
+        str | None,
+        typer.Option(
+            "--diff-pairs",
+            help='Optional differential port pairs, e.g. "1,2;3,4" or JSON [[1,2],[3,4]].',
+        ),
+    ] = None,
     out: Annotated[
         Path | None, typer.Option("--out", help="Optional si_pi_com JSON output path.")
     ] = None,
@@ -1375,19 +1416,39 @@ def si_pi_cmd(
     if mod_low not in ("nrz", "pam4"):
         typer.echo(f"Unsupported modulation: {modulation!r} (expected nrz|pam4)", err=True)
         raise typer.Exit(code=3)
+    parsed_pairs: list[tuple[int, int]] | None = None
+    if diff_pairs is not None:
+        try:
+            dp_raw = diff_pairs.strip()
+            if dp_raw.startswith("["):
+                arr_p = json.loads(dp_raw)
+                parsed_pairs = [(int(p[0]), int(p[1])) for p in arr_p]
+            else:
+                parsed_pairs = []
+                for chunk in dp_raw.split(";"):
+                    parts = [x.strip() for x in chunk.split(",") if x.strip()]
+                    if len(parts) != 2:
+                        raise ValueError(f"Bad pair token: {chunk!r}")
+                    parsed_pairs.append((int(parts[0]), int(parts[1])))
+        except Exception as exc:
+            typer.echo(f"Invalid --diff-pairs: {exc}", err=True)
+            raise typer.Exit(code=3) from exc
     try:
-        spec = SiPiChannelSpec(
-            bit_rate_gbps=bit_rate_gbps,
-            modulation=cast(Literal["nrz", "pam4"], mod_low),
-            v_swing_v=v_swing_v,
-            ctle_boost_db=ctle_boost_db,
-            dfe_taps=dfe_taps,
-            min_eye_height_mv=min_eye_height_mv,
-            min_eye_width_ui=min_eye_width_ui,
-            min_com_db=min_com_db,
-            min_erl_db=min_erl_db,
-            optimize_eq=optimize_eq,
-        )
+        spec_kw: dict[str, Any] = {
+            "bit_rate_gbps": bit_rate_gbps,
+            "modulation": cast(Literal["nrz", "pam4"], mod_low),
+            "v_swing_v": v_swing_v,
+            "ctle_boost_db": ctle_boost_db,
+            "dfe_taps": dfe_taps,
+            "min_eye_height_mv": min_eye_height_mv,
+            "min_eye_width_ui": min_eye_width_ui,
+            "min_com_db": min_com_db,
+            "min_erl_db": min_erl_db,
+            "optimize_eq": optimize_eq,
+        }
+        if parsed_pairs is not None:
+            spec_kw["diff_pairs"] = parsed_pairs
+        spec = SiPiChannelSpec(**spec_kw)
         res = evaluate_si_pi_channel(
             channel,
             spec,
@@ -1470,14 +1531,33 @@ def spurious_cmd(
     f_rf_max_ghz: Annotated[float, typer.Option("--f-rf-max-ghz", help="RF max freq (GHz).")],
     f_if_min_ghz: Annotated[float, typer.Option("--f-if-min-ghz", help="IF min freq (GHz).")],
     f_if_max_ghz: Annotated[float, typer.Option("--f-if-max-ghz", help="IF max freq (GHz).")],
+    f_lo_min_ghz: Annotated[
+        float | None, typer.Option("--f-lo-min-ghz", help="Optional explicit LO min freq (GHz).")
+    ] = None,
+    f_lo_max_ghz: Annotated[
+        float | None, typer.Option("--f-lo-max-ghz", help="Optional explicit LO max freq (GHz).")
+    ] = None,
     injection: Annotated[
         str, typer.Option("--injection", help="auto | high_side | low_side.")
     ] = "auto",
+    mode: Annotated[
+        str, typer.Option("--mode", help="downconvert | upconvert.")
+    ] = "downconvert",
     max_m: Annotated[int, typer.Option("--max-m", help="Max LO harmonic order m.")] = 5,
     max_n: Annotated[int, typer.Option("--max-n", help="Max RF harmonic order n.")] = 5,
+    guard_band_mhz: Annotated[
+        float, typer.Option("--guard-band-mhz", help="IF guard band margin (MHz).")
+    ] = 0.0,
     target_sfdr_dbc: Annotated[
         float, typer.Option("--target-sfdr-dbc", help="Target SFDR (dBc).")
     ] = 55.0,
+    spur_table_dbc: Annotated[
+        str | None,
+        typer.Option(
+            "--spur-table-dbc",
+            help='Optional JSON string or path overriding spur table, e.g. \'{"2x2": -50}\'.',
+        ),
+    ] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
 ) -> None:
     """Enumerate mixer spurious products (m*f_LO +/- n*f_RF) via interval arithmetic."""
@@ -1489,16 +1569,37 @@ def spurious_cmd(
     if inj_low not in ("auto", "high_side", "low_side"):
         typer.echo(f"Unsupported injection: {injection!r}", err=True)
         raise typer.Exit(code=3)
+    mode_low = mode.strip().lower()
+    if mode_low not in ("downconvert", "upconvert"):
+        typer.echo(f"Unsupported mode: {mode!r}", err=True)
+        raise typer.Exit(code=3)
+    table_override: dict[str, float] | None = None
+    if spur_table_dbc is not None:
+        try:
+            raw_p = Path(spur_table_dbc)
+            raw_txt = raw_p.read_text(encoding="utf-8") if raw_p.is_file() else spur_table_dbc
+            parsed_tbl = json.loads(raw_txt)
+            if not isinstance(parsed_tbl, dict):
+                raise ValueError("--spur-table-dbc must decode to a JSON object.")
+            table_override = {str(k): float(v) for k, v in parsed_tbl.items()}
+        except Exception as exc:
+            typer.echo(f"Invalid --spur-table-dbc: {exc}", err=True)
+            raise typer.Exit(code=3) from exc
     try:
         spec = SpuriousPlanSpec(
             f_rf_min_hz=f_rf_min_ghz * 1e9,
             f_rf_max_hz=f_rf_max_ghz * 1e9,
             f_if_min_hz=f_if_min_ghz * 1e9,
             f_if_max_hz=f_if_max_ghz * 1e9,
+            f_lo_min_hz=(f_lo_min_ghz * 1e9) if f_lo_min_ghz is not None else None,
+            f_lo_max_hz=(f_lo_max_ghz * 1e9) if f_lo_max_ghz is not None else None,
             injection=cast(Literal["high_side", "low_side", "auto"], inj_low),
+            mode=cast(Literal["downconvert", "upconvert"], mode_low),
             max_m=max_m,
             max_n=max_n,
+            guard_band_hz=guard_band_mhz * 1e6,
             target_sfdr_dbc=target_sfdr_dbc,
+            spur_table_dbc=table_override,
         )
         res = evaluate_spurious_plan(spec)
     except Exception as exc:
@@ -1658,7 +1759,7 @@ def tdr_cmd(
         str,
         typer.Option(
             "--method",
-            help="auto | hermitian_irfft | causal_windowed_tdr (alias: causal_deconv_tdr).",
+            help="auto | hermitian_irfft | causal_windowed_tdr.",
         ),
     ] = "auto",
     as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
@@ -1669,7 +1770,7 @@ def tdr_cmd(
     from rfauto_contract.checks.time_domain import check_tdr_profile
 
     m_low = method.strip().lower()
-    if m_low not in ("auto", "hermitian_irfft", "causal_windowed_tdr", "causal_deconv_tdr"):
+    if m_low not in ("auto", "hermitian_irfft", "causal_windowed_tdr"):
         typer.echo(f"Unsupported TDR method: {method!r}", err=True)
         raise typer.Exit(code=3)
     try:
@@ -1679,7 +1780,7 @@ def tdr_cmd(
             port=port,
             z_ref=z_ref_ohm,
             method=cast(
-                Literal["auto", "hermitian_irfft", "causal_windowed_tdr", "causal_deconv_tdr"],
+                Literal["auto", "hermitian_irfft", "causal_windowed_tdr"],
                 m_low,
             ),
             eps_eff=eps_eff,

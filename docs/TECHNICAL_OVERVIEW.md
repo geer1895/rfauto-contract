@@ -1,6 +1,6 @@
 # `rfauto-contract` Technical Guide: Pre-Simulation Physical Bounds, S-Parameter Checks, and PCB Signoff
 
-**Version:** `1.6.0` · **License:** Apache-2.0 · **Stack:** Python 3.11+ (`NumPy`, `SciPy`, `Pydantic v2`; optional `FastMCP` & `SymPy`) · **简体中文:** [TECHNICAL_OVERVIEW_zh.md](TECHNICAL_OVERVIEW_zh.md)
+**Version:** `1.7.0` · **License:** Apache-2.0 · **Stack:** Python 3.11+ (`NumPy`, `SciPy`, `Pydantic v2`; optional `FastMCP` & `SymPy`) · **简体中文:** [TECHNICAL_OVERVIEW_zh.md](TECHNICAL_OVERVIEW_zh.md)
 
 ## What This Tool Solves
 
@@ -10,7 +10,7 @@
 2. **After simulation or VNA measurement**: inspects Touchstone (`.sNp` / `.ts` 2.1), CITIfile (`.cti`), and MDIF (`.mdf`) files without modifying a single byte. Beyond passivity, reciprocity, causality, and noise checks, it handles phased-array scan blindness (`array-scan`), multi-stage internal loop stability (`ndf-stability`), and raw X-parameter or Load-Pull data (`large-signal`).
 3. **When comparing two tools or preparing for fabrication**: compares two S-parameter exports using IEEE Std 1597.1 FSV (separating harmless port delay offsets from real disagreements), and audits `IPC-D-356A` netlists, Gerber geometry drift, backdrill stubs, and CAD-vs-CAM mismatches.
 
-Every run returns one of four fixed exit codes (`0 / 1 / 2 / 3`), honestly reports `OUT_OF_SCOPE` whenever a rule's assumptions are missing instead of guessing `PASS`, and includes 19 read-only MCP tools plus an offline bilingual web interface.
+Every run returns one of four fixed exit codes (`0 / 1 / 2 / 3`), honestly reports `OUT_OF_SCOPE` whenever a rule's assumptions are missing instead of guessing `PASS`, and includes 25 MCP tools (24 read-only + 1 fixture-writing `rf_inject_fault`) plus an offline bilingual web interface.
 
 <p align="center">
   <picture>
@@ -19,7 +19,7 @@ Every run returns one of four fixed exit codes (`0 / 1 / 2 / 3`), honestly repor
     <img alt="rfauto-contract overall architecture" src="../assets/contract-architecture-light.svg" width="100%" />
   </picture>
 </p>
-<p align="center"><em>Fig. 1. Overall layout of <code>rfauto-contract</code> (v1.6.0): strict YAML inputs and pre-flight bounds on the left, fast read-only network loaders and physical checks in the middle, and deterministic exit codes, HTML reports, and <code>.rfpack.zip</code> outputs on the right.</em></p>
+<p align="center"><em>Fig. 1. Overall layout of <code>rfauto-contract</code> (v1.7.0): strict YAML inputs and pre-flight bounds on the left, fast read-only network loaders and physical checks in the middle, and deterministic exit codes, HTML reports, and <code>.rfpack.zip</code> outputs on the right.</em></p>
 
 ---
 
@@ -172,6 +172,6 @@ flowchart TD
 
 ## 7. Current Status & Further Reading
 
-- **Status — Feature-Complete (`v1.6.0`, Maintenance Mode)**: The 40 bounds and post-simulation checks cover day-to-day passive, active, phased-array, packaging, large-signal, and pre-fabrication workflows. Rather than growing into an endless formula catalog, future updates are limited to bug fixes and instrument file compatibility.
+- **Status — Feature-Complete (`v1.7.0`, Maintenance Mode)**: The 40 bounds and post-simulation checks cover day-to-day passive, active, phased-array, packaging, large-signal, and pre-fabrication workflows. Rather than growing into an endless formula catalog, future updates are limited to bug fixes and instrument file compatibility.
 - **Scope limits**: `si-pi` `COM/ERL` values are simplified analytical estimates, not full IEEE 802.3 certification simulations. Input files (`.sNp`, `.cti`, `.mdf`, `.xnp`, `.lp`, `.d356`, `.rfpack.zip`) are never altered in place. Zero LLM runtime dependency and zero reverse `import rfauto`.
 - **More docs**: [`FIDELITY.md`](FIDELITY.md) (assumptions & blind spots for B1–B40) · [`MATHEMATICAL_SPEC.md`](MATHEMATICAL_SPEC.md) · [`TUTORIAL.md`](TUTORIAL.md) · [`GITHUB_ACTION.md`](GITHUB_ACTION.md) · [`DOCS_SPEC.md`](DOCS_SPEC.md).

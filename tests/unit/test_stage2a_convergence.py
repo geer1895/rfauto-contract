@@ -24,7 +24,7 @@ _SRC_ROOT = REPO_ROOT / "src" / "rfauto_contract"
 
 
 def test_stage2a_40_bounds_sympy_audit_and_invariants() -> None:
-    assert __version__ == "1.6.0"
+    assert __version__ == "1.7.0"
     cat = RuleCatalogService().summary()
     assert cat["bounds_count"] == 40
     assert cat["core_rf_count"] == 30
@@ -132,7 +132,7 @@ def test_stage2a_fixture_cli_and_mcp_tool(tmp_path: Path) -> None:
     bad_mode = mcp_server.rf_audit_fixture(str(p_ok), mode="bad-mode")  # type: ignore[arg-type]
     assert bad_mode["exit_code"] == 3 and bad_mode["is_error"] is True
 
-    # Verify create_mcp_server registers 13 tools + 2 resources (via AST)
+    # Verify create_mcp_server registers 25 tools (24 read-only + 1 fixture writer) + 2 resources
     mcp_src = (_SRC_ROOT / "integrations" / "mcp_server.py").read_text(encoding="utf-8")
     tree = ast.parse(mcp_src)
     tool_calls = 0
@@ -147,7 +147,7 @@ def test_stage2a_fixture_cli_and_mcp_tool(tmp_path: Path) -> None:
                 tool_calls += 1
             elif node.func.func.attr == "resource":
                 resource_calls += 1
-    assert tool_calls == 19
+    assert tool_calls == 25
     assert resource_calls == 2
 
 

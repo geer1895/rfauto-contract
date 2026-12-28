@@ -77,6 +77,11 @@ def verify_single_network(
             spec = contract if isinstance(contract, ContractSpec) else load_contract(contract).spec
             active_runner = runner or ContractRunner()
             rep = active_runner.run_in_memory(spec, nominal=net)
+            if eps_eff is not None and net.is_finite:
+                from rfauto_contract.checks.time_domain import check_tdr_profile
+
+                tdr_res = check_tdr_profile(net, eps_eff=eps_eff)
+                rep.results = [r for r in rep.results if r.rule_id != "checks.tdr"] + [tdr_res]
             if include_stability and net.is_finite:
                 rep.metadata["stability_analysis"] = compute_stability_analysis(net)
     except Exception as exc:

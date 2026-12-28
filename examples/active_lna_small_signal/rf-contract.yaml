@@ -20,7 +20,10 @@ bounds:
     external_neutralization: false
     target_band: ["9.5 GHz", "10.5 GHz"]
     target_gain_db: 12.0
-    require_unconditional_stability: true
+
+  stability_circles:
+    enabled: true
+    require_unconditional: true
 
   friis_noise:
     enabled: true

@@ -351,20 +351,21 @@ def test_p1_ndf_pm_quadrant_tapered_array_spurious_pdn_uncertainty() -> None:
     half_if = [h for h in sp_res["plans"]["high_side"]["hits"] if h["m"] == 2 and h["n"] == 2]
     assert half_if and half_if[0]["spur_band_hz"] == [0.8e9, 1.0e9]
 
-    # Upconversion mode excludes 1xLO + 1xRF on high-side.
+    # Upconversion mode: high_side means f_LO > f_out (f_IF + f_RF), excluding 1xLO - 1xRF.
     up_res = evaluate_spurious_plan(
         SpuriousPlanSpec(
             f_rf_min_hz=0.4e9,
             f_rf_max_hz=0.5e9,
             f_if_min_hz=2.4e9,
             f_if_max_hz=2.5e9,
-            injection="low_side",
+            injection="high_side",
             mode="upconvert",
             max_m=2,
             max_n=2,
         )
     )
     assert up_res["mode"] == "upconvert"
+    assert up_res["plans"]["high_side"]["f_lo_range_hz"] == [2.8e9, 3.0e9]
 
     # PDN shunt consistency metric exposed & boundary -3 dB Q returns None.
     f_pdn = np.linspace(1e6, 1e8, 21)

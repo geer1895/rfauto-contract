@@ -416,12 +416,14 @@ def parse_touchstone_v21_text(
         g_ang = np.radians(n_arr[:, 3])
         g_opt = g_mag * (np.cos(g_ang) + 1j * np.sin(g_ang))
         rn_norm = n_arr[:, 4]
+        # Touchstone 2.x spec: [Noise Data] Rn is normalized to the option line # ... R <val>.
+        z0_noise = float(default_z0)
         noise_data = NoiseData(
             freq_hz=nf_f,
             nfmin_db=nf_min,
             gamma_opt=np.asarray(g_opt, dtype=np.complex128),
-            rn_ohm=rn_norm * float(np.real(z0[0])),
-            z0_ohm=float(np.real(z0[0])),
+            rn_ohm=rn_norm * z0_noise,
+            z0_ohm=z0_noise,
         )
 
     label = source_path.name if source_path is not None else "touchstone_v21"

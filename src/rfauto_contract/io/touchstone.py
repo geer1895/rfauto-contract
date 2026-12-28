@@ -373,7 +373,12 @@ def write_touchstone_file(
     if use_v21:
         ver = "2.1" if mixed_mode_order is not None or touchstone_version == "2.1" else "2.0"
         lines.append(f"[Version] {ver}")
-        lines.append(f"# GHZ S {fmt_u} R 50")
+        opt_r = (
+            float(net.noise.z0_ohm)
+            if (net.noise is not None and n_ports == 2 and float(net.noise.z0_ohm) > 0.0)
+            else 50.0
+        )
+        lines.append(f"# GHZ S {fmt_u} R {opt_r:.8g}")
         lines.append(f"[Number of Ports] {n_ports}")
         if n_ports == 2:
             lines.append("[Two-Port Data Order] 21_12")

@@ -22,7 +22,7 @@ import {
   renderBoundList,
   renderBoundResult,
   renderCascadeBuilder,
-  renderFeasibilityPolytope,
+  renderFeasibilityAxes,
   renderLinkBudgetResult,
   runCascadeCompute,
   runFeasibilityDemo,
@@ -234,7 +234,7 @@ function applyI18n() {
   if (state.batchResp) renderBatchResult();
   if (state.selfTestResp) renderSelfTestResult();
   if (state.budgetResp) renderLinkBudgetResult();
-  if (state.feasResp) renderFeasibilityPolytope();
+  if (state.feasResp) renderFeasibilityAxes();
   if (state.rfpackResp) renderRfpackResult();
   renderDatasetRows(_dsHandlers);
   if (guide && guide.isOpen()) guide.refresh();
@@ -771,17 +771,8 @@ async function boot() {
   $("cascadeRunBtn").addEventListener("click", runCascadeCompute);
   $("budgetDemoBtn")?.addEventListener("click", () => runLinkBudgetDemo(true));
   $("budgetRunBtn")?.addEventListener("click", () => runLinkBudgetDemo(false));
-  $("polyDemoBtn")?.addEventListener("click", () => runFeasibilityDemo(true));
-  $("polyRunBtn")?.addEventListener("click", () => runFeasibilityDemo(false));
-  document.querySelectorAll("#polySliceSeg [data-pslice]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.feasSlice = btn.getAttribute("data-pslice");
-      document.querySelectorAll("#polySliceSeg [data-pslice]").forEach((b) => {
-        b.setAttribute("aria-pressed", String(b === btn));
-      });
-      renderFeasibilityPolytope();
-    });
-  });
+  $("feasDemoBtn")?.addEventListener("click", () => runFeasibilityDemo(true));
+  $("feasRunBtn")?.addEventListener("click", () => runFeasibilityDemo(false));
 
   // Compare controls
   $("runCmpBtn").addEventListener("click", runCompare);

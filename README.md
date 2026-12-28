@@ -18,14 +18,14 @@
   <img alt="RFAuto Ecosystem" src="https://img.shields.io/badge/RFAuto-S--Param%20Checker-059669?style=flat-square" />
   <img alt="100% Standalone" src="https://img.shields.io/badge/100%25-Standalone-059669?style=flat-square" />
   <img alt="Zero-Solver · Zero-LLM" src="https://img.shields.io/badge/Zero--Solver-Zero--LLM-475569?style=flat-square" />
-  <img alt="Status: Maintenance v1.6.0" src="https://img.shields.io/badge/Status-Maintenance%20(v1.6.0)-059669?style=flat-square" />
+  <img alt="Status: Maintenance v1.7.0" src="https://img.shields.io/badge/Status-Maintenance%20(v1.7.0)-059669?style=flat-square" />
 </p>
 
 <p align="center">
   <strong>Technical Guide:</strong> <a href="docs/TECHNICAL_OVERVIEW.md">Illustrated Technical Guide (EN)</a> · <a href="docs/TECHNICAL_OVERVIEW_zh.md">图文技术指南 (中文)</a> · <a href="AGENTS.md">AGENTS.md</a> · <a href="llms.txt">llms.txt</a>
 </p>
 
-> **Project Status — Bug-Fix Maintenance (`v1.6.0`):** Core checking features are finished and tested: 40/40 SymPy-and-code cross-checked physical bounds, read-only `.sNp`/`.ts`/`.cti`/`.mdf` checks, multi-port mixed-mode and NDF loop stability, phased-array `array-scan`, raw `.xnp`/Load-Pull `large-signal` checks, IEEE 370/TRL/12-term metrology, and pre-fab `cam-signoff`. No further major features are planned; future updates will cover bug fixes and file-format compatibility. Start with the [Technical Guide (EN)](docs/TECHNICAL_OVERVIEW.md) ([中文指南](docs/TECHNICAL_OVERVIEW_zh.md)), [FIDELITY.md](docs/FIDELITY.md), [MATHEMATICAL_SPEC.md](docs/MATHEMATICAL_SPEC.md), or [TUTORIAL.md](docs/TUTORIAL.md).
+> **Project Status — Bug-Fix Maintenance (`v1.7.0`):** Core checking features are finished and tested: 40/40 SymPy-and-code cross-checked physical bounds, read-only `.sNp`/`.ts`/`.cti`/`.mdf` checks, multi-port mixed-mode and NDF loop stability, phased-array `array-scan`, raw `.xnp`/Load-Pull `large-signal` checks, IEEE 370/TRL/12-term metrology, and pre-fab `cam-signoff`. No further major features are planned; future updates will cover bug fixes and file-format compatibility. Start with the [Technical Guide (EN)](docs/TECHNICAL_OVERVIEW.md) ([中文指南](docs/TECHNICAL_OVERVIEW_zh.md)), [FIDELITY.md](docs/FIDELITY.md), [MATHEMATICAL_SPEC.md](docs/MATHEMATICAL_SPEC.md), or [TUTORIAL.md](docs/TUTORIAL.md).
 
 ## What Is This in 30 Seconds?
 
@@ -53,7 +53,7 @@ Think of **`rfauto-contract`** as **an automated health checkup for RF/microwave
 - Need **an offline searchable library of past RF work** → install `rfauto-kb`.
 - Need **open-source EM sweep acceleration** → install `rfauto-helm`.
 
-> **Using an AI coding agent?** Point it to [`AGENTS.md`](AGENTS.md) (and [`llms.txt`](llms.txt)) for exact CLI commands, exit codes, Python recipes, and safety rules. Full skill instructions live at [`skills/rfauto-contract/SKILL.md`](skills/rfauto-contract/SKILL.md), with an optional **19-tool** MCP server (18 read-only + 1 fixture-writing `rf_inject_fault`).
+> **Using an AI coding agent?** Point it to [`AGENTS.md`](AGENTS.md) (and [`llms.txt`](llms.txt)) for exact CLI commands, exit codes, Python recipes, and safety rules. Full skill instructions live at [`skills/rfauto-contract/SKILL.md`](skills/rfauto-contract/SKILL.md), with an optional **25-tool** MCP server (24 read-only + 1 fixture-writing `rf_inject_fault`).
 
 ---
 
@@ -81,7 +81,7 @@ Think of **`rfauto-contract`** as **an automated health checkup for RF/microwave
 
 ```bash
 # Option A: Install directly from a downloaded GitHub Release wheel (offline-ready)
-pip install rfauto_contract-1.6.0-py3-none-any.whl
+pip install rfauto_contract-1.7.0-py3-none-any.whl
 
 # Option B: Unzip a GitHub source archive (ZIP/tar.gz) and install
 pip install .   # or with MCP tools: pip install ".[mcp]"
@@ -92,7 +92,7 @@ cd rfauto-contract
 pip install -e ".[mcp]"   # or: pip install -e .  /  pip install -e ".[dev]"
 
 # Option D: Pinned install from a GitHub tag (handy for CI)
-pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.6.0"
+pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.7.0"
 ```
 
 When installed alongside `rfauto`, `rfauto-kb`, or `rfauto-helm`, zero cross-repo imports are needed — tools share standard `.rfpack.zip` and JSON files and register optional `entry_points`.
@@ -186,14 +186,14 @@ Built in plain HTML/CSS/Canvas JS (zero external CDN calls, strict offline CSP h
 - **Drop-in `rfauto` plugin (zero coupling)**: automatically registers `rfauto.hooks`, `rfauto.exporters`, and `rfauto.candidate_gates` when co-installed, with zero `import rfauto` inside `src/rfauto_contract/`.
 
 <details>
-<summary><b>Expand technical details &amp; corpus summary (`v1.6.0`)</b></summary>
+<summary><b>Expand technical details &amp; corpus summary (`v1.7.0`)</b></summary>
 
 - **File loading**: pure-NumPy fast Touchstone 1.0/2.0 loader (`io/touchstone_fast.py`) plus unified `.cti` / `.mdf` / TS 2.1 dispatch (`io/touchstone.py`).
 - **Bounds & metrics**: 40 SymPy-and-code cross-checked rules (`30` core RF + `10` system; `6` reading `.sNp` + `34` analytical), 27 live trade-off curves, and 29 metrics (including wrap-free group delay and phase linearity).
 - **Checks & metrology**: Hamiltonian pencil inter-grid passivity, Pospieszalski/Bosma noise axioms, vectorized Triverio-FDR and truncation-safe Bode-Blaschke causality, de-delayed AAA undersampling, batched all-port TDR, read-only `filter-audit` (T-10 gated Cameron `N+2`), `fixture` (2P/4P `2x-thru`, `1x-reflect`, `4n`, `deembed`), `vna-12term`, and `trl-kit`.
 - **2,581-file Touchstone corpus** (`datasets/`): `241` real open-source files (`scikit-rf`, `kit370`, `SQualCheck`; BSD-3-Clause / MIT; all parsed with `0` causality false positives) + `2,340` deterministic synthetic controls (Apache-2.0). Full attribution in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
 - **Corner statistics**: PVT yield, exact one-sided 95% Clopper-Pearson lower bound (`LCB95`), and `Cpk`.
-- **Optional MCP Server**: `pip install -e ".[mcp]"` exposes 19 tools (18 read-only + 1 fixture-writing `rf_inject_fault`) and 2 catalog resources.
+- **Optional MCP Server**: `pip install -e ".[mcp]"` exposes 25 tools (24 read-only + 1 fixture-writing `rf_inject_fault`) and 2 catalog resources.
 
 </details>
 
@@ -216,7 +216,7 @@ Built in plain HTML/CSS/Canvas JS (zero external CDN calls, strict offline CSP h
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {1.6.0},
+  version = {1.7.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -226,4 +226,4 @@ Built in plain HTML/CSS/Canvas JS (zero external CDN calls, strict offline CSP h
 
 ## Release Notes
 
-Release Notes: `v1.6.0` (Operation True Gold Round 2) fixes 9 P0/P1 physics and math bugs, eliminates all 100 baseline pytest warnings, removes ~2,800+ lines of dead code/duplicates/synthetic shells, and hardens MCP honesty. Physics fixes include Boyd-Balakrishnan Hamiltonian block `h21 = gamma^2 * C^H Q^-1 C`, Stage-1 delay-stripped & anti-aliased causality Vector Fitting (94 RuntimeWarnings eliminated), causal-shift UI-spaced ERL / symbol-by-symbol DFE / CTLE noise-bandwidth scaling / DC inductor MNA stamping in `si-pi`, final real-symmetric `(M, delta_loss)` reconstruction & immittance-pole damping in `filter-audit`, removed `scale_match: true` `HARD_VIOLATION` bypass & SVD singular values / 2x etch fix / soldermask loss / bulk `eps_r` stub resonance in `cam-signoff`, 4-index Keysight MDIF `.xnp` & Maury `.lp`/Focus `.lpd` support in `large-signal`, band-limited 1x-reflect SE guard / 4N `differential_pairs` / polar TRL / reverse 12-term checks in `fixture-forensics`, NDF Q1 phase-margin quadrant & tapered phased-array edge-element fixes, half-IF spurious interval & upconversion mode, PDN shunt consistency, symmetric ILAC-G8 guard bands & `±180°` phase wrapping, and native `[Noise Data]` fallback in `from_skrf_network` (eliminating 4 `skrf` RuntimeWarnings). De-bloat slims `services/feasibility.py` (removing the synthetic 4D polytope and inline HTML shell), cleans `services/budget.py` (moving renderers to `reporters/budget_report.py`), deletes `services/verification.py`, removes ghost `z3-solver` extra / duplicate `serve` alias / dead `viz.js` helpers / 23 dead i18n keys, and refactors `services/pareto.py` onto `bounds/analytical_bounds.py` (fixing `chu_harrington` and `power_handling_breakdown` drift). MCP honesty marks `rf_inject_fault` as the sole fixture-writing tool, enables `.subckt` in `rf_audit_si_pi_channel`, enriches `rf_audit_sparam`, and adds `--strict` exit codes on `diagnose`. Current version: `v1.6.0`.
+Release Notes: `v1.7.0` (Round-3 Three-Way Master Plan) rescues and completes `spurious_plan.py` upconversion algebra and CLI flags (`--mode`, `--f-lo-min-ghz`, `--f-lo-max-ghz`, `--guard-band-mhz`, `--spur-table-dbc`), restores `evaluate_broadband_mismatch_budget` (strict `HARD_VIOLATION` exit 2 on non-passive `.s2p` stages; wired to `budget --broadband` CLI and `rf_calc_link_budget`), restores `linear_mag_to_db`, and refactors the broken Web UI `polytopePanel` into an honest 4-Axis Independent Feasibility & Relaxation panel consuming live `/api/feasibility`. Fixes all 8 P1 physics/format bugs (4P differential IEEE 370 `100 Ω`/`25 Ω` references, TDR `z_ref` renormalization and removal of misleading `causal_deconv_tdr` alias, unified option-line `# ... R <val>` `[Noise Data]` normalization and `noise.z0_ohm` writer roundtrip across all 3 parsers, `phase_balance_deg` nominal phase difference wrapping for 0°/90°/180°, PDN `OUT_OF_SCOPE` on non-shunt 2P and true open-circuit `Z11` from `Z = Z0 (I+S)(I-S)^{-1}`, 2P stability `z_ref` renormalization, IPC-D-356A `P  NNAME` long net aliases / fixed-column X/Y / consistent `OVER_ETCH_OPEN` / reused `compute_skin_depth_m` & `compute_hammerstad_roughness_factor`, and `.xnp` 4-index harmonic audit + space-separated complex pairs in Load-Pull blocks) plus key P2 items (CTLE-dependent `xtalk_rms_mv` + `--diff-pairs`, `differential_pairs` blame + inter-grid passivity up to 16P, public `checks.aaa.aaa_zeros`, `.rfpack.zip` v2 keys, `.s<N>p`/`.cti`/`.mdf` batch discovery with relative keys, `eps_eff` with `contract`, auxiliary CITIFILE `DATA` blocks, and full 25-tool MCP parity with universal `exit_code`). Prunes online solver-callback sampling (`corners.py`), `build_ota_chamber_budget`, `docs/readme_headers/`, dead i18n keys, and deduplicates all 27 Pareto curves via `_make_curve` with `compute_balun_cmrr_db`. Current version: `v1.7.0`.

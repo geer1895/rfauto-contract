@@ -527,6 +527,19 @@
           "default": null,
           "title": "Port Out"
         },
+        "port_out_2": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Port Out 2"
+        },
         "port_in": {
           "anyOf": [
             {
@@ -539,6 +552,18 @@
           ],
           "default": null,
           "title": "Port In"
+        },
+        "nominal_phase_diff_deg": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Nominal Phase Diff Deg"
         },
         "band": {
           "maxItems": 2,

@@ -391,36 +391,6 @@ def build_euramet_cg12_vna_budget(
     }
 
 
-def build_ota_chamber_budget(
-    *,
-    probe_cal_db: float | None = None,
-    cable_mismatch_db: float | None = None,
-    quiet_zone_ripple_db: float | None = None,
-    path_loss_db: float | None = None,
-    temp_drift_db: float = 0.0,
-) -> dict[str, Any]:
-    """Build CTIA/3GPP OTA anechoic chamber k=2 expanded uncertainty budget (dB)."""
-    req = (probe_cal_db, cable_mismatch_db, quiet_zone_ripple_db, path_loss_db)
-    if any(v is None for v in req):
-        return {
-            "status": "OUT_OF_SCOPE",
-            "message": "Abstained: supply probe_cal, cable_mismatch, quiet_zone_ripple, path_loss.",
-        }
-    comps = [
-        UncertaintyComponent(name="probe_calibration", std_uncertainty=float(probe_cal_db or 0.0)),
-        UncertaintyComponent(
-            name="cable_mismatch", std_uncertainty=float(cable_mismatch_db or 0.0)
-        ),
-        UncertaintyComponent(
-            name="quiet_zone_ripple", std_uncertainty=float(quiet_zone_ripple_db or 0.0)
-        ),
-        UncertaintyComponent(name="path_loss", std_uncertainty=float(path_loss_db or 0.0)),
-        UncertaintyComponent(name="temp_drift", std_uncertainty=temp_drift_db),
-    ]
-    gum = propagate_gum_uncertainty(UncertaintyBudget(components=comps, confidence_level=0.9545))
-    return {"status": "PASS", "standard": "CTIA/3GPP OTA", "gum": gum, "derived": True}
-
-
 def evaluate_joint_corner_mc_yield(
     corners: list[float],
     limit: float,

@@ -18,7 +18,7 @@ from rfauto_contract.services.self_test import run_referee_self_test
 
 
 def run_showcase() -> dict[str, object]:
-    """Run five fast deterministic checks demonstrating rfauto-contract v0.6.0."""
+    """Run five fast deterministic checks demonstrating rfauto-contract v1.7.0."""
     st = run_referee_self_test()
     assert st["passed"], f"Self-test failed: {st}"
 

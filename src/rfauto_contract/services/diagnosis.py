@@ -90,6 +90,7 @@ def diagnose_network(
     measured_mask: np.ndarray | None = None,
     eps_eff: float | None = None,
     include_stability: bool = False,
+    differential_pairs: list[tuple[int, int]] | None = None,
 ) -> ContractReport:
     """Run zero-YAML X-Ray triage on an in-memory NetworkData object.
 
@@ -99,7 +100,12 @@ def diagnose_network(
     """
     origin = _validate_origin(origin)
     r_int = check_integrity(net, measured_mask=measured_mask)
-    r_pas = check_passivity(net, artifact_origin=origin, measured_mask=measured_mask)
+    r_pas = check_passivity(
+        net,
+        artifact_origin=origin,
+        measured_mask=measured_mask,
+        differential_pairs=differential_pairs,
+    )
     is_active = False
     if r_pas.status == CheckStatus.FAIL and net.n_ports == 2 and net.is_finite:
         s21_mag = np.abs(net.s[:, 1, 0])
@@ -133,7 +139,7 @@ def diagnose_network(
         r_pas.status == CheckStatus.PASS
         and measured_mask is None
         and not is_active
-        and net.n_ports <= 6
+        and net.n_ports <= 16
         and net.n_freqs >= 11
     ):
         r_ig = check_intergrid_passivity(net, artifact_origin=origin)
@@ -170,7 +176,12 @@ def diagnose_network(
                 results.append(r_bosma)
     if net.n_ports >= 2:
         results.append(
-            check_reciprocity(net, artifact_origin=origin, measured_mask=measured_mask)
+            check_reciprocity(
+                net,
+                artifact_origin=origin,
+                measured_mask=measured_mask,
+                differential_pairs=differential_pairs,
+            )
         )
     results.append(
         check_causality(net, mode="warn", is_passive=not is_active, artifact_origin=origin)

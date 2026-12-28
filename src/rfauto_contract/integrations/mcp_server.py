@@ -1,4 +1,4 @@
-"""Optional MCP server: 18 read-only tools + 1 fixture-writing tool + 2 catalog resources.
+"""Optional MCP server: 24 read-only tools + 1 fixture-writing tool + 2 catalog resources.
 
 All tools are strictly read-only except ``rf_inject_fault``, which writes a fault-injected
 copy of an input Touchstone file (never mutating the source file) for referee self-testing.
@@ -79,8 +79,12 @@ def rf_audit_sparam(
     artifact_origin: str = "em_simulation",
     measured_mask: list[list[bool]] | None = None,
     z_ref_ohm: float | None = None,
+    eps_eff: float | None = None,
+    include_stability: bool = False,
+    strict: bool = False,
+    differential_pairs: list[tuple[int, int]] | None = None,
 ) -> dict[str, Any]:
-    """Audit a Touchstone (.sNp / .ts) file with forensics, TDR, and root-cause synthesis."""
+    """Audit a Touchstone (.sNp / .ts / .cti / .mdf) file with forensics, TDR & root causes."""
     import hashlib
 
     try:
@@ -109,15 +113,28 @@ def rf_audit_sparam(
                 "is_error": True,
             }
 
-    report = diagnose_network(net, origin=artifact_origin, measured_mask=mask_arr)
+    report = diagnose_network(
+        net,
+        origin=artifact_origin,
+        eps_eff=eps_eff,
+        include_stability=include_stability,
+        measured_mask=mask_arr,
+        differential_pairs=differential_pairs,
+    )
     filtered = [
         r
         for r in report.results
         if (passive or r.rule_id != "checks.forensics.passivity")
         and (reciprocal or r.rule_id != "checks.forensics.reciprocity")
     ]
-    forensics_clean = all(r.status != CheckStatus.FAIL for r in filtered)
-    return {
+    hard_fail = any(
+        r.status == CheckStatus.FAIL and r.tier.value == "HARD_VIOLATION" for r in filtered
+    )
+    any_fail = any(r.status == CheckStatus.FAIL for r in filtered)
+    any_warn = any(r.status == CheckStatus.WARN for r in filtered)
+    forensics_clean = not any_fail
+    exit_code = 2 if hard_fail else (1 if (any_fail or (strict and any_warn)) else 0)
+    out: dict[str, Any] = {
         "source_path": str(net.source_path) if net.source_path else touchstone_path,
         "touchstone_sha256": ts_sha,
         "n_ports": net.n_ports,
@@ -129,10 +146,14 @@ def rf_audit_sparam(
         "z_ref_ohm": float(z_ref_ohm) if z_ref_ohm is not None else None,
         "artifact_origin": artifact_origin,
         "forensics_clean": forensics_clean,
-        "is_error": not forensics_clean,
+        "exit_code": exit_code,
+        "is_error": exit_code != 0,
         "root_causes": report.metadata.get("root_causes", []),
         "results": [r.model_dump(mode="json") for r in filtered],
     }
+    if include_stability and "stability_analysis" in report.metadata:
+        out["stability_analysis"] = report.metadata["stability_analysis"]
+    return out
 
 
 def rf_diff_sparams(
@@ -154,23 +175,51 @@ def rf_diff_sparams(
 
         arb = arbitrate_solvers(base_net, cand_net)
         data = arb.model_dump(mode="json")
-        data["is_error"] = arb.status == CheckStatus.FAIL
+        ec = (
+            2
+            if arb.status == CheckStatus.FAIL and arb.tier.value == "HARD_VIOLATION"
+            else (1 if arb.status == CheckStatus.FAIL else 0)
+        )
+        data["exit_code"] = ec
+        data["is_error"] = ec != 0
         return data
     out = diff_networks(base_net, cand_net, spec)
-    out["is_error"] = bool(out.get("any_regression", False))
+    reg = bool(out.get("any_regression", False))
+    out["exit_code"] = 1 if reg else 0
+    out["is_error"] = reg
     return out
 
 
-def rf_calc_link_budget(budget_yaml: str) -> dict[str, Any]:
-    """Evaluate a cascaded RF link budget YAML (Gain/NF/IIP3/SFDR/MDS/EVM/ADC)."""
+def rf_calc_link_budget(
+    budget_yaml: str,
+    *,
+    base_dir: str | None = None,
+    broadband: bool = False,
+) -> dict[str, Any]:
+    """Evaluate a cascaded RF link budget YAML (optional broadband Redheffer cascade)."""
     try:
         spec = load_budget_from_text(budget_yaml, source_name="mcp_inline_budget.yaml")
     except LinkBudgetLoadError as exc:
         return {"error": str(exc), "exit_code": 3, "is_error": True}
 
-    res = evaluate_link_budget(spec)
+    eff_base = Path(base_dir) if base_dir is not None else None
+    try:
+        res = evaluate_link_budget(spec, base_dir=eff_base)
+    except LinkBudgetLoadError as exc:
+        return {"error": str(exc), "exit_code": 3, "is_error": True}
     out = res.model_dump(mode="json")
-    out["is_error"] = res.exit_code != 0
+    eff_exit = int(res.exit_code)
+    if broadband:
+        from rfauto_contract.services.budget import evaluate_broadband_for_spec
+
+        try:
+            bb = evaluate_broadband_for_spec(spec, base_dir=eff_base)
+        except (LinkBudgetLoadError, ValueError, FileNotFoundError) as exc:
+            return {"error": str(exc), "exit_code": 3, "is_error": True}
+        out["broadband"] = bb
+        eff_exit = max(eff_exit, int(bb.get("exit_code", 0)))
+    out["exit_code"] = eff_exit
+    out["is_error"] = eff_exit != 0
     return out
 
 
@@ -183,7 +232,7 @@ def rf_check_feasibility(
     prior_points: list[dict[str, Any]] | None = None,
     spec_targets: dict[str, Any] | list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Compute certified pre-flight RF feasibility map, Chebyshev ball & 2D polytope slices."""
+    """Evaluate 4 independent pre-flight RF bounds with minimal relaxation hints."""
     try:
         out = compute_feasibility_map(
             f_ghz=f_ghz,
@@ -195,7 +244,9 @@ def rf_check_feasibility(
         )
     except ValueError as exc:
         return {"error": str(exc), "exit_code": 3, "is_error": True}
-    out["is_error"] = not bool(out.get("feasible", False))
+    ok = bool(out.get("feasible", False))
+    out["exit_code"] = 0 if ok else 1
+    out["is_error"] = not ok
     return out
 
 
@@ -264,23 +315,37 @@ def rf_batch_diagnose(
         res = batch_diagnose_dir(directory, origin=origin, workers=workers, use_cache=use_cache)
     except (FileNotFoundError, ValueError) as exc:
         return {"error": str(exc), "exit_code": 3, "is_error": True}
-    res["is_error"] = bool(res.get("parse_errors", 0) or res.get("runtime_errors", 0))
+    has_err = bool(res.get("parse_errors", 0) or res.get("runtime_errors", 0))
+    res["exit_code"] = 3 if has_err else 0
+    res["is_error"] = has_err
     return res
 
 
 def rf_check_corners(
     contract_path: str,
     corner_paths: list[str],
+    *,
+    artifact_origin: str | None = None,
 ) -> dict[str, Any]:
     """Evaluate process-corner Touchstone files for yield, Cpk, and Clopper-Pearson LCB."""
     try:
         loaded = load_contract(contract_path)
         nets = [load_touchstone(p) for p in corner_paths]
-    except (ContractLoadError, TouchstoneLoadError) as exc:
+        spec = loaded.spec
+        if artifact_origin is not None:
+            dev = spec.device.model_copy(update={"artifact_origin": artifact_origin})
+            spec = spec.model_copy(update={"device": dev})
+    except (ContractLoadError, TouchstoneLoadError, ValueError) as exc:
         return {"error": str(exc), "exit_code": 3, "is_error": True}
-    res = evaluate_corners(loaded.spec, nets)
+    res = evaluate_corners(spec, nets)
     out = res.model_dump(mode="json")
-    out["is_error"] = res.status == CheckStatus.FAIL
+    ec = (
+        2
+        if res.status == CheckStatus.FAIL and res.tier.value == "HARD_VIOLATION"
+        else (1 if res.status == CheckStatus.FAIL else 0)
+    )
+    out["exit_code"] = ec
+    out["is_error"] = ec != 0
     return out
 
 
@@ -297,7 +362,9 @@ def rf_synthesize_l_match(
     except TouchstoneLoadError as exc:
         return {"error": str(exc), "exit_code": 3, "is_error": True}
     out = synthesize_l_match(net, freq_hz=freq_hz, z0_ohm=z0_ohm, port=port)
-    out["is_error"] = not bool(out.get("feasible", False))
+    ok = bool(out.get("feasible", False))
+    out["exit_code"] = 0 if ok else 1
+    out["is_error"] = not ok
     return out
 
 
@@ -316,23 +383,27 @@ def rf_audit_si_pi_channel(
     optimize_eq: bool = False,
     fext_paths: list[str] | None = None,
     next_paths: list[str] | None = None,
+    diff_pairs: list[tuple[int, int]] | None = None,
 ) -> dict[str, Any]:
     """Read-only SI/PI channel signoff (.sNp/.subckt: COM + ERL + EQ + FEXT/NEXT)."""
     from rfauto_contract.checks.si_pi_channel import SiPiChannelSpec, evaluate_si_pi_channel
 
     try:
-        spec = SiPiChannelSpec(
-            bit_rate_gbps=bit_rate_gbps,
-            modulation=modulation,
-            v_swing_v=v_swing_v,
-            ctle_boost_db=ctle_boost_db,
-            dfe_taps=dfe_taps,
-            min_eye_height_mv=min_eye_height_mv,
-            min_eye_width_ui=min_eye_width_ui,
-            min_com_db=min_com_db,
-            min_erl_db=min_erl_db,
-            optimize_eq=optimize_eq,
-        )
+        spec_kw: dict[str, Any] = {
+            "bit_rate_gbps": bit_rate_gbps,
+            "modulation": modulation,
+            "v_swing_v": v_swing_v,
+            "ctle_boost_db": ctle_boost_db,
+            "dfe_taps": dfe_taps,
+            "min_eye_height_mv": min_eye_height_mv,
+            "min_eye_width_ui": min_eye_width_ui,
+            "min_com_db": min_com_db,
+            "min_erl_db": min_erl_db,
+            "optimize_eq": optimize_eq,
+        }
+        if diff_pairs is not None:
+            spec_kw["diff_pairs"] = diff_pairs
+        spec = SiPiChannelSpec(**spec_kw)
         # evaluate_si_pi_channel handles both Touchstone (.sNp) and SPICE .subckt natively.
         res = evaluate_si_pi_channel(
             touchstone_path,
@@ -523,6 +594,8 @@ def rf_analyze_stability(
     *,
     band_hz: tuple[float, float] | None = None,
     require_unconditional: bool = False,
+    differential_pairs: list[tuple[int, int]] | None = None,
+    z_ref_ohm: float = 50.0,
 ) -> dict[str, Any]:
     """Compute 2-port stability (K/B1/mu1/mu2/circles/MAG/MSG) or N-port passivity check."""
     from rfauto_contract.bounds.stability_circles import compute_stability_analysis
@@ -533,6 +606,8 @@ def rf_analyze_stability(
             net,
             band_hz=band_hz,
             require_unconditional=require_unconditional,
+            differential_pairs=differential_pairs,
+            z_ref=z_ref_ohm,
         )
     except (TouchstoneLoadError, ValueError, FileNotFoundError) as exc:
         return {"error": str(exc), "exit_code": 3, "is_error": True}
@@ -710,8 +785,237 @@ def rf_audit_cam_signoff(
     return out
 
 
+def rf_analyze_tdr(
+    touchstone_path: str,
+    *,
+    port: int = 1,
+    z_ref_ohm: float | None = None,
+    eps_eff: float | None = None,
+    method: Literal["auto", "hermitian_irfft", "causal_windowed_tdr"] = "auto",
+) -> dict[str, Any]:
+    """Compute TDR impedance profile and millimeter-precision discontinuity localization."""
+    from rfauto_contract.checks.time_domain import check_tdr_profile
+
+    try:
+        net = load_touchstone(touchstone_path)
+        res = check_tdr_profile(
+            net,
+            port=port,
+            z_ref=z_ref_ohm,
+            method=method,
+            eps_eff=eps_eff,
+        )
+    except (TouchstoneLoadError, ValueError, FileNotFoundError) as exc:
+        return {"error": str(exc), "exit_code": 3, "is_error": True}
+    out = res.model_dump(mode="json")
+    ec = (
+        2
+        if res.status == CheckStatus.FAIL and res.tier.value == "HARD_VIOLATION"
+        else (1 if res.status == CheckStatus.FAIL else 0)
+    )
+    out["exit_code"] = ec
+    out["is_error"] = ec != 0
+    json.dumps(out, allow_nan=False)
+    return out
+
+
+def rf_audit_vna_12term(
+    error_terms: dict[str, Any],
+    *,
+    freqs_hz: list[float] | None = None,
+    max_directivity_db: float = -30.0,
+    max_isolation_db: float = -50.0,
+    max_tracking_ripple_db: float = 1.5,
+    trl_line_phase_deg: list[float] | None = None,
+    trl_singularity_margin_deg: float = 20.0,
+) -> dict[str, Any]:
+    """Audit TRL / SOLT / ECal 12-term VNA error box coefficients (read-only)."""
+    from rfauto_contract.checks.fixture_forensics import check_vna_12term_error_box
+
+    try:
+        f_arr = np.asarray(freqs_hz, dtype=np.float64) if freqs_hz is not None else None
+        res = check_vna_12term_error_box(
+            error_terms,
+            freqs_hz=f_arr,
+            max_directivity_db=max_directivity_db,
+            max_isolation_db=max_isolation_db,
+            max_tracking_ripple_db=max_tracking_ripple_db,
+            trl_line_phase_deg=trl_line_phase_deg,
+            trl_singularity_margin_deg=trl_singularity_margin_deg,
+        )
+    except (TypeError, ValueError) as exc:
+        return {"error": str(exc), "exit_code": 3, "is_error": True}
+    out = res.model_dump(mode="json")
+    ec = (
+        2
+        if res.status == CheckStatus.FAIL and res.tier.value == "HARD_VIOLATION"
+        else (1 if res.status == CheckStatus.FAIL else 0)
+    )
+    out["exit_code"] = ec
+    out["is_error"] = ec != 0
+    json.dumps(out, allow_nan=False)
+    return out
+
+
+def rf_audit_trl_kit(
+    thru_path: str,
+    reflect_path: str,
+    line_path: str,
+    *,
+    singularity_margin_deg: float = 20.0,
+    z_ref_ohm: float = 50.0,
+) -> dict[str, Any]:
+    """Audit a 3-standard TRL calibration kit (Thru, Reflect, Line) read-only."""
+    from rfauto_contract.checks.fixture_forensics import check_trl_kit
+
+    try:
+        thru_net = load_touchstone(thru_path)
+        refl_net = load_touchstone(reflect_path)
+        line_net = load_touchstone(line_path)
+        res = check_trl_kit(
+            thru_net,
+            refl_net,
+            line_net,
+            singularity_margin_deg=singularity_margin_deg,
+            z_ref_ohm=z_ref_ohm,
+        )
+    except (TouchstoneLoadError, ValueError, FileNotFoundError) as exc:
+        return {"error": str(exc), "exit_code": 3, "is_error": True}
+    out = res.model_dump(mode="json")
+    ec = (
+        2
+        if res.status == CheckStatus.FAIL and res.tier.value == "HARD_VIOLATION"
+        else (1 if res.status == CheckStatus.FAIL else 0)
+    )
+    out["exit_code"] = ec
+    out["is_error"] = ec != 0
+    json.dumps(out, allow_nan=False)
+    return out
+
+
+def rf_audit_array_scan(
+    touchstone_path: str,
+    element_positions_m: list[list[float]],
+    *,
+    scan_angles_deg: list[tuple[float, float]] | None = None,
+    theta_max_deg: float = 60.0,
+    theta_step_deg: float = 15.0,
+    phi_deg: list[float] | None = None,
+    blindness_gamma: float = 0.90,
+    active_gamma_limit: float | None = None,
+    z_ref_ohm: float = 50.0,
+    weights: list[float | complex] | None = None,
+) -> dict[str, Any]:
+    """Compute phased-array Active Reflection Coefficient (ARC), TARC & scan-blindness check."""
+    import math
+
+    from rfauto_contract.bounds.mimo_tarc_ecc import compute_phased_array_active_scan
+
+    try:
+        net = load_touchstone(touchstone_path)
+        if scan_angles_deg is None:
+            phis = phi_deg if phi_deg is not None else [0.0, 90.0]
+            n_steps = int(math.floor((theta_max_deg + 1e-9) / theta_step_deg)) + 1
+            thetas = [round(i * theta_step_deg, 6) for i in range(n_steps)]
+            angles = [(th, ph) for ph in phis for th in thetas]
+        else:
+            angles = scan_angles_deg
+        out: dict[str, Any] = compute_phased_array_active_scan(
+            net,
+            element_positions_m=element_positions_m,
+            scan_angles_deg=angles,
+            blindness_gamma=blindness_gamma,
+            active_gamma_limit=active_gamma_limit,
+            z_ref_ohm=z_ref_ohm,
+            weights=weights,
+        )
+    except (TouchstoneLoadError, ValueError, FileNotFoundError) as exc:
+        return {"error": str(exc), "exit_code": 3, "is_error": True}
+    out["is_error"] = int(out["exit_code"]) != 0
+    json.dumps(out, allow_nan=False)
+    return out
+
+
+def rf_audit_ndf_stability(
+    freqs_hz: list[float],
+    *,
+    return_ratios: Any = None,
+    loop_matrices: Any = None,
+    ndf: Any = None,
+    min_ndf_dist: float = 0.25,
+    min_gain_margin_db: float | None = None,
+    min_phase_margin_deg: float | None = None,
+    max_phase_step_deg: float = 120.0,
+    strict_asymptote: bool = False,
+) -> dict[str, Any]:
+    """Audit internal multi-stage loop stability via NDF / Cauchy winding (read-only)."""
+    from rfauto_contract.bounds.stability_circles import compute_ndf_loop_stability
+
+    def _to_complex_array(raw: Any) -> Any:
+        if isinstance(raw, dict) and "re" in raw and "im" in raw:
+            return complex(float(raw["re"]), float(raw["im"]))
+        if isinstance(raw, list):
+            if len(raw) == 2 and all(isinstance(x, (int, float)) for x in raw):
+                return complex(float(raw[0]), float(raw[1]))
+            return np.asarray([_to_complex_array(x) for x in raw], dtype=np.complex128)
+        return complex(float(raw), 0.0)
+
+    try:
+        kw: dict[str, Any] = {
+            "min_ndf_dist": min_ndf_dist,
+            "min_gain_margin_db": min_gain_margin_db,
+            "min_phase_margin_deg": min_phase_margin_deg,
+            "max_phase_step_deg": max_phase_step_deg,
+            "strict_asymptote": strict_asymptote,
+        }
+        if return_ratios is not None:
+            kw["return_ratios"] = _to_complex_array(return_ratios)
+        if loop_matrices is not None:
+            kw["loop_matrices"] = _to_complex_array(loop_matrices)
+        if ndf is not None:
+            kw["ndf"] = _to_complex_array(ndf)
+        out = compute_ndf_loop_stability(freqs_hz, **kw)
+    except (ValueError, TypeError, KeyError) as exc:
+        return {"error": str(exc), "exit_code": 3, "is_error": True}
+    out["is_error"] = int(out["exit_code"]) != 0
+    json.dumps(out, allow_nan=False)
+    return out
+
+
+def rf_audit_large_signal(
+    data_path: str,
+    *,
+    small_signal_s2p: str | None = None,
+    z0_ohm: float = 50.0,
+    rth_k_per_w: float | None = None,
+    t_amb_c: float = 25.0,
+    tj_max_c: float | None = None,
+    energy_tol_w: float = 1e-4,
+    small_signal_tol: float = 0.05,
+) -> dict[str, Any]:
+    """Audit raw X-parameter (.xnp) or Load-Pull (.lp/.csv/.tsv/.json) datasets read-only."""
+    from rfauto_contract.checks.large_signal_forensics import audit_large_signal_file
+
+    try:
+        out = audit_large_signal_file(
+            data_path,
+            small_signal_s2p=small_signal_s2p,
+            z0_ohm=z0_ohm,
+            rth_k_per_w=rth_k_per_w,
+            t_amb_c=t_amb_c,
+            tj_max_c=tj_max_c,
+            energy_tol_w=energy_tol_w,
+            small_signal_tol=small_signal_tol,
+        )
+    except (TouchstoneLoadError, OSError, ValueError, json.JSONDecodeError) as exc:
+        return {"error": str(exc), "exit_code": 3, "is_error": True}
+    out["is_error"] = int(out["exit_code"]) != 0
+    json.dumps(out, allow_nan=False)
+    return out
+
+
 def create_mcp_server() -> Any:
-    """Instantiate FastMCP server: 18 read-only tools + rf_inject_fault + 2 catalog resources."""
+    """Instantiate FastMCP server: 24 read-only tools + rf_inject_fault + 2 catalog resources."""
     try:
         from mcp.server.fastmcp import FastMCP
     except ImportError as exc:
@@ -719,7 +1023,7 @@ def create_mcp_server() -> Any:
             "Optional MCP dependency is not installed. "
             'Install it with: pip install -e ".[mcp]" '
             "(or from GitHub Release / "
-            "git+https://github.com/geer1895/rfauto-contract.git@v1.6.0#egg=rfauto-contract[mcp])"
+            "git+https://github.com/geer1895/rfauto-contract.git@v1.7.0#egg=rfauto-contract[mcp])"
         ) from exc
 
     server = FastMCP("rfauto-contract")
@@ -742,6 +1046,12 @@ def create_mcp_server() -> Any:
     server.tool()(rf_audit_filter)
     server.tool()(rf_plan_spurious)
     server.tool()(rf_audit_cam_signoff)
+    server.tool()(rf_analyze_tdr)
+    server.tool()(rf_audit_vna_12term)
+    server.tool()(rf_audit_trl_kit)
+    server.tool()(rf_audit_array_scan)
+    server.tool()(rf_audit_ndf_stability)
+    server.tool()(rf_audit_large_signal)
     server.resource("rfauto-contract://catalog/bounds")(rf_resource_bounds_catalog)
     server.resource("rfauto-contract://catalog/metrics")(rf_resource_metrics_catalog)
     return server

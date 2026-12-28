@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="data:,">
   <title>rfauto · Contract — 射频物理契约检验台</title>
-  <link rel="stylesheet" href="/static/tokens.css?v=1.6.0">
-  <link rel="stylesheet" href="/static/components.css?v=1.6.0">
-  <link rel="stylesheet" href="/static/layout.css?v=1.6.0">
+  <link rel="stylesheet" href="/static/tokens.css?v=1.7.0">
+  <link rel="stylesheet" href="/static/components.css?v=1.7.0">
+  <link rel="stylesheet" href="/static/layout.css?v=1.7.0">
 </head>
 <body class="rf-root" data-ws="home">
   <a class="rf-skip-link" href="#main-content" data-i18n="skip_main">跳至主内容</a>
@@ -159,7 +159,7 @@
         </section>
       </section>
 
-      <!-- ══ 1. INSPECT (rfauto /next/ Study View · v1.6.0 Studio) ══ -->
+      <!-- ══ 1. INSPECT (rfauto /next/ Study View · v1.7.0 Studio) ══ -->
       <section class="nx-view" id="view-inspect" hidden>
         <div class="nx-region-head">
           <div>
@@ -470,57 +470,54 @@
           </div>
         </section>
 
-        <!-- Certified Feasibility Polytope Panel (Loop Bench v4.0) -->
-        <section class="rf-card" id="polytopePanel" style="margin-top:16px">
+        <!-- 4-Axis Independent Pre-Flight Feasibility & Relaxation Panel -->
+        <section class="rf-card" id="feasibilityPanel" style="margin-top:16px">
           <header class="rf-card__head">
             <div>
               <h2 class="rf-card__title">
-                <span data-i18n="poly_title">可行域多胞体与 Chebyshev 球</span>
-                <span class="rf-tip" data-i18n-title="tip_polytope">?</span>
+                <span data-i18n="feas_title">四轴独立可行性预审与放宽建议</span>
+                <span class="rf-tip" data-i18n-title="tip_feasibility">?</span>
               </h2>
-              <p class="rf-card__sub" style="margin:4px 0 0" data-i18n="poly_desc">联合 40 条 SymPy 物理极限构建保守半空间，求解最大内接球并复核零误报。</p>
+              <p class="rf-card__sub" style="margin:4px 0 0" data-i18n="feas_desc">独立评估 Bode-Fano、Chu-Harrington、Cohn 损耗与 Friis 噪声底 4 条解析极限，并给出最小放宽提示。</p>
             </div>
             <div class="nx-row">
-              <button type="button" class="rf-btn rf-btn--sm" id="polyDemoBtn" data-i18n="poly_demo_btn">载入 3.5 GHz 窄带示例</button>
-              <button type="button" class="rf-btn rf-btn--sm rf-btn--primary" id="polyRunBtn" data-i18n="poly_run_btn">求解多胞体</button>
+              <button type="button" class="rf-btn rf-btn--sm" id="feasDemoBtn" data-i18n="feas_demo_btn">载入 3.5 GHz 窄带示例</button>
+              <button type="button" class="rf-btn rf-btn--sm rf-btn--primary" id="feasRunBtn" data-i18n="feas_run_btn">评估四轴极限</button>
             </div>
           </header>
           <div class="nx-row" style="gap:10px;flex-wrap:wrap;margin-bottom:12px">
             <div class="rf-field" style="width:120px">
-              <label class="rf-field__label" data-i18n="poly_lbl_fghz">中心频率 (GHz)</label>
-              <input id="polyFghz" class="rf-input rf-num" type="number" step="any" value="3.5">
+              <label class="rf-field__label" data-i18n="feas_lbl_fghz">中心频率 (GHz)</label>
+              <input id="feasFghz" class="rf-input rf-num" type="number" step="any" value="3.5">
             </div>
             <div class="rf-field" style="width:120px">
-              <label class="rf-field__label" data-i18n="poly_lbl_fbw">相对带宽 FBW</label>
-              <input id="polyFbw" class="rf-input rf-num" type="number" step="any" value="0.06">
+              <label class="rf-field__label" data-i18n="feas_lbl_fbw">相对带宽 FBW</label>
+              <input id="feasFbw" class="rf-input rf-num" type="number" step="any" value="0.06">
             </div>
             <div class="rf-field" style="width:110px">
-              <label class="rf-field__label" data-i18n="poly_lbl_er">介电常数 εr</label>
-              <input id="polyEr" class="rf-input rf-num" type="number" step="any" value="3.55">
+              <label class="rf-field__label" data-i18n="feas_lbl_er">介电常数 εr</label>
+              <input id="feasEr" class="rf-input rf-num" type="number" step="any" value="3.55">
             </div>
             <div class="rf-field" style="width:125px">
-              <label class="rf-field__label" data-i18n="poly_lbl_loss">插损预算 (dB)</label>
-              <input id="polyLoss" class="rf-input rf-num" type="number" step="any" value="2.0">
-            </div>
-            <div class="rf-seg" id="polySliceSeg" style="margin-top:16px">
-              <button type="button" class="rf-seg__btn" data-pslice="fbw_vs_rl" aria-pressed="true">FBW-RL</button>
-              <button type="button" class="rf-seg__btn" data-pslice="fbw_vs_il" aria-pressed="false">FBW-IL</button>
-              <button type="button" class="rf-seg__btn" data-pslice="ka_vs_fbw" aria-pressed="false">ka-FBW</button>
+              <label class="rf-field__label" data-i18n="feas_lbl_loss">插损预算 (dB)</label>
+              <input id="feasLoss" class="rf-input rf-num" type="number" step="any" value="2.0">
             </div>
           </div>
           <div class="rf-kpi-strip" style="margin-bottom:12px">
-            <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="poly_kpi_r">最大内接球半径</span><span class="rf-metric__val rf-metric__val--copper" id="pkRadius">—</span></div>
-            <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="poly_kpi_hs">保守半空间数</span><span class="rf-metric__val" id="pkHs">—</span></div>
-            <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="poly_kpi_bv">40 规则复核</span><span class="rf-metric__val" id="pkBv">—</span></div>
-            <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="poly_kpi_fp">误报数</span><span class="rf-metric__val rf-metric__val--ok" id="pkFp">—</span></div>
+            <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="feas_kpi_status">综合判定</span><span class="rf-metric__val" id="fkStatus">—</span></div>
+            <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="feas_kpi_bf">Bode-Fano RL 上限</span><span class="rf-metric__val rf-metric__val--copper" id="fkBf">—</span></div>
+            <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="feas_kpi_chu">Chu 最小 ka</span><span class="rf-metric__val" id="fkChu">—</span></div>
+            <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="feas_kpi_cohn">Cohn 3阶 IL</span><span class="rf-metric__val" id="fkCohn">—</span></div>
           </div>
-          <div id="polyEmpty" class="rf-empty--inline">
+          <div id="feasEmpty" class="rf-empty--inline">
             <span class="rf-empty__ico" aria-hidden="true"></span>
-            <span data-i18n="poly_empty">点击「载入 3.5 GHz 窄带示例」或调整参数求解 2D 切片与先验参考点叠加。</span>
+            <span data-i18n="feas_empty">点击「载入 3.5 GHz 窄带示例」或调整参数查看 4 轴评分、放宽建议与先验参考点。</span>
           </div>
-          <div id="polyContent" class="nx-stack" hidden>
-            <div id="polyVerdict"></div>
-            <div class="rf-plot-host" id="polyPlotHost"></div>
+          <div id="feasContent" class="nx-stack" hidden>
+            <div id="feasVerdict"></div>
+            <div class="rf-plot-host" id="feasPlotHost"></div>
+            <div id="feasRelaxHost"></div>
+            <div class="rf-table-wrap" id="feasPriorHost"></div>
           </div>
         </section>
       </section>
@@ -885,7 +882,7 @@
   <footer class="nx-foot">
     <span class="nx-foot__brand" data-i18n="foot_brand">rfauto · Contract</span>
     <span>·</span>
-    <span id="footVer" data-i18n="foot_ver">v1.6.0 · Bench Dark / Lab Paper</span>
+    <span id="footVer" data-i18n="foot_ver">v1.7.0 · Bench Dark / Lab Paper</span>
     <span class="nx-foot__note" data-i18n="foot_note">零求解器耦合 · 零外网依赖 · 只读安全 · Ctrl+K 搜索</span>
   </footer>
 
@@ -945,6 +942,6 @@
   </div>
 
   <div class="nx-toast" id="toast" role="status" aria-live="polite"></div>
-  <script type="module" src="/static/app.js?v=1.6.0"></script>
+  <script type="module" src="/static/app.js?v=1.7.0"></script>
 </body>
 </html>

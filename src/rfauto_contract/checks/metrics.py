@@ -386,6 +386,10 @@ def _m_icr_db(
     return np.asarray(thru_db - xtalk_db, dtype=np.float64), parse_db(rule.limit), "dB"
 
 
+def _wrap_to_180_deg(angle_deg: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    return np.asarray(((angle_deg + 180.0) % 360.0) - 180.0, dtype=np.float64)
+
+
 def _m_phase_balance_deg(
     net: NetworkData,
     rule: SpecRuleConfig,
@@ -396,11 +400,28 @@ def _m_phase_balance_deg(
         raise ValueError("phase_balance_deg requires at least a 3-port network.")
     sub_s = net.s[mask]
     p_in = (rule.port_in - 1) if rule.port_in is not None else 0
-    out1, out2 = (1, 2) if p_in == 0 else (0, 2 if p_in == 1 else 1)
+    if p_in < 0 or p_in >= net.n_ports:
+        raise ValueError(f"port_in={rule.port_in} out of range [1, {net.n_ports}]")
+    default_outs = [k for k in range(net.n_ports) if k != p_in]
+    if rule.port_out is not None and rule.port_out_2 is not None:
+        out1, out2 = rule.port_out - 1, rule.port_out_2 - 1
+    elif rule.port_out is not None:
+        out1 = rule.port_out - 1
+        out2 = next(k for k in default_outs if k != out1)
+    else:
+        out1, out2 = default_outs[0], default_outs[1]
+    for p_idx in (out1, out2):
+        if p_idx < 0 or p_idx >= net.n_ports:
+            raise ValueError(f"Output port index {p_idx + 1} out of range [1, {net.n_ports}]")
+    nominal_deg = (
+        float(rule.nominal_phase_diff_deg) if rule.nominal_phase_diff_deg is not None else 0.0
+    )
     denom = np.where(np.abs(sub_s[:, out2, p_in]) > 1e-15, sub_s[:, out2, p_in], np.nan)
-    diff = np.angle(sub_s[:, out1, p_in] / denom)
+    diff_deg = np.degrees(np.angle(sub_s[:, out1, p_in] / denom))
+    # Signed wrapped deviation from nominal (0 deg Wilkinson, 90 deg hybrid, 180 deg balun).
+    err_deg = np.abs(_wrap_to_180_deg(diff_deg - nominal_deg))
     return (
-        np.asarray(np.abs(np.degrees(diff)), dtype=np.float64),
+        np.asarray(err_deg, dtype=np.float64),
         parse_angle_deg(rule.limit),
         "deg",
     )

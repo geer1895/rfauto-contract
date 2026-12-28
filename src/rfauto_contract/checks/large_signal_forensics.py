@@ -446,6 +446,15 @@ def _parse_complex_pair(obj: Any) -> complex:
             return complex(mag * math.cos(ang), mag * math.sin(ang))
     if isinstance(obj, (list, tuple)) and len(obj) == 2:
         return complex(_parse_float(obj[0], "complex[0]"), _parse_float(obj[1], "complex[1]"))
+    if isinstance(obj, str):
+        parts = [p for p in obj.replace(",", " ").split() if p]
+        if len(parts) == 2:
+            return complex(
+                _parse_float(parts[0], "complex[0]"),
+                _parse_float(parts[1], "complex[1]"),
+            )
+        if len(parts) == 1:
+            return complex(_parse_float(parts[0], "complex[0]"), 0.0)
     if isinstance(obj, (int, float)):
         return complex(float(obj), 0.0)
     raise ValueError(f"Unsupported complex representation: {obj!r}")
@@ -1190,6 +1199,9 @@ def _audit_xnp(
     hard_violations: list[str] = []
     tier2_failures: list[str] = []
     max_pdiss_w: float | None = None
+    harmonic_orders: set[int] = set()
+    harmonic_term_count = 0
+    harmonic_energy_sum = 0.0
 
     for idx, pt in enumerate(points):
         f_hz = float(pt["freq_hz"])
@@ -1204,6 +1216,59 @@ def _audit_xnp(
             xt = np.asarray(pt["x_t"], dtype=np.complex128)
             if not np.all(np.isfinite(xt)):
                 hard_violations.append(f"point[{idx}]: non-finite X^(T) matrix")
+        # Audit parsed 4-index higher-order X-parameters and XF terms.
+        for field_name in ("x_s_harmonics", "x_t_harmonics"):
+            hmap = pt.get(field_name)
+            if isinstance(hmap, dict):
+                for hkey, hval in hmap.items():
+                    cv = complex(hval)
+                    harmonic_term_count += 1
+                    if not (math.isfinite(cv.real) and math.isfinite(cv.imag)):
+                        hard_violations.append(
+                            f"point[{idx}]: non-finite {field_name}[{hkey}]"
+                        )
+                    else:
+                        harmonic_energy_sum += abs(cv) ** 2
+                    key_parts = str(hkey).split(",")
+                    if len(key_parts) == 4:
+                        for ord_tok in (key_parts[1], key_parts[3]):
+                            if ord_tok.isdigit():
+                                harmonic_orders.add(int(ord_tok))
+        xf_map = pt.get("x_f")
+        if isinstance(xf_map, dict):
+            for xfk, xfv in xf_map.items():
+                cv = complex(xfv)
+                harmonic_term_count += 1
+                if not (math.isfinite(cv.real) and math.isfinite(cv.imag)):
+                    hard_violations.append(f"point[{idx}]: non-finite x_f[{xfk}]")
+                else:
+                    harmonic_energy_sum += abs(cv) ** 2
+                xf_parts = str(xfk).split(",")
+                if len(xf_parts) == 2 and xf_parts[1].isdigit():
+                    harmonic_orders.add(int(xf_parts[1]))
+        h_rows = pt.get("higher_harmonic_rows")
+        if isinstance(h_rows, dict):
+            for h_ord, rows_list in h_rows.items():
+                if isinstance(h_ord, int):
+                    harmonic_orders.add(h_ord)
+                for h_row in rows_list or []:
+                    h_xs = np.asarray(h_row["x_s"], dtype=np.complex128)
+                    harmonic_term_count += int(h_xs.size)
+                    if not np.all(np.isfinite(h_xs)):
+                        hard_violations.append(
+                            f"point[{idx}]: non-finite higher_harmonic_rows[h={h_ord}].x_s"
+                        )
+                    else:
+                        harmonic_energy_sum += float(np.sum(np.abs(h_xs) ** 2))
+                    if h_row.get("x_t") is not None:
+                        h_xt = np.asarray(h_row["x_t"], dtype=np.complex128)
+                        harmonic_term_count += int(h_xt.size)
+                        if not np.all(np.isfinite(h_xt)):
+                            hard_violations.append(
+                                f"point[{idx}]: non-finite higher_harmonic_rows[h={h_ord}].x_t"
+                            )
+                        else:
+                            harmonic_energy_sum += float(np.sum(np.abs(h_xt) ** 2))
         _check_power_point(pt, idx, energy_tol_w, hard_violations)
         pdiss = pt.get("pdiss_w")
         if pdiss is None and pt.get("pdc_w") is not None and pt.get("pout_dbm") is not None:
@@ -1364,6 +1429,11 @@ def _audit_xnp(
         "hard_violations": hard_violations,
         "tier2_failures": tier2_failures,
         "small_signal_note": small_signal_note,
+        "harmonic_summary": {
+            "orders": sorted(harmonic_orders),
+            "term_count": harmonic_term_count,
+            "total_energy": round(harmonic_energy_sum, 8),
+        },
         "passivity_enforced_silently": False,
     }
 

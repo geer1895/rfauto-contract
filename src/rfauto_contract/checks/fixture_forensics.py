@@ -650,9 +650,12 @@ def _check_fixture_2x_thru_diff_4p(
         )
     ren = renormalize_network(net, z_ref=z_ref_ohm)
     s_mm = compute_mixed_mode_s(ren.s, differential_pairs)
-    z0_2p = np.full(2, complex(z_ref_ohm, 0.0), dtype=np.complex128)
-    dd_net = NetworkData(freq_hz=ren.freq_hz, s=s_mm[:, :2, :2], z0=z0_2p, name="dd_2x_thru")
-    cc_net = NetworkData(freq_hz=ren.freq_hz, s=s_mm[:, 2:, 2:], z0=z0_2p, name="cc_2x_thru")
+    z_dd_ohm = 2.0 * z_ref_ohm
+    z_cc_ohm = 0.5 * z_ref_ohm
+    z0_dd = np.full(2, complex(z_dd_ohm, 0.0), dtype=np.complex128)
+    z0_cc = np.full(2, complex(z_cc_ohm, 0.0), dtype=np.complex128)
+    dd_net = NetworkData(freq_hz=ren.freq_hz, s=s_mm[:, :2, :2], z0=z0_dd, name="dd_2x_thru")
+    cc_net = NetworkData(freq_hz=ren.freq_hz, s=s_mm[:, 2:, 2:], z0=z0_cc, name="cc_2x_thru")
     r_dd = check_fixture_2x_thru(
         dd_net,
         passivity_tol=passivity_tol,
@@ -663,7 +666,7 @@ def _check_fixture_2x_thru_diff_4p(
         max_abs_rho=max_abs_rho,
         z_min_ohm=z_min_ohm,
         z_max_ohm=z_max_ohm,
-        z_ref_ohm=z_ref_ohm,
+        z_ref_ohm=z_dd_ohm,
         eps_eff=eps_eff,
     )
     r_cc = check_fixture_2x_thru(
@@ -676,7 +679,7 @@ def _check_fixture_2x_thru_diff_4p(
         max_abs_rho=max_abs_rho,
         z_min_ohm=z_min_ohm,
         z_max_ohm=z_max_ohm,
-        z_ref_ohm=z_ref_ohm,
+        z_ref_ohm=z_cc_ohm,
         eps_eff=eps_eff,
     )
     scd21_db = 20.0 * np.log10(np.maximum(np.abs(s_mm[:, 3, 0]), 1e-15))

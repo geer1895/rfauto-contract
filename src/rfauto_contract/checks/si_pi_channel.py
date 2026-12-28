@@ -885,6 +885,8 @@ def optimize_channel_equalizer(
     *,
     freqs_hz: npt.NDArray[np.float64] | None = None,
     xtalk_rms_mv: float = 0.0,
+    fext_aggressors: Sequence[NetworkData | str | Path] | None = None,
+    next_aggressors: Sequence[NetworkData | str | Path] | None = None,
 ) -> dict[str, Any]:
     """Deterministic joint CTLE + 3-tap Tx-FFE + clamped Rx-DFE equalizer optimizer."""
     cfg = spec if spec is not None else SiPiChannelSpec()
@@ -935,6 +937,7 @@ def optimize_channel_equalizer(
         ffe: tuple[float, float, float],
         n_dfe: int,
         boost_db: float,
+        eff_xtalk_mv: float,
     ) -> tuple[float, float, list[float]]:
         p_eq = _apply_3tap_ffe(base_p, ffe, spu)
         pk = int(np.argmax(np.abs(p_eq[: n_fft // 2])))
@@ -966,12 +969,35 @@ def optimize_channel_equalizer(
             ctle_boost_db=boost_db,
             f_nyq_hz=f_nyq_hz,
             eff_noise_mv=cfg.noise_rms_mv,
-            xtalk_rms_mv=xtalk_rms_mv,
+            xtalk_rms_mv=eff_xtalk_mv,
             erl_db=erl_db,
             der0=cfg.der0,
         )
-        pda_eye = max(0.0, 2.0 * (a_s - isi_worst - xtalk_rms_mv))
+        pda_eye = max(0.0, 2.0 * (a_s - isi_worst - eff_xtalk_mv))
         return com_val, pda_eye, dfe_used
+
+    has_aggressors = bool(fext_aggressors or next_aggressors)
+    raw_nyq_mag_db = float(
+        20.0 * math.log10(max(float(np.interp(f_nyq_hz, net.freq_hz, np.abs(h_raw))), 1e-12))
+    )
+
+    def _xtalk_for_boost(boost_db: float) -> float:
+        if not has_aggressors:
+            return xtalk_rms_mv
+        xt = evaluate_multi_aggressor_crosstalk(
+            fext_aggressors,
+            next_aggressors,
+            freq_hz=freqs_hz,
+            bit_rate_gbps=cfg.bit_rate_gbps,
+            modulation=cfg.modulation,
+            v_swing_v=cfg.v_swing_v,
+            rise_time_ps=cfg.rise_time_ps,
+            ctle_boost_db=boost_db,
+            thru_nyq_mag_db=raw_nyq_mag_db,
+            differential=cfg.differential,
+            diff_pairs=cfg.diff_pairs,
+        )
+        return float(xt["icn_total_mv"])
 
     ctle_grid = cfg.ctle_grid_db or [0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0]
     pre1_grid = cfg.ffe_pre1_grid or [-0.15, -0.10, -0.05, 0.0]
@@ -979,7 +1005,9 @@ def optimize_channel_equalizer(
     n_dfe_opt = cfg.dfe_taps if cfg.dfe_taps > 0 else 0
 
     base0 = _base_pulse(0.0)
-    com_no_eq, eye_no_eq, _ = _score_candidate(base0, (0.0, 1.0, 0.0), 0, 0.0)
+    com_no_eq, eye_no_eq, _ = _score_candidate(
+        base0, (0.0, 1.0, 0.0), 0, 0.0, _xtalk_for_boost(0.0)
+    )
 
     best_key = (-1e12, -1e12)
     best_boost = 0.0
@@ -988,13 +1016,14 @@ def optimize_channel_equalizer(
     n_eval = 0
     for b_db in ctle_grid:
         bp = _base_pulse(float(b_db))
+        xt_b = _xtalk_for_boost(float(b_db))
         for pre1 in pre1_grid:
             for post1 in post1_grid:
                 c_main = 1.0 - abs(float(pre1)) - abs(float(post1))
                 if c_main <= 0.05:
                     continue
                 ffe = (float(pre1), c_main, float(post1))
-                com_v, eye_v, dfe_u = _score_candidate(bp, ffe, n_dfe_opt, float(b_db))
+                com_v, eye_v, dfe_u = _score_candidate(bp, ffe, n_dfe_opt, float(b_db), xt_b)
                 n_eval += 1
                 key = (com_v, eye_v)
                 if key > best_key:
@@ -1167,7 +1196,12 @@ def evaluate_si_pi_channel(
     eq_opt_info: dict[str, Any] | None = None
     if cfg.optimize_eq:
         eq_opt_info = optimize_channel_equalizer(
-            net, cfg, freqs_hz=freqs_hz, xtalk_rms_mv=xtalk_rms_mv
+            net,
+            cfg,
+            freqs_hz=freqs_hz,
+            xtalk_rms_mv=xtalk_rms_mv,
+            fext_aggressors=fext_aggressors,
+            next_aggressors=next_aggressors,
         )
         ffe_taps = list(eq_opt_info["optimal_ffe_taps"])
 

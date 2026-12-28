@@ -143,13 +143,13 @@ Reuse `.github/actions/rfauto-contract-gate/action.yml` in your workflow to run 
 pytest --rf-contract path/to/rf-contract.yaml
 ```
 
-### Optional Read-Only MCP Server (19 Atomic Tools)
+### Optional MCP Server (25 Atomic Tools: 24 Read-Only + 1 Fixture Writer)
 ```bash
 pip install -e ".[mcp]"
 # Or from GitHub tag (never PyPI):
-# pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.4.1"
+# pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.7.0"
 ```
-Exposes 19 strictly read-only MCP tools (including `rf_check_bounds`, `rf_check_contract`, `rf_audit_sparam`, `rf_diff_sparams`, `rf_calc_link_budget`, `rf_audit_fixture`, `rf_inject_fault`, `rf_analyze_stability`, `rf_verify_batch`, `rf_audit_filter`, `rf_plan_spurious`, and `rf_audit_cam_signoff`) plus 2 catalog resources (`rfauto-contract://catalog/bounds`, `rfauto-contract://catalog/metrics`).
+Exposes 24 strictly read-only MCP tools plus 1 fixture-writing tool (`rf_inject_fault`): `rf_check_bounds`, `rf_check_contract`, `rf_audit_sparam`, `rf_diff_sparams`, `rf_calc_link_budget`, `rf_check_feasibility`, `rf_inspect_rfpack`, `rf_batch_diagnose`, `rf_check_corners`, `rf_synthesize_l_match`, `rf_audit_si_pi_channel`, `rf_audit_pdn_signoff`, `rf_audit_fixture`, `rf_inject_fault`, `rf_analyze_stability`, `rf_verify_batch`, `rf_audit_filter`, `rf_plan_spurious`, `rf_audit_cam_signoff`, `rf_analyze_tdr`, `rf_audit_vna_12term`, `rf_audit_trl_kit`, `rf_audit_array_scan`, `rf_audit_ndf_stability`, and `rf_audit_large_signal`, plus 2 catalog resources (`rfauto-contract://catalog/bounds`, `rfauto-contract://catalog/metrics`).
 
 ### Zero-Coupling `rfauto` Host Plugin
 Installing `rfauto-contract` in the same Python environment as `rfauto` automatically registers three pre-instantiated `entry_points`:

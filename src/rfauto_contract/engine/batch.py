@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -10,8 +11,14 @@ from typing import Any
 from rfauto_contract.engine.cache import ResultCache, hash_file_sha256
 from rfauto_contract.io.touchstone import TouchstoneLoadError
 
-_EXTS = {".s1p", ".s2p", ".s3p", ".s4p", ".s5p", ".s6p", ".s8p", ".s12p", ".s16p", ".ts"}
+_SNP_EXT_RE = re.compile(r"^\.s[1-9]\d*p$", re.IGNORECASE)
+_EXTRA_EXTS = frozenset({".ts", ".cti", ".mdf"})
 _VALID_EXECUTORS = frozenset({"process", "thread", "auto"})
+
+
+def _is_supported_network_file(path: Path) -> bool:
+    suf = path.suffix.lower()
+    return suf in _EXTRA_EXTS or bool(_SNP_EXT_RE.match(suf))
 
 
 def _infer_origin(path: Path) -> str:
@@ -22,30 +29,30 @@ def _infer_origin(path: Path) -> str:
 
 
 def discover_touchstone_files(root_dir: str | Path) -> list[Path]:
-    """Return sorted list of Touchstone (.s*p / .ts) files under root_dir."""
+    """Return sorted list of supported RF network (.s<N>p / .ts / .cti / .mdf) files."""
     root = Path(root_dir)
     if not root.exists():
         raise FileNotFoundError(f"Directory not found: {root}")
     return sorted(
-        p for p in root.rglob("*") if p.is_file() and p.suffix.lower() in _EXTS
+        p for p in root.rglob("*") if p.is_file() and _is_supported_network_file(p)
     )
 
 
-def _diagnose_one_worker(args: tuple[str, str]) -> dict[str, Any]:
+def _diagnose_one_worker(args: tuple[str, str, str]) -> dict[str, Any]:
     """Top-level pickleable worker for Windows spawn ProcessPoolExecutor (read-only stateless)."""
     from rfauto_contract.services.diagnosis import diagnose_file
 
-    path_str, eff_origin = args
+    path_str, eff_origin, rel_key = args
     path = Path(path_str)
     try:
         rep = diagnose_file(path, origin=eff_origin, cache=None)
     except TouchstoneLoadError as exc:
-        return {"file": path.name, "status": "PARSE_ERROR", "error": str(exc)}
+        return {"file": rel_key, "status": "PARSE_ERROR", "error": str(exc)}
     except Exception as exc:  # noqa: BLE001
-        return {"file": path.name, "status": "RUNTIME_ERROR", "error": str(exc)}
+        return {"file": rel_key, "status": "RUNTIME_ERROR", "error": str(exc)}
     by_id = {r.rule_id: r.status.value for r in rep.results}
     return {
-        "file": path.name,
+        "file": rel_key,
         "origin": eff_origin,
         "status": rep.overall_status.value,
         "n_ports": rep.metadata.get("n_ports"),
@@ -90,9 +97,14 @@ def batch_diagnose_dir(
     files = discover_touchstone_files(root_dir)
     cache = ResultCache(cache_dir) if use_cache else None
 
+    root_resolved = Path(root_dir).resolve()
     items: list[dict[str, Any]] = []
-    uncached_tasks: list[tuple[str, str, str | None]] = []
+    uncached_tasks: list[tuple[str, str, str, str | None]] = []
     for p in files:
+        try:
+            rel_key = p.resolve().relative_to(root_resolved).as_posix()
+        except ValueError:
+            rel_key = p.name
         eff_origin = _infer_origin(p) if origin == "auto" else origin
         cache_key: str | None = None
         if cache is not None:
@@ -102,24 +114,24 @@ def batch_diagnose_dir(
                 cached = cache.get(cache_key)
                 if cached is not None:
                     entry = dict(cached)
-                    entry["file"] = p.name
+                    entry["file"] = rel_key
                     items.append(entry)
                     continue
             except OSError:
                 cache_key = None
-        uncached_tasks.append((str(p), eff_origin, cache_key))
+        uncached_tasks.append((str(p), eff_origin, rel_key, cache_key))
 
     executor_used = "serial"
     fresh_results: list[tuple[str | None, dict[str, Any]]] = []
     if workers <= 1 or len(uncached_tasks) <= 1:
-        for path_str, eff_origin, ckey in uncached_tasks:
-            fresh_results.append((ckey, _diagnose_one_worker((path_str, eff_origin))))
+        for path_str, eff_origin, rel_key, ckey in uncached_tasks:
+            fresh_results.append((ckey, _diagnose_one_worker((path_str, eff_origin, rel_key))))
     elif exec_mode in ("process", "auto"):
         try:
             with ProcessPoolExecutor(max_workers=workers) as proc_pool:
                 fut_map = {
-                    proc_pool.submit(_diagnose_one_worker, (ps, org)): ckey
-                    for ps, org, ckey in uncached_tasks
+                    proc_pool.submit(_diagnose_one_worker, (ps, org, rk)): ckey
+                    for ps, org, rk, ckey in uncached_tasks
                 }
                 for fut in as_completed(fut_map):
                     fresh_results.append((fut_map[fut], fut.result()))
@@ -127,8 +139,8 @@ def batch_diagnose_dir(
         except (OSError, PermissionError):
             with ThreadPoolExecutor(max_workers=workers) as thr_pool:
                 fut_map = {
-                    thr_pool.submit(_diagnose_one_worker, (ps, org)): ckey
-                    for ps, org, ckey in uncached_tasks
+                    thr_pool.submit(_diagnose_one_worker, (ps, org, rk)): ckey
+                    for ps, org, rk, ckey in uncached_tasks
                 }
                 for fut in as_completed(fut_map):
                     fresh_results.append((fut_map[fut], fut.result()))
@@ -136,8 +148,8 @@ def batch_diagnose_dir(
     else:
         with ThreadPoolExecutor(max_workers=workers) as thr_pool:
             fut_map = {
-                thr_pool.submit(_diagnose_one_worker, (ps, org)): ckey
-                for ps, org, ckey in uncached_tasks
+                thr_pool.submit(_diagnose_one_worker, (ps, org, rk)): ckey
+                for ps, org, rk, ckey in uncached_tasks
             }
             for fut in as_completed(fut_map):
                 fresh_results.append((fut_map[fut], fut.result()))

@@ -2,6 +2,30 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [1.7.0] - 2026-12-28
+
+### Rescued, Fixed, Pruned & Hardened (Round-3 Three-Way Master Plan)
+- **Rescued & completed**:
+  - `services/spurious_plan.py` & `integrations/cli.py`: fixed `upconvert` high-side/low-side LO naming (`high_side`: `f_LO = f_IF + f_RF`, `low_side`: `f_LO = f_IF - f_RF`), fundamental exclusion, and `off_sign` algebraic sign bug; exposed `--mode`, `--f-lo-min-ghz`, `--f-lo-max-ghz`, `--guard-band-mhz`, and `--spur-table-dbc` on `spurious` CLI.
+  - `services/budget.py` & `core/units.py`: restored `evaluate_broadband_mismatch_budget` (strict `HARD_VIOLATION` exit 2 on non-passive `.s2p` stages, zero silent clamping) + `evaluate_broadband_for_spec`, wired to `budget --broadband` CLI and `rf_calc_link_budget(..., base_dir=..., broadband=...)` MCP; restored `linear_mag_to_db`.
+  - Web UI (`index.html`, `view_bounds.js`, `app.js`, `state.js`, `ui_strings.py`): refactored broken `polytopePanel` into an honest **4-Axis Independent Feasibility & Relaxation** panel (`feasibilityPanel`) rendering live `/api/feasibility` (`axes`, `feasible`, `minimal_relaxations`, `prior_points`). Deleted `_renderPolytopeSliceSvg`, stale `poly_*`/`tip_polytope`, and unused `qs_bfu_d`/`qs_ring_d`/`qs_vna_d`.
+- **8 P1 physics/format bug fixes**:
+  - `checks/fixture_forensics.py`: pass `2.0 * z_ref_ohm` (`100 Ω`) to `dd_net` and `0.5 * z_ref_ohm` (`25 Ω`) to `cc_net` in 4P differential IEEE 370 check.
+  - `checks/time_domain.py` & `cli.py`: renormalize `net.s` when `z_ref != net.z0` before TDR calculation; removed misleading `causal_deconv_tdr` alias.
+  - `io/touchstone.py`, `io/touchstone_fast.py`, `io/touchstone21.py`: unified `[Noise Data]` `Rn` normalization strictly to Touchstone option-line `# ... R <val>` across all 3 parsers; wrote actual `noise.z0_ohm` instead of hardcoded `50` in `write_touchstone_file`.
+  - `checks/metrics.py` & `core/models.py`: `phase_balance_deg` accepts optional `nominal_phase_diff_deg` (default `0.0`) & explicit `port_out_2` via wrapped `±180°` error (0° Wilkinson, 90° hybrid, 180° balun).
+  - `checks/pdn_signoff.py`: return `OUT_OF_SCOPE` when `shunt_relation_ok == False`; compute true open-circuit `Z_11` from `Z = Z_0 (I+S)(I-S)^{-1}` for 2P `mode="z11"`; renormalize non-uniform `net.z0`.
+  - `bounds/stability_circles.py`: renormalize 2P `net` to `z_ref` (default `50 Ω`) before stability summary & circles.
+  - `checks/cam_signoff.py`: parse IPC-D-356A `P  NNAME` long net aliases, fixed-column X/Y coordinates (cols 41:49 / 49:57 with compact fallback), consistent `OVER_ETCH_OPEN` (`half_dw_um >= trace_width_um`), and reused `analytical_bounds.py` `compute_skin_depth_m` & `compute_hammerstad_roughness_factor`.
+  - `checks/large_signal_forensics.py`: audit parsed 4-index X-parameter harmonics (`harmonic_summary`) in `_audit_xnp()` and parse space-separated complex pairs in Load-Pull blocks.
+- **P2 completions & 25-tool MCP parity**:
+  - `checks/si_pi_channel.py`, `cli.py`, `mcp_server.py`: recompute `xtalk_rms_mv` inside CTLE boost sweep; expose `diff_pairs` in CLI `si-pi` and MCP `rf_audit_si_pi_channel`.
+  - `checks/forensics.py`, `services/diagnosis.py`, `checks/aaa.py`, `checks/causality.py`, `checks/filter_forensics.py`: pass `differential_pairs` into passivity/reciprocity blame; lift `n_ports > 6` hard abstention to `n_ports > 16` in `check_intergrid_passivity`; moved `_aaa_zeros` to public `checks.aaa.aaa_zeros`.
+  - `web/routes/contract_routes.py` & `reporters/html_singlefile.py`: added `.rfpack.zip` v2 keys (`poynting_audit`, `hb_receipt`, `load_pull_receipt`, `layout_ports`).
+  - `engine/batch.py`, `services/batch_verify.py`, `io/citifile.py`: discover general `.s<N>p`/`.cti`/`.mdf` with relative path keys; honor `eps_eff` with `contract`; tolerate auxiliary non-S CITIFILE `DATA` blocks.
+  - `integrations/mcp_server.py`: added 6 new tools (`rf_analyze_tdr`, `rf_audit_vna_12term`, `rf_audit_trl_kit`, `rf_audit_array_scan`, `rf_audit_ndf_stability`, `rf_audit_large_signal`) for **`25` total MCP tools** (`24` read-only + `1` fixture-writing `rf_inject_fault`); added `exit_code` to all 6 previously missing tools plus missing params (`eps_eff`/`include_stability`/`strict`/`differential_pairs`, `base_dir`/`broadband`, `diff_pairs`, `artifact_origin`).
+- **Pruned bloat**: removed online solver-callback sampling (`corners.py`), `build_ota_chamber_budget` (`uncertainty.py`), `docs/readme_headers/` (8 sibling-repo templates), dead `require_unconditional_stability` in `examples/active_lna_small_signal/rf-contract.yaml`, and refactored all 27 Pareto curves via `_make_curve` with `compute_balun_cmrr_db`.
+
 ## [1.6.0] - 2026-12-27
 
 ### Fixed, Slimmed & Hardened (Operation True Gold Round 2)

@@ -12,7 +12,7 @@ import numpy.typing as npt
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, NetworkData
 
-TdrMethod = Literal["auto", "hermitian_irfft", "causal_windowed_tdr", "causal_deconv_tdr"]
+TdrMethod = Literal["auto", "hermitian_irfft", "causal_windowed_tdr"]
 
 _MAX_TDR_GRID_POINTS = 8192
 _C0_M_PER_S = 299_792_458.0
@@ -149,6 +149,12 @@ def compute_tdr_profiles_batch(
     if not port_list:
         return []
     z0_row = net.z0_matrix()[0]
+    s_eval = net.s
+    if z_ref is not None:
+        from rfauto_contract.core.renorm import renormalize_network
+
+        if not np.allclose(z0_row, z_ref, atol=1e-9, rtol=1e-9):
+            s_eval = renormalize_network(net, z_ref=float(z_ref)).s
     port_z_refs: list[float] = []
     for p in port_list:
         if z_ref is not None:
@@ -166,13 +172,13 @@ def compute_tdr_profiles_batch(
             if f_min > 0.0 and (f_min / max(f_max, 1.0)) > 0.02
             else "hermitian_irfft"
         )
-    elif method == "causal_deconv_tdr":
-        # Deprecated alias kept for backward compatibility: performs causal DC
-        # extrapolation + Blackman-Harris windowed zero-padded IRFFT, NOT inverse-filter
-        # deconvolution.
-        eff_method = "causal_windowed_tdr"
-    else:
+    elif method in ("hermitian_irfft", "causal_windowed_tdr"):
         eff_method = method
+    else:
+        raise ValueError(
+            f"Unsupported TDR method {method!r}; expected 'auto', 'hermitian_irfft', "
+            "or 'causal_windowed_tdr'."
+        )
 
     clamped_from_freqs: int | None = None
     tdr_warning: str | None = None
@@ -192,7 +198,7 @@ def compute_tdr_profiles_batch(
     lo_mask = f_u < f_min
 
     for idx_k, port in enumerate(port_list):
-        s_pp = net.s[:, port - 1, port - 1]
+        s_pp = s_eval[:, port - 1, port - 1]
         s_re = np.interp(f_u, freqs, s_pp.real)
         s_im = np.interp(f_u, freqs, s_pp.imag)
         if f_min > 0.0 and float(np.abs(s_pp[0])) > 1e-9 and bool(np.any(lo_mask)):
@@ -203,7 +209,7 @@ def compute_tdr_profiles_batch(
                 slope = float(
                     np.median(np.diff(ph_lo) / np.maximum(np.diff(f_lo_seg), 1.0))
                 )
-                if eff_method in ("causal_windowed_tdr", "causal_deconv_tdr"):
+                if eff_method == "causal_windowed_tdr":
                     mag_seg = np.abs(s_pp[: f_lo_seg.size])
                     dmag_df = float(
                         np.median(np.diff(mag_seg) / np.maximum(np.diff(f_lo_seg), 1.0))
@@ -233,7 +239,7 @@ def compute_tdr_profiles_batch(
         s_im[0] = 0.0
         s_u[idx_k] = s_re + 1j * s_im
 
-    if eff_method in ("causal_windowed_tdr", "causal_deconv_tdr"):
+    if eff_method == "causal_windowed_tdr":
         win = _blackman_harris_half_window(n_u)
     else:
         win = np.kaiser(2 * n_u - 1, 6.0)[n_u - 1 :]
@@ -372,7 +378,7 @@ def check_tdr_profile(
     prov = (
         "Causal low-frequency extrapolation + Blackman-Harris windowed zero-padded IRFFT TDR "
         "(NOT inverse-filter deconvolution)."
-        if prof.method_used in ("causal_windowed_tdr", "causal_deconv_tdr")
+        if prof.method_used == "causal_windowed_tdr"
         else "Windowed Hermitian IRFFT TDR step response (Kaiser beta=6)."
     )
     if prof.warning:

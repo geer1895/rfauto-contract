@@ -1,6 +1,6 @@
 # `rfauto-contract` 技术说明：仿真前算物理极限，仿真后查 S 参数与加工文件
 
-**版本：** `1.6.0` · **协议：** Apache-2.0 · **运行环境：** Python 3.11+（依赖 `NumPy`、`SciPy`、`Pydantic v2`；可选 `FastMCP` 与 `SymPy`） · **English:** [TECHNICAL_OVERVIEW.md](TECHNICAL_OVERVIEW.md)
+**版本：** `1.7.0` · **协议：** Apache-2.0 · **运行环境：** Python 3.11+（依赖 `NumPy`、`SciPy`、`Pydantic v2`；可选 `FastMCP` 与 `SymPy`） · **English:** [TECHNICAL_OVERVIEW.md](TECHNICAL_OVERVIEW.md)
 
 ## 这个工具解决什么问题
 
@@ -10,7 +10,7 @@
 2. **仿真或实测之后**：只读检查 Touchstone（`.sNp` / `.ts` 2.1）、CITIfile（`.cti`）和 MDIF（`.mdf`）文件，绝不改动你的原始数据。除了常规无源、互易、因果和噪声检查，也覆盖相控阵扫描盲点（`array-scan`）、多级放大器内部环路稳定性（`ndf-stability`）和功放 X 参数 / Load-Pull 大信号数据（`large-signal`）。
 3. **两个软件对不上或准备投板时**：用 IEEE 1597.1 FSV 方法对比两份 S 参数，区分是端口参考面差了几皮秒还是仿真真的跑偏了；还能核对 `IPC-D-356A` 网表、Gerber 几何偏差、背钻残桩以及设计版图与加工文件之间有没有走样。
 
-它把所有检查结果归结为四个固定的退出码（`0 / 1 / 2 / 3`），并且**宁可直说“条件不足，暂不判断”，也绝不乱报通过**。同时自带 19 个只读 MCP 工具和一个完全离线的中英文网页界面。
+它把所有检查结果归结为四个固定的退出码（`0 / 1 / 2 / 3`），并且**宁可直说“条件不足，暂不判断”，也绝不乱报通过**。同时自带 25 个 MCP 工具（24 个只读 + 1 个写夹具工具 `rf_inject_fault`）和一个完全离线的中英文网页界面。
 
 <p align="center">
   <picture>
@@ -19,7 +19,7 @@
     <img alt="rfauto-contract 总体结构图" src="../assets/contract-architecture-zh-light.svg" width="100%" />
   </picture>
 </p>
-<p align="center"><em>图 1. <code>rfauto-contract</code>（v1.6.0）的整体结构：前面是指标文件检查和物理极限计算，中间是快速读取与各项只读检查，最后输出明确的退出码、HTML 报告和可复查的数据包。</em></p>
+<p align="center"><em>图 1. <code>rfauto-contract</code>（v1.7.0）的整体结构：前面是指标文件检查和物理极限计算，中间是快速读取与各项只读检查，最后输出明确的退出码、HTML 报告和可复查的数据包。</em></p>
 
 ---
 
@@ -172,6 +172,6 @@ flowchart TD
 
 ## 7. 当前状态与延伸阅读
 
-- **项目状态（`v1.6.0` 功能完备封板，维护模式）**：日常无源、有源、相控阵、封装、大信号与投板前加工文件检查都已经补齐并验证完备。为了不把它堆成一个无边无际的公式百科全书，后续不再加新功能，只修 Bug 和适配仪器导出文件的格式差异。
+- **项目状态（`v1.7.0` 功能完备封板，维护模式）**：日常无源、有源、相控阵、封装、大信号与投板前加工文件检查都已经补齐并验证完备。为了不把它堆成一个无边无际的公式百科全书，后续不再加新功能，只修 Bug 和适配仪器导出文件的格式差异。
 - **使用边界**：`si-pi` 里的 `COM/ERL` 是简化解析估算，不能替代完整的 IEEE 802.3 认证仿真；所有输入文件（`.sNp`、`.cti`、`.mdf`、`.xnp`、`.lp`、`.d356`、`.rfpack.zip`）永远不会被原地改动；运行时不调用任何大模型，也不反向 `import rfauto`。
 - **延伸阅读**：[`FIDELITY.md`](FIDELITY.md)（40 条规则的适用条件和盲区） · [`MATHEMATICAL_SPEC.md`](MATHEMATICAL_SPEC.md) · [`TUTORIAL_zh.md`](TUTORIAL_zh.md) · [`GITHUB_ACTION.md`](GITHUB_ACTION.md) · [`DOCS_SPEC.md`](DOCS_SPEC.md)。

@@ -8,15 +8,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from scipy.stats import norm as norm_dist
 from scipy.stats import t as t_dist
 
 from rfauto_contract import __version__
 from rfauto_contract.checks.arbitration import arbitrate_solvers
 from rfauto_contract.checks.corners import (
-    compute_split_conformal_margin_bound,
-    estimate_yield_importance_sampling,
-    estimate_yield_subset_simulation,
     evaluate_corners,
     screen_adjoint_wcc,
 )
@@ -34,7 +30,7 @@ from rfauto_contract.io.rfpack import export_adaptive_solver_hints
 
 
 def test_version_160() -> None:
-    assert __version__ == "1.6.0"
+    assert __version__ == "1.7.0"
 
 
 def test_gum_uncertainty_welch_satterthwaite_and_guard_bands() -> None:
@@ -188,59 +184,6 @@ def test_adjoint_wcc_hits_true_worst_corner_and_flags_coverage_gap() -> None:
         nominal_margin=m0,
     )
     assert cr.details["diagnostic_code"] == "CORNER_COVERAGE_GAP"
-
-
-def test_importance_sampling_subset_simulation_and_split_conformal() -> None:
-    # Linear limit-state g(x) = 2.5 - x0 -> exact Pf = Phi(-2.5) = 0.0062097
-    true_pf = float(norm_dist.cdf(-2.5))
-
-    def _g(x: np.ndarray) -> np.ndarray:
-        return np.asarray(2.5 - x[:, 0], dtype=np.float64)
-
-    is_res = estimate_yield_importance_sampling(
-        _g,
-        nominal_mean=np.zeros(2),
-        nominal_std=np.ones(2),
-        proposal_mean=np.array([2.5, 0.0]),
-        proposal_std=np.ones(2),
-        n_samples=2000,
-        seed=42,
-    )
-    assert is_res["pf_estimate"] == pytest.approx(true_pf, rel=0.2)
-    assert is_res["ess_ratio"] > 0.01
-
-    # Wildly mismatched high-D proposal triggers Kish ESS collapse warning (Blacklist #10)
-    is_bad = estimate_yield_importance_sampling(
-        _g,
-        nominal_mean=np.zeros(12),
-        nominal_std=np.ones(12),
-        proposal_mean=np.full(12, 3.0),
-        proposal_std=np.ones(12),
-        n_samples=300,
-        seed=7,
-    )
-    assert is_bad["ess_collapsed"] is True
-
-    # Subset simulation on rare event Pf = Phi(-2.5)
-    sus_res = estimate_yield_subset_simulation(
-        _g,
-        nominal_mean=np.zeros(2),
-        nominal_std=np.ones(2),
-        n_per_level=400,
-        p0=0.1,
-        seed=11,
-    )
-    assert 0.001 <= sus_res["pf_estimate"] <= 0.02
-    assert sus_res["yield_estimate"] == pytest.approx(1.0 - sus_res["pf_estimate"], abs=1e-9)
-
-    # Split Conformal Prediction lower bound
-    rng = np.random.default_rng(19)
-    y_pred = np.linspace(1.0, 5.0, 100)
-    y_true = y_pred + rng.normal(0.0, 0.25, size=100)
-    cp = compute_split_conformal_margin_bound(y_true, y_pred, pred_margin=2.0, alpha=0.05)
-    assert cp["q_alpha"] > 0.3
-    assert cp["lower_margin_bound"] == pytest.approx(2.0 - cp["q_alpha"], abs=1e-7)
-    assert cp["coverage_target"] == 0.95
 
 
 def test_adaptive_feedback_export_from_undersampling_and_arbitration(tmp_path: Path) -> None:

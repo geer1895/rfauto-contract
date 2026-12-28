@@ -10,7 +10,6 @@ from rfauto_contract.checks.uncertainty import (
     UncertaintyBudget,
     UncertaintyComponent,
     build_euramet_cg12_vna_budget,
-    build_ota_chamber_budget,
     evaluate_joint_corner_mc_yield,
     propagate_complex_mc_jcgm102,
     propagate_gum_uncertainty,
@@ -43,13 +42,6 @@ def test_w11_jcgm102_complex_mc_euramet_ota_and_joint_yield() -> None:
     assert cg12["status"] == "PASS"
     assert cg12["gum"]["u_expanded"] > cg12["gum"]["u_c"] > 0.0
 
-    assert build_ota_chamber_budget()["status"] == "OUT_OF_SCOPE"
-    ota = build_ota_chamber_budget(
-        probe_cal_db=0.3, cable_mismatch_db=0.2, quiet_zone_ripple_db=0.4, path_loss_db=0.15
-    )
-    assert ota["status"] == "PASS"
-    assert ota["gum"]["u_expanded"] > 0.5
-
     unc = UncertaintyBudget(components=[UncertaintyComponent(name="vna", std_uncertainty=0.1)])
     # Honest N=3 independent corners: exact 95% Clopper-Pearson LCB for 3/3 is 0.05**(1/3) ~= 0.368.
     y_ok = evaluate_joint_corner_mc_yield(
@@ -67,7 +59,7 @@ def test_w11_jcgm102_complex_mc_euramet_ota_and_joint_yield() -> None:
 
 
 def test_w11_version_invariants_and_hygiene() -> None:
-    assert __version__ == "1.6.0"
+    assert __version__ == "1.7.0"
     cat = RuleCatalogService().summary()
     assert cat["bounds_count"] == 40
     assert cat["core_rf_count"] == 30

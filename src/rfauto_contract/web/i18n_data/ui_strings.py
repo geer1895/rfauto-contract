@@ -96,20 +96,8 @@ I18N: dict[str, dict[str, str]] = {
     "home_ceilings_t": {"zh": "高频物理极限速查", "en": "Quick Physics Ceilings"},
     "home_selftest_cta": {"zh": "裁判自检（6 项对照）", "en": "Self-Test (6 Controls)"},
     "qs_bfu_t": {"zh": "NXP BFU520 晶体管", "en": "NXP BFU520 Transistor"},
-    "qs_bfu_d": {
-        "zh": "2 端口有源器件 · 含 NFmin 与最优噪声源 Γopt",
-        "en": "2-port active · NFmin & Gamma_opt noise",
-    },
     "qs_ring_t": {"zh": "环形缝隙贴片（W 波段）", "en": "Ring Slot (W-Band)"},
-    "qs_ring_d": {
-        "zh": "2 端口实测 · 86 GHz 深回波谐振谷",
-        "en": "2-port measured · 86 GHz resonance dip",
-    },
     "qs_vna_t": {"zh": "Agilent E5071B 四端口", "en": "Agilent E5071B 4-Port"},
-    "qs_vna_d": {
-        "zh": "高速差分互连 · 支持 SDD/SCD 混合模",
-        "en": "4-port interconnect · SDD/SCD mixed-mode",
-    },
     "hc_coax_t": {"zh": "同轴击穿功率（30 Ω 最优）", "en": "Coax Breakdown (30 Ω Peak)"},
     "hc_coax_d": {"zh": "固定外径下击穿功率峰值曲线", "en": "Peak power vs Z0 ceiling"},
     "hc_chu_t": {"zh": "电小天线 Chu 极限", "en": "Chu-Harrington ESA Limit"},
@@ -599,40 +587,43 @@ I18N: dict[str, dict[str, str]] = {
             "with 95% Clopper-Pearson LCB and Cpk."
         ),
     },
-    # Loop Bench v4.0: Feasibility Polytope & RFPack v2 Inspector
-    "poly_title": {
-        "zh": "可行域多胞体与 Chebyshev 球",
-        "en": "Feasibility Polytope & Chebyshev Ball",
+    # 4-Axis Independent Pre-Flight Feasibility & RFPack v2 Inspector
+    "feas_title": {
+        "zh": "四轴独立可行性预审与放宽建议",
+        "en": "4-Axis Independent Feasibility & Relaxation",
     },
-    "poly_desc": {
-        "zh": "联合 40 条 SymPy 物理极限构建保守半空间，求解最大内接球并复核零误报。",
-        "en": (
-            "Synthesizes conservative half-spaces across all 40 SymPy bounds with "
-            "max inscribed Chebyshev ball and zero-FP back-check."
-        ),
-    },
-    "poly_demo_btn": {"zh": "载入 3.5 GHz 窄带示例", "en": "Load 3.5 GHz Demo"},
-    "poly_run_btn": {"zh": "求解多胞体", "en": "Solve Polytope"},
-    "poly_empty": {
-        "zh": "点击「载入 3.5 GHz 窄带示例」或调整参数求解 2D 切片与先验参考点叠加。",
-        "en": "Click Load 3.5 GHz Demo or adjust inputs to render certified 2D slices.",
-    },
-    "poly_lbl_fghz": {"zh": "中心频率 (GHz)", "en": "Center f0 (GHz)"},
-    "poly_lbl_fbw": {"zh": "相对带宽 FBW", "en": "Fractional BW"},
-    "poly_lbl_er": {"zh": "介电常数 εr", "en": "Substrate εr"},
-    "poly_lbl_loss": {"zh": "插损预算 (dB)", "en": "Loss Budget (dB)"},
-    "poly_kpi_r": {"zh": "最大内接球半径", "en": "Chebyshev Radius"},
-    "poly_kpi_hs": {"zh": "保守半空间数", "en": "Half-Spaces"},
-    "poly_kpi_bv": {"zh": "4 极限复核", "en": "4-Bound Check"},
-    "poly_kpi_fp": {"zh": "误报数", "en": "False Positives"},
-    "tip_polytope": {
+    "feas_desc": {
         "zh": (
-            "Chebyshev 球：可行域多胞体内能容纳的最大内接球，球心距离全部保守边界最远；"
-            "所有球心与顶点均回代 40 条原始规则复核。"
+            "独立评估 Bode-Fano、Chu-Harrington、Cohn 损耗与 Friis 噪声底 4 条解析极限，"
+            "并给出最小放宽提示。"
         ),
         "en": (
-            "Chebyshev Ball: largest inscribed ball inside the conservative polytope; "
-            "center and slice vertices are back-checked against all 40 bounds."
+            "Independently checks Bode-Fano, Chu-Harrington, Cohn loss, and Friis noise floor "
+            "single-bound limits with ranked minimal relaxation hints."
+        ),
+    },
+    "feas_demo_btn": {"zh": "载入 3.5 GHz 窄带示例", "en": "Load 3.5 GHz Demo"},
+    "feas_run_btn": {"zh": "评估四轴极限", "en": "Evaluate 4 Axes"},
+    "feas_empty": {
+        "zh": "点击「载入 3.5 GHz 窄带示例」或调整参数查看 4 轴评分、放宽建议与先验参考点。",
+        "en": "Click Load 3.5 GHz Demo or adjust inputs to inspect 4-axis scores and relaxations.",
+    },
+    "feas_lbl_fghz": {"zh": "中心频率 (GHz)", "en": "Center f0 (GHz)"},
+    "feas_lbl_fbw": {"zh": "相对带宽 FBW", "en": "Fractional BW"},
+    "feas_lbl_er": {"zh": "介电常数 εr", "en": "Substrate εr"},
+    "feas_lbl_loss": {"zh": "插损预算 (dB)", "en": "Loss Budget (dB)"},
+    "feas_kpi_status": {"zh": "综合判定", "en": "Overall"},
+    "feas_kpi_bf": {"zh": "Bode-Fano RL 上限", "en": "Bode-Fano RL"},
+    "feas_kpi_chu": {"zh": "Chu 最小 ka", "en": "Chu Min ka"},
+    "feas_kpi_cohn": {"zh": "Cohn 3阶 IL", "en": "Cohn IL (N=3)"},
+    "tip_feasibility": {
+        "zh": (
+            "四轴独立预审：分别按 Bode-Fano、Chu-Harrington、Cohn 与 Friis 单条解析公式独立判定，"
+            "不做虚构的四维耦合多胞体证明。"
+        ),
+        "en": (
+            "4-Axis Independent Check: evaluates Bode-Fano, Chu-Harrington, Cohn, and Friis "
+            "single-bound formulas independently without claiming a coupled 4D polytope proof."
         ),
     },
     "cnt_tab_rfpack": {"zh": "RFPack v2 证据包", "en": "RFPack v2 Bundle"},
@@ -782,12 +773,15 @@ GLOSSARY: list[dict[str, str]] = [
         ),
     },
     {
-        "term_zh": "Chebyshev 球（可行域多胞体）",
-        "term_en": "Chebyshev Ball (Feasibility Polytope)",
-        "desc_zh": "多维物理约束交集内能容纳的最大内接球，用来衡量最稳健的先验设计中心与裕度。",
+        "term_zh": "四轴独立可行性预审（4-Axis Pre-Flight）",
+        "term_en": "4-Axis Independent Feasibility",
+        "desc_zh": (
+            "分别检查 Bode-Fano、Chu-Harrington、Cohn 与 Friis 四条独立解析物理极限，"
+            "并在超限时给出最小参数放宽建议。"
+        ),
         "desc_en": (
-            "Largest inscribed ball inside the intersection of conservative physics half-spaces, "
-            "identifying the most robust nominal target."
+            "Checks Bode-Fano, Chu-Harrington, Cohn, and Friis analytical limits independently "
+            "and ranks minimal parameter relaxation hints when a bound is exceeded."
         ),
     },
     {

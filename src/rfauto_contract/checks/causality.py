@@ -408,8 +408,7 @@ def analyze_bode_blaschke_phase(
     rhp_poles = 0
     pruned_doublets = 0
     try:
-        from rfauto_contract.checks.aaa import aaa_fit, aaa_poles
-        from rfauto_contract.checks.filter_forensics import _aaa_zeros
+        from rfauto_contract.checks.aaa import aaa_fit, aaa_poles, aaa_zeros
 
         step = max(1, f_use.size // 61)
         f_sub = f_use[::step]
@@ -424,7 +423,7 @@ def analyze_bode_blaschke_phase(
         zj, fj, wj = aaa_fit(z_sym, h_sym, tol=2e-3, max_order=min(16, z_sym.size // 4))
         if zj.size >= 2:
             poles = aaa_poles(zj, wj)
-            zeros = _aaa_zeros(zj, fj, wj)
+            zeros = aaa_zeros(zj, fj, wj)
             # Linear least-squares residue solve for Froissart doublet pruning (|res| < 1e-4).
             finite_p = poles[np.isfinite(poles) & (np.abs(poles) < 50.0)]
             if finite_p.size > 0:

@@ -159,15 +159,17 @@ def evaluate_pdn_signoff(
             },
         )
 
-    z0_src_raw = net.z0[0, 0] if net.z0.ndim == 2 else net.z0[0]
+    z0_mat = net.z0_matrix()
+    z0_src_raw = z0_mat[0, 0]
     z0_src = float(np.real(z0_src_raw))
     z0_val = cfg.z0_ohm if cfg.z0_ohm is not None else z0_src
     if not math.isfinite(z0_val) or z0_val <= 0.0:
         z0_val = 50.0
 
-    # Renormalize S-parameters when requested z0_ohm differs from network reference impedance.
+    # Renormalize S-parameters whenever target z0_ohm differs or net.z0 is non-uniform.
     s_eval = net.s
-    if cfg.z0_ohm is not None and not np.allclose(net.z0, z0_val, atol=1e-9, rtol=1e-9):
+    z0_non_uniform = not np.allclose(z0_mat, z0_val, atol=1e-9, rtol=1e-9)
+    if z0_non_uniform:
         from rfauto_contract.core.renorm import renormalize_network
 
         s_eval = renormalize_network(net, z_ref=z0_val).s
@@ -192,10 +194,52 @@ def evaluate_pdn_signoff(
         s11 = s_eval[:, 0, 0]
         s21 = s_eval[:, 1, 0]
         shunt_consistency_err = float(np.max(np.abs((1.0 + s11) - s21)))
+        if shunt_consistency_err > 0.15:
+            return CheckResult(
+                rule_id="checks.pdn.signoff",
+                category="pdn",
+                tier=VerdictTier.SPEC_ASSERTION,
+                status=CheckStatus.OUT_OF_SCOPE,
+                measured=round(shunt_consistency_err, 6),
+                limit=0.15,
+                units="abs",
+                provenance="PDN 2-port shunt-thru consistency check |(1 + S11) - S21| <= 0.15.",
+                message=(
+                    f"Abstained: 2-port network violates shunt-thru relation "
+                    f"max|(1+S11)-S21|={shunt_consistency_err:.4g} > 0.15 "
+                    "(not a valid shunt-thru PDN fixture); refusing forced PASS/FAIL."
+                ),
+                remediation_hint=(
+                    "Verify the 2-port network is wired in shunt-thru topology or pass mode='z11' "
+                    "to evaluate true open-circuit Z11."
+                ),
+                details={
+                    "schema_version": "1.0",
+                    "status": "OUT_OF_SCOPE",
+                    "mode_used": "shunt_thru_z21",
+                    "z0_ohm": round(z0_val, 4),
+                    "shunt_consistency_err": round(shunt_consistency_err, 6),
+                    "shunt_relation_ok": False,
+                    "derived": True,
+                },
+            )
         den = 1.0 - s21
         safe_den = np.where(np.abs(den) > 1e-12, den, 1e-12 + 0j)
         z_complex = 0.5 * z0_val * (s21 / safe_den)
         mode_used = "shunt_thru_z21"
+    elif net.n_ports >= 2:
+        # True open-circuit Z11 from Z = Z0 * (I + S) * (I - S)^(-1), NOT 50-Ohm terminated Zin.
+        eye = np.eye(net.n_ports, dtype=np.complex128)[None, :, :]
+        i_minus_s = eye - s_eval
+        i_plus_s = eye + s_eval
+        z_mat = np.empty_like(s_eval)
+        for k in range(net.n_freqs):
+            try:
+                z_mat[k] = z0_val * np.linalg.solve(i_minus_s[k], i_plus_s[k])
+            except np.linalg.LinAlgError:
+                z_mat[k] = np.full((net.n_ports, net.n_ports), np.nan + 0j)
+        z_complex = z_mat[:, 0, 0]
+        mode_used = "z11"
     else:
         s11 = s_eval[:, 0, 0]
         den = 1.0 - s11

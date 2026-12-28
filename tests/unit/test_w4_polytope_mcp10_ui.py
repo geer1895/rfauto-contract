@@ -35,7 +35,7 @@ def _make_2port_net(z0: float = 50.0, passive: bool = True) -> NetworkData:
 
 
 def test_w4_version_and_polytope_zero_false_positives() -> None:
-    assert __version__ == "1.6.0"
+    assert __version__ == "1.7.0"
 
     targets = {
         "targets": [
@@ -172,9 +172,9 @@ forensics: {check_causality: false}
     assert lm["feasible"] is True and lm["is_error"] is False
     assert lm["solutions"]
 
-    # Ensure @v1.6.0 and zero bare PyPI reference
+    # Ensure @v1.7.0 and zero bare PyPI reference
     src = (REPO_ROOT / "src/rfauto_contract/integrations/mcp_server.py").read_text(encoding="utf-8")
-    assert "@v1.6.0#egg=rfauto-contract[mcp]" in src
+    assert "@v1.7.0#egg=rfauto-contract[mcp]" in src
     assert "@v0.7.0" not in src
 
 
@@ -219,12 +219,23 @@ def test_w4_loop_bench_v40_api_and_ui_discipline(tmp_path: Path) -> None:
     assert rp["payloads"]["farfield"]["peak_gain_dbi"] == 6.5
     assert set(rp["summary"]["v2_present_keys"]) >= {"thermal_drift", "farfield", "causal_receipt"}
 
-    # Workbench HTML & i18n checks
+    # Workbench HTML & i18n checks: honest 4-axis panel, zero data.polytope refs
     html_txt = build_workbench_html()
-    assert "polytopePanel" in html_txt
+    assert "feasibilityPanel" in html_txt
+    assert "polytopePanel" not in html_txt
     assert "cntRfpackPanel" in html_txt
     assert "http://" not in html_txt and "https://" not in html_txt
     assert "oscilloscope" not in html_txt.lower()
+    vb_js = (REPO_ROOT / "src/rfauto_contract/web/static/view_bounds.js").read_text(
+        encoding="utf-8"
+    )
+    assert "data.polytope" not in vb_js
+    assert "_renderPolytopeSliceSvg" not in vb_js
+    assert "minimal_relaxations" in vb_js
+    assert "prior_points" in vb_js
+    assert "/api/feasibility" in vb_js
+    for dead_k in ("qs_bfu_d", "qs_ring_d", "qs_vna_d", "tip_polytope", "poly_title"):
+        assert dead_k not in I18N, dead_k
     for k, entry in I18N.items():
         assert set(entry.keys()) == {"zh", "en"}, k
         for lang_val in entry.values():

@@ -69,7 +69,7 @@ def _contrast_ratio(fg: str, bg: str) -> float:
 
 
 def test_w5_sipi_touchstone_and_spice_subckt(tmp_path: Path) -> None:
-    assert __version__ == "1.6.0"
+    assert __version__ == "1.7.0"
     freqs = np.linspace(0.0, 20.0e9, 401)
     ch2 = _make_channel_2port(freqs)
     res_se = evaluate_si_pi_channel(
@@ -181,7 +181,7 @@ def test_w5_nondc_tdr_positive_and_negative_controls() -> None:
     net_pos = NetworkData(freq_hz=freqs, s=s_pos, z0=np.array([50.0, 50.0], dtype=np.complex128))
 
     p_kaiser = compute_tdr_profile(net_pos, port=1, method="hermitian_irfft")
-    p_deconv = compute_tdr_profile(net_pos, port=1, method="causal_deconv_tdr")
+    p_deconv = compute_tdr_profile(net_pos, port=1, method="causal_windowed_tdr")
     assert p_deconv.method_used == "causal_windowed_tdr"
     assert p_deconv.precursor_energy_ratio <= p_kaiser.precursor_energy_ratio
     assert p_deconv.precursor_energy_ratio < 0.02
@@ -191,7 +191,7 @@ def test_w5_nondc_tdr_positive_and_negative_controls() -> None:
     s_neg = s_pos.copy()
     s_neg[:, 0, 0] = 0.35 * np.exp(+s_jw * 250e-12) + 0.1 * np.exp(-s_jw * 200e-12)
     net_neg = NetworkData(freq_hz=freqs, s=s_neg, z0=np.array([50.0, 50.0], dtype=np.complex128))
-    res_neg = check_tdr_profile(net_neg, method="causal_deconv_tdr")
+    res_neg = check_tdr_profile(net_neg, method="causal_windowed_tdr")
     assert res_neg.status == CheckStatus.WARN
     assert res_neg.details["precursor_energy_ratio"] > 0.25
 

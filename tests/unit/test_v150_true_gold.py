@@ -1,4 +1,4 @@
-"""Regression tests for Operation True Gold (rfauto-contract v1.6.0)."""
+"""Regression tests for Operation True Gold (rfauto-contract v1.7.0)."""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ from rfauto_contract.services.self_test import run_referee_self_test
 
 
 def test_v150_version_and_strict_self_test() -> None:
-    assert __version__ == "1.6.0"
+    assert __version__ == "1.7.0"
     st = run_referee_self_test()
     assert st["passed"] is True
     assert st["passed_count"] == 6
@@ -132,7 +132,7 @@ def test_tdr_high_resolution_8192_cap_and_honest_naming() -> None:
     s_9k = np.zeros((freqs_9k.size, 2, 2), dtype=np.complex128)
     s_9k[:, 1, 0] = s_9k[:, 0, 1] = 0.95 * np.exp(-1j * 2.0 * math.pi * freqs_9k * 200e-12)
     net_9k = NetworkData(freq_hz=freqs_9k, s=s_9k, z0=np.array([50.0, 50.0]))
-    res_9k = check_tdr_profile(net_9k, port=1, method="causal_deconv_tdr")
+    res_9k = check_tdr_profile(net_9k, port=1, method="causal_windowed_tdr")
     assert res_9k.details["method_used"] == "causal_windowed_tdr"
     assert res_9k.details["clamped_from_freqs"] == 9000
     assert res_9k.details["is_inverse_deconvolution"] is False

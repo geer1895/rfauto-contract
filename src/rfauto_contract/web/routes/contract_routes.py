@@ -85,6 +85,10 @@ def handle_post_rfpack(raw_bytes: bytes, content_type: str = "") -> tuple[int, s
         "mesh_quality",
         "geometry_spec",
         "solver_hints",
+        "poynting_audit",
+        "hb_receipt",
+        "load_pull_receipt",
+        "layout_ports",
     )
     summary["v2_present_keys"] = [k for k in v2_keys if k in payloads]
 

@@ -176,8 +176,11 @@ def compute_stability_analysis(
     band_hz: tuple[float, float] | None = None,
     require_unconditional: bool = False,
     differential_pairs: list[tuple[int, int]] | None = None,
+    z_ref: float = 50.0,
 ) -> dict[str, Any]:
     """Compute 2P stability, 2K-port differential/mixed-mode stability, or N-port audit."""
+    if not math.isfinite(z_ref) or z_ref <= 0.0:
+        raise ValueError(f"z_ref must be finite and > 0, got {z_ref!r}")
     freqs = net.freq_hz
     s_mat = net.s
     if band_hz is not None:
@@ -356,6 +359,16 @@ def compute_stability_analysis(
         }
 
     from rfauto_contract.bounds.active_two_port import compute_two_port_invariants
+    from rfauto_contract.core.renorm import needs_renormalization, renormalize_network
+
+    z0_sub = (
+        net.z0[mask]
+        if (band_hz is not None and net.z0.ndim == 2)
+        else net.z0
+    )
+    net_2p = NetworkData(freq_hz=freqs, s=s_mat, z0=z0_sub, name=net.name)
+    if needs_renormalization(net_2p.z0_matrix(), z_ref):
+        s_mat = renormalize_network(net_2p, z_ref=z_ref).s
 
     summary_2p = _two_port_stability_summary(freqs, s_mat)
     inv = compute_two_port_invariants(s_mat)
@@ -491,6 +504,7 @@ class StabilityCirclesRule:
 
         freqs = net.freq_hz
         s_mat = net.s
+        z0_sub = net.z0
         if config.get("band") is not None:
             f_lo = parse_frequency_hz(config["band"][0])
             f_hi = parse_frequency_hz(config["band"][1])
@@ -506,6 +520,15 @@ class StabilityCirclesRule:
                 )
             freqs = freqs[mask]
             s_mat = s_mat[mask]
+            if net.z0.ndim == 2:
+                z0_sub = net.z0[mask]
+
+        from rfauto_contract.core.renorm import needs_renormalization, renormalize_network
+
+        z_ref = float(config.get("z_ref_ohm", 50.0))
+        net_2p = NetworkData(freq_hz=freqs, s=s_mat, z0=z0_sub, name=net.name)
+        if needs_renormalization(net_2p.z0_matrix(), z_ref):
+            s_mat = renormalize_network(net_2p, z_ref=z_ref).s
 
         summary_2p = _two_port_stability_summary(freqs, s_mat)
         min_mu = float(summary_2p["min_mu1"]) if summary_2p["min_mu1"] is not None else math.nan

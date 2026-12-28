@@ -55,9 +55,7 @@
 6. **4 行家族定位矩阵 + 4 条分流指引**：当前仓库行加粗并标注 `👉 This Repo` / `👉 本仓库`，其余三行一句话划清边界。
 7. **🤖 AI Coding Agent 快速入口**：显式指向本仓库根目录的 `AGENTS.md` 与 `skills/<pkg>/SKILL.md`（以及可选 MCP Server），让用户下载仓库后可直接交给 Agent 上手操作。
 
-各仓库可直接复制使用的双语顶部片段存放在 [`docs/readme_headers/`](readme_headers/)：
-- 英文版：[`header_rfauto.md`](readme_headers/header_rfauto.md)、[`header_rfauto_kb.md`](readme_headers/header_rfauto_kb.md)、[`header_rf_contract.md`](readme_headers/header_rf_contract.md)、[`header_rfauto_helm.md`](readme_headers/header_rfauto_helm.md)
-- 中文版：[`header_rfauto_zh.md`](readme_headers/header_rfauto_zh.md)、[`header_rfauto_kb_zh.md`](readme_headers/header_rfauto_kb_zh.md)、[`header_rf_contract_zh.md`](readme_headers/header_rf_contract_zh.md)、[`header_rfauto_helm_zh.md`](readme_headers/header_rfauto_helm_zh.md)
+（历史兄弟仓库 README 顶部模板目录 `docs/readme_headers/` 已在 v1.7.0 清理；各仓库以自身 `README.md` / `README_zh.md` 为唯一真源。）
 
 ### 2.1 家族统一 AI Agent 就绪规范（`AGENTS.md` + `SKILL.md`）
 

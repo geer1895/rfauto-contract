@@ -67,7 +67,8 @@ def test_w8_touchstone_v21_orders_formats_reference_and_noise(tmp_path: Path) ->
     assert np.allclose(n21.z0, np.array([75.0, 50.0]))
     assert n21.noise is not None
     assert np.isclose(n21.noise.nfmin_db[0], 1.25)
-    assert np.isclose(n21.noise.rn_ohm[0], 0.2 * 75.0)
+    # Touchstone 2.x spec: [Noise Data] Rn is normalized to the option line (# ... R 50).
+    assert np.isclose(n21.noise.rn_ohm[0], 0.2 * 50.0)
 
     # Symmetric 3-port Lower vs Upper must reconstruct identical full matrices.
     sym = np.array(
@@ -273,7 +274,7 @@ def test_w8_spurious_plan_and_cli() -> None:
 
 
 def test_w8_version_skill_mirrors_and_no_windows_paths() -> None:
-    assert __version__ == "1.6.0"
+    assert __version__ == "1.7.0"
     s1 = (REPO_ROOT / "skills" / "rfauto-contract" / "SKILL.md").read_bytes()
     s2 = (REPO_ROOT / ".agents" / "skills" / "rfauto-contract" / "SKILL.md").read_bytes()
     assert s1 == s2

@@ -262,6 +262,10 @@ class SingleFileHtmlReporter:
             "thermal_drift": ("电热频漂", "pl_thermal_drift", "tip_pl_thermal"),
             "calibration_profile": ("材料校准档案", "pl_calibration_profile", "tip_pl_cal"),
             "causal_receipt": ("因果修复回执", "pl_causal_receipt", "tip_pl_causal"),
+            "poynting_audit": ("坡印廷能量审计", "pl_poynting_audit", "tip_pl_poynting"),
+            "hb_receipt": ("谐波平衡回执", "pl_hb_receipt", "tip_pl_hb"),
+            "load_pull_receipt": ("Load-Pull 回执", "pl_load_pull_receipt", "tip_pl_lp"),
+            "layout_ports": ("版图端口映射", "pl_layout_ports", "tip_pl_ports"),
         }
         payload_cards_list: list[str] = []
         if eff_extra:

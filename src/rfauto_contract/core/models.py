@@ -262,7 +262,9 @@ class SpecRuleConfig(BaseModel):
     description: str | None = None
     metric: str
     port_out: int | None = Field(default=None, ge=1)
+    port_out_2: int | None = Field(default=None, ge=1)
     port_in: int | None = Field(default=None, ge=1)
+    nominal_phase_diff_deg: float | None = None
     band: tuple[str | float, str | float]
     op: ComparisonOp
     limit: str | float

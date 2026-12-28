@@ -318,6 +318,13 @@ def db_to_linear_mag(db: float) -> float:
     return float(10.0 ** (db / 20.0))
 
 
+def linear_mag_to_db(mag: float) -> float:
+    """Convert positive linear amplitude/voltage magnitude to decibels (20*log10)."""
+    if isinstance(mag, bool) or not math.isfinite(mag) or mag <= 0.0:
+        raise ValueError(f"Linear magnitude must be finite and > 0, got {mag!r}")
+    return float(20.0 * math.log10(mag))
+
+
 def db_to_linear_power(db: float) -> float:
     """Convert power decibels (10*log10) to linear power ratio."""
     if isinstance(db, bool) or not math.isfinite(db):

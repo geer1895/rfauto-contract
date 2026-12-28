@@ -122,3 +122,27 @@ def aaa_poles(
     eigvals = linalg.eigvals(e_mat, b_mat)
     finite = np.isfinite(eigvals) & (np.abs(eigvals) < 1e12)
     return np.asarray(eigvals[finite], dtype=np.complex128)
+
+
+def aaa_zeros(
+    zj: npt.NDArray[np.complex128],
+    fj: npt.NDArray[np.complex128],
+    wj: npt.NDArray[np.complex128],
+) -> npt.NDArray[np.complex128]:
+    """Compute finite zeros of an AAA barycentric rational function via arrowhead pencil."""
+    m = zj.size
+    if m <= 1:
+        return np.array([], dtype=np.complex128)
+    wf = wj * fj
+    if float(np.max(np.abs(wf))) < 1e-15:
+        return np.array([], dtype=np.complex128)
+    b_mat = np.eye(m + 1, dtype=np.complex128)
+    b_mat[0, 0] = 0.0
+    e_mat = np.zeros((m + 1, m + 1), dtype=np.complex128)
+    e_mat[0, 1:] = wf
+    e_mat[1:, 0] = 1.0
+    e_mat[1:, 1:] = np.diag(zj)
+
+    eigvals = linalg.eigvals(e_mat, b_mat)
+    finite = np.isfinite(eigvals) & (np.abs(eigvals) < 1e12)
+    return np.asarray(eigvals[finite], dtype=np.complex128)

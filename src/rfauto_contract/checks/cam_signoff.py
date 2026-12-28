@@ -17,6 +17,7 @@ Performs 4 deterministic read-only checks without mutating CAD/CAM/Touchstone in
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -376,12 +377,19 @@ class Ipc356Record:
     raw_line: str
 
 
-def _parse_xy_token(line: str, prefix: str) -> str:
-    idx = line.find(prefix)
-    if idx < 0:
-        return ""
-    seg = line[idx : idx + 8].strip()
-    return seg
+def _parse_xy_token(tail: str, raw: str, prefix: str) -> str:
+    # Public IPC-D-356A fixed-column coordinates: X at cols 41:49, Y at cols 49:57.
+    if prefix == "X" and len(raw) >= 49 and raw[41] == "X":
+        cand = raw[41:49].strip()
+        if re.fullmatch(r"X[+-]?\d+", cand):
+            return cand
+    if prefix == "Y" and len(raw) >= 57 and raw[49] == "Y":
+        cand = raw[49:57].strip()
+        if re.fullmatch(r"Y[+-]?\d+", cand):
+            return cand
+    # Fallback for compact / non-padded test records: match prefix + optional sign + digits.
+    m = re.search(rf"{prefix}[+-]?\d+", tail)
+    return m.group(0) if m else ""
 
 
 def parse_ipc356_d356(text: str) -> list[Ipc356Record]:
@@ -390,19 +398,26 @@ def parse_ipc356_d356(text: str) -> list[Ipc356Record]:
     Parses record types ``317`` (through-hole) and ``327`` (SMT) using fixed
     column slices defined by the public IPC-D-356A format:
       - cols 0:3   record type (317 / 327)
-      - cols 3:17  net name (up to 14 chars)
+      - cols 3:17  net name (up to 14 chars; long aliases resolved via ``P  NNAME``)
       - cols 20:26 reference designator
       - cols 27:31 pin number
-      - remainder  access/hole/X/Y coordinate tokens
+      - cols 41:49 X coordinate, cols 49:57 Y coordinate (with compact fallback)
     Comment lines (``C``), parameter lines (``P``), blank lines, and end marker
-    (``999``) are skipped. Non-empty malformed test records raise ``ValueError``.
+    (``999``) are skipped (with ``P  NNAME`` alias mapping applied).
+    Non-empty malformed test records raise ``ValueError``.
     """
+    nname_aliases: dict[str, str] = {}
     records: list[Ipc356Record] = []
     for lineno, raw in enumerate(text.splitlines(), start=1):
         if not raw.strip():
             continue
         rec_type = raw[:3].strip()
-        if rec_type in ("C", "P", "999") or raw.startswith(("C ", "P ", "C\t", "P\t")):
+        if rec_type == "P" or raw.startswith(("P ", "P\t")):
+            m_alias = re.match(r"^P\s+NNAME\S*\s+(\S+)\s+(.+)$", raw.strip())
+            if m_alias:
+                nname_aliases[m_alias.group(1).strip()] = m_alias.group(2).strip()
+            continue
+        if rec_type in ("C", "999") or raw.startswith(("C ", "C\t")):
             continue
         if rec_type in ("317", "327"):
             if len(raw) < 31:
@@ -411,6 +426,7 @@ def parse_ipc356_d356(text: str) -> list[Ipc356Record]:
                     f"(len={len(raw)} < 31): {raw!r}"
                 )
             net_name = raw[3:17].strip()
+            net_name = nname_aliases.get(net_name, net_name)
             refdes = raw[20:26].strip()
             pin = raw[27:31].strip()
             if not net_name:
@@ -418,8 +434,8 @@ def parse_ipc356_d356(text: str) -> list[Ipc356Record]:
                     f"IPC-D-356A line {lineno}: {rec_type} record missing net name."
                 )
             tail = raw[31:]
-            x_coord = _parse_xy_token(tail, "X")
-            y_coord = _parse_xy_token(tail, "Y")
+            x_coord = _parse_xy_token(tail, raw, "X")
+            y_coord = _parse_xy_token(tail, raw, "Y")
             if not refdes:
                 raise ValueError(
                     f"IPC-D-356A line {lineno}: {rec_type} record missing refdes."
@@ -899,32 +915,37 @@ def _check_stackup_dfm(spec: StackupDfmSpec) -> list[CheckResult]:
     if spec.etch_sidewall_deg is not None:
         angle = spec.etch_sidewall_deg
         angle_ok = spec.etch_sidewall_min_deg <= angle <= spec.etch_sidewall_max_deg
+        # Symmetric trapezoidal etch model around nominal trace_width_um:
+        # w_top = w_nom - half_dw, w_bot = w_nom + half_dw, where
+        # delta_w = w_bot - w_top = 2 * t_cu / tan(angle), half_dw = t_cu / tan(angle).
         delta_w_um = 2.0 * spec.copper_thickness_um / math.tan(math.radians(angle))
-        if delta_w_um >= spec.trace_width_um:
+        half_dw_um = 0.5 * delta_w_um
+        if half_dw_um >= spec.trace_width_um:
             results.append(
                 CheckResult(
                     rule_id="checks.cam.dfm.etch_roughness",
                     category="cam",
                     tier=VerdictTier.HARD_VIOLATION,
                     status=CheckStatus.FAIL,
-                    measured=delta_w_um,
+                    measured=half_dw_um,
                     limit=spec.trace_width_um,
-                    margin=spec.trace_width_um - delta_w_um,
+                    margin=spec.trace_width_um - half_dw_um,
                     units="um",
                     message=(
-                        f"OVER_ETCH_OPEN: trapezoidal etch loss delta_w={delta_w_um:.2f} um "
+                        f"OVER_ETCH_OPEN: top etch loss half_dw={half_dw_um:.2f} um "
                         f">= trace_width={spec.trace_width_um:.2f} um "
                         f"(sidewall={angle:.1f} deg, Cu={spec.copper_thickness_um:.1f} um); "
                         "top trace width collapses to <= 0 um."
                     ),
                     remediation_hint=(
                         "Increase trace width, reduce copper thickness, or steepen etch "
-                        "sidewall angle so delta_w < trace_width."
+                        "sidewall angle so half_dw = t_cu / tan(angle) < trace_width."
                     ),
                     details={
                         "reason_code": "OVER_ETCH_OPEN",
                         "etch_sidewall_deg": angle,
                         "delta_w_um": delta_w_um,
+                        "half_dw_um": half_dw_um,
                         "trace_width_um": spec.trace_width_um,
                         "derived": True,
                     },
@@ -932,7 +953,6 @@ def _check_stackup_dfm(spec: StackupDfmSpec) -> list[CheckResult]:
             )
             w_eff_top = None
         else:
-            half_dw_um = 0.5 * delta_w_um
             w_eff_top = spec.trace_width_um - half_dw_um
         if w_eff_top is not None:
             w_eff_bot = spec.trace_width_um + half_dw_um
@@ -950,12 +970,15 @@ def _check_stackup_dfm(spec: StackupDfmSpec) -> list[CheckResult]:
             z0_lo = spec.z0_nominal_ohm * (z0_hj_bot / z0_hj_nom)
             delta_z0_corner = 0.5 * (z0_hi - z0_lo)
 
-            skin_depth_m = math.sqrt(
-                1.0 / (math.pi * spec.f_max_hz * MU0_H_PER_M * SIGMA_CU_S_PER_M)
+            from rfauto_contract.bounds.analytical_bounds import (
+                compute_hammerstad_roughness_factor,
+                compute_skin_depth_m,
             )
+
+            skin_depth_m = compute_skin_depth_m(spec.f_max_hz, sigma_s_per_m=SIGMA_CU_S_PER_M)
             skin_depth_um = max(skin_depth_m * 1e6, 1e-6)
-            k_hammerstad = 1.0 + (2.0 / math.pi) * math.atan(
-                1.4 * (spec.foil_rq_um / skin_depth_um) ** 2
+            k_hammerstad = compute_hammerstad_roughness_factor(
+                spec.f_max_hz, spec.foil_rq_um * 1e-6, sigma_s_per_m=SIGMA_CU_S_PER_M
             )
             if spec.huray_sphere_radius_um is not None and spec.huray_surface_ratio is not None:
                 k_rough = 1.0 + spec.huray_surface_ratio / (

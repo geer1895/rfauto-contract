@@ -44,7 +44,7 @@ def parse_citifile_text(
 
     name = source_path.name if source_path is not None else "citifile_network"
     n_freqs_decl: int | None = None
-    data_specs: list[tuple[int, int, str]] = []
+    data_specs: list[tuple[int, int, str] | None] = []
     freqs_list: list[float] = []
     data_blocks: list[list[tuple[float, float]]] = []
 
@@ -60,22 +60,26 @@ def parse_citifile_text(
                 n_freqs_decl = int(mv.group(3))
         elif up.startswith("DATA "):
             md = _DATA_RE.match(ln)
-            if not md:
-                raise TouchstoneLoadError(f"Unsupported CITIFILE DATA declaration: {ln!r}")
-            data_specs.append((int(md.group(1)), int(md.group(2)), md.group(3).upper()))
+            if md:
+                data_specs.append((int(md.group(1)), int(md.group(2)), md.group(3).upper()))
+            else:
+                # Tolerate non-S auxiliary DATA blocks (e.g., DATA Z0, DATA NOISE).
+                data_specs.append(None)
         elif up == "VAR_LIST_BEGIN":
             i += 1
             while i < len(lines) and lines[i].upper() != "VAR_LIST_END":
                 freqs_list.append(float(lines[i]))
                 i += 1
         elif up == "BEGIN":
+            cur_spec = data_specs[len(data_blocks)] if len(data_blocks) < len(data_specs) else None
             i += 1
             rows: list[tuple[float, float]] = []
             while i < len(lines) and lines[i].upper() != "END":
-                parts = [p.strip() for p in lines[i].replace(",", " ").split() if p.strip()]
-                if len(parts) < 2:
-                    raise TouchstoneLoadError(f"Malformed CITIFILE data row: {lines[i]!r}")
-                rows.append((float(parts[0]), float(parts[1])))
+                if cur_spec is not None:
+                    parts = [p.strip() for p in lines[i].replace(",", " ").split() if p.strip()]
+                    if len(parts) < 2:
+                        raise TouchstoneLoadError(f"Malformed CITIFILE data row: {lines[i]!r}")
+                    rows.append((float(parts[0]), float(parts[1])))
                 i += 1
             data_blocks.append(rows)
         i += 1
@@ -92,10 +96,18 @@ def parse_citifile_text(
             f"({len(data_blocks)})."
         )
 
+    s_pairs = [
+        (spec, rows)
+        for spec, rows in zip(data_specs, data_blocks, strict=True)
+        if spec is not None
+    ]
+    if not s_pairs:
+        raise TouchstoneLoadError("CITIFILE contains no S[i,j] DATA blocks.")
+
     n_freqs = len(freqs_list)
-    n_ports = max(max(r, c) for r, c, _ in data_specs)
+    n_ports = max(max(r, c) for (r, c, _), _ in s_pairs)
     s_mat = np.zeros((n_freqs, n_ports, n_ports), dtype=np.complex128)
-    for (r_idx, c_idx, fmt), rows in zip(data_specs, data_blocks, strict=True):
+    for (r_idx, c_idx, fmt), rows in s_pairs:
         if len(rows) != n_freqs:
             raise TouchstoneLoadError(
                 f"CITIFILE block S[{r_idx},{c_idx}] has {len(rows)} rows, expected {n_freqs}."

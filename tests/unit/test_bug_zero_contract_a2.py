@@ -18,7 +18,6 @@ from rfauto_contract.bounds.analytical_bounds import (
 )
 from rfauto_contract.bounds.foster_reactance import FosterReactanceRule
 from rfauto_contract.checks.arbitration import compute_fsv_metrics
-from rfauto_contract.checks.corners import estimate_yield_subset_simulation
 from rfauto_contract.checks.uncertainty import evaluate_joint_corner_mc_yield
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import ContractSpec, DeviceCapabilities, NetworkData
@@ -36,22 +35,6 @@ def test_p0_binomial_multisection_transformer_pozar_556() -> None:
     theta_m = (math.pi / 4.0) * (2.0 - fbw)
     gamma_edge = 0.5 * math.log(2.0) * (math.cos(theta_m) ** 2)
     assert gamma_edge == pytest.approx(0.1, abs=1e-6)
-
-
-def test_p0_subset_simulation_detailed_balance_no_double_count() -> None:
-    """OU/Crank-Nicolson proposal must NOT double-count prior (stationary var == 1.0)."""
-    # Tail probability P(u0 > 3.0) ~= 0.0013499
-    res = estimate_yield_subset_simulation(
-        lambda x: 3.0 - x[:, 0],
-        nominal_mean=np.array([0.0, 0.0]),
-        nominal_std=np.array([1.0, 1.0]),
-        n_per_level=2000,
-        p0=0.1,
-        max_levels=5,
-        seed=123,
-    )
-    # With double-counted prior, var shrank to 0.5 and pf collapsed to ~1e-5!
-    assert 0.0004 < res["pf_estimate"] < 0.004
 
 
 def test_p0_joint_corner_clopper_pearson_no_pooling_inflation() -> None:
