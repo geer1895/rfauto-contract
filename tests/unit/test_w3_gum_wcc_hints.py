@@ -30,7 +30,7 @@ from rfauto_contract.io.rfpack import export_adaptive_solver_hints
 
 
 def test_version_160() -> None:
-    assert __version__ == "1.7.0"
+    assert __version__ == "1.8.0"
 
 
 def test_gum_uncertainty_welch_satterthwaite_and_guard_bands() -> None:

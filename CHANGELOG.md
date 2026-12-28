@@ -2,6 +2,25 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [1.8.0] - 2026-12-28
+
+### Fixed & Enhanced (Real-World Multi-Port, Diff Symmetry & Encoding Hardening)
+- **Touchstone comment metadata & `! Port Impedance` fix**:
+  - `core/models.py`: added read-only `port_names: tuple[str, ...] = ()`, `is_renormalized: bool | None = None`, and `header_warnings: tuple[str, ...] = ()` to `NetworkData`, propagated across `core/renorm.py`, `checks/forensics.py` (`_zero_fill_unmeasured`), `forensics/fault_injector.py`, and `core/ports.py` (`permute_network`).
+  - `io/touchstone_fast.py`, `io/touchstone21.py`, `io/touchstone.py`: added shared `parse_touchstone_comments(lines, n_ports)` (case-insensitive sparse `! Port[k] = <name>` and `!Data is not renormalized`). Fixed silent 50 Ohm overwrite when `! Port Impedance ...` comments are present (parses exact complex `z0(F, N)` or `(N,)`, raises `FallbackToSkrf` when unparseable).
+  - `services/diagnosis.py` & `checks/forensics.py`: emit `metadata["renormalization_warning"]` and `checks.forensics.renormalization` WARN when `is_renormalized is False`; attach `port_name` to `blame_attribution` and `per_port_tdr` when available.
+- **Multi-port non-Port-1 input & permutation alignment**:
+  - `core/ports.py`: added `permute_network`, `detect_input_port`, `detect_output_ports`, `select_dominant_transmission_pair`, and `infer_port_alignment`.
+  - `checks/arbitration.py`: select highest-energy off-diagonal pair in `_select_center_freq_channel`; report `worst_mag_diff_pair` and `per_pair_max_mag_diff_db`; detect `PORT_PERMUTATION_SUSPECTED` with suggested `--port-map`.
+  - `reporters/charts.py`, `web/routes/inspect_routes.py`, `integrations/cli.py` (`inspect` / `inspect --init`), `checks/metrics.py` (`_m_phase_balance_deg`), `checks/cam_signoff.py`: stop truncating Port 5+, honor detected non-Port-1 inputs (e.g. `! Port[5] = P0`), preserve ordinary 2-port / Port-1 behavior, and warn on `port_names` permutations in CAM signoff.
+- **Bidirectional symmetric `diff` & 4-cell `pass_fail_matrix`**:
+  - `engine/runner.py` (`diff_networks`), `reporters/markdown_pr.py`, `integrations/cli.py`, `integrations/mcp_server.py`: preserved v1.4.1/v1.4.3 default fields and exit codes; added incremental `pass_fail_matrix` (`both_pass`, `both_fail`, `only_base_pass`, `only_candidate_pass`, fractions, `disagreement_bands_ghz`, `worst_port_pair`, `worst_disagreement_freq_hz`), `any_disagreement`, `any_improvement`, `bidirectional_status`, and opt-in `--symmetric` / `--fail-on-disagreement` / `--port-map` / `--auto-align-ports` (plus `max_mag_diff_db` / `max_complex_rel_err` / `fail_on_divergence` on `rf_diff_sparams`).
+- **Multi-dot filenames, Chinese encodings, GBK consoles & `topology_class` synonyms**:
+  - `io/touchstone.py`: rewrote `write_touchstone` in pure UTF-8 Python (no `skrf` `get_extn()` multi-dot truncation or `ISO-8859-1` crash; Touchstone v1.1 line wrapping; preserves `port_names`, `is_renormalized=False`, and complex/freq-varying `z0`).
+  - `core/text_io.py`: added `PROGRESSIVE_ENCODINGS = ("gb18030", "latin-1")` progressive decoding used by Touchstone, TS 2.1, CITIfile, and MDIF loaders.
+  - `integrations/cli.py`: reconfigure `stdout`/`stderr` with `errors="replace"` for Windows GBK terminals.
+  - `core/models.py`: added `topology_class` synonym normalization (`power_divider`/`wilkinson`/`splitter`/`combiner` -> `divider`, etc.) and optional `topology_subtype: str | None = None` on `DeviceCapabilities` (keeping `extra="forbid"`).
+
 ## [1.7.0] - 2026-12-28
 
 ### Rescued, Fixed, Pruned & Hardened (Round-3 Three-Way Master Plan)

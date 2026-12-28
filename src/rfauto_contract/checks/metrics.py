@@ -11,6 +11,7 @@ import numpy.typing as npt
 
 from rfauto_contract.bounds.active_two_port import compute_two_port_invariants
 from rfauto_contract.core.models import NetworkData, SpecRuleConfig
+from rfauto_contract.core.ports import detect_input_port, detect_output_ports
 from rfauto_contract.core.units import (
     parse_angle_deg,
     parse_db,
@@ -399,10 +400,10 @@ def _m_phase_balance_deg(
     if net.n_ports < 3:
         raise ValueError("phase_balance_deg requires at least a 3-port network.")
     sub_s = net.s[mask]
-    p_in = (rule.port_in - 1) if rule.port_in is not None else 0
+    p_in = (rule.port_in - 1) if rule.port_in is not None else detect_input_port(net)
     if p_in < 0 or p_in >= net.n_ports:
         raise ValueError(f"port_in={rule.port_in} out of range [1, {net.n_ports}]")
-    default_outs = [k for k in range(net.n_ports) if k != p_in]
+    default_outs = detect_output_ports(net, p_in)
     if rule.port_out is not None and rule.port_out_2 is not None:
         out1, out2 = rule.port_out - 1, rule.port_out_2 - 1
     elif rule.port_out is not None:

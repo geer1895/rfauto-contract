@@ -18,14 +18,14 @@
   <img alt="RFAuto Ecosystem" src="https://img.shields.io/badge/RFAuto-S--Param%20Checker-059669?style=flat-square" />
   <img alt="100% Standalone" src="https://img.shields.io/badge/100%25-Standalone-059669?style=flat-square" />
   <img alt="Zero-Solver · Zero-LLM" src="https://img.shields.io/badge/Zero--Solver-Zero--LLM-475569?style=flat-square" />
-  <img alt="状态: 维护版 v1.7.0" src="https://img.shields.io/badge/Status-Maintenance%20(v1.7.0)-059669?style=flat-square" />
+  <img alt="状态: 维护版 v1.8.0" src="https://img.shields.io/badge/Status-Maintenance%20(v1.8.0)-059669?style=flat-square" />
 </p>
 
 <p align="center">
   <strong>技术说明：</strong> <a href="docs/TECHNICAL_OVERVIEW_zh.md">图文技术指南（流程 · 截图 · 踩坑复盘）</a> · <a href="docs/TECHNICAL_OVERVIEW.md">Technical Guide (EN)</a> · <a href="AGENTS.md">AGENTS.md</a> · <a href="llms.txt">llms.txt</a>
 </p>
 
-> **项目状态 — Bug 修复维护版（`v1.7.0`）：** 核心检查功能已经开发完毕并通过验证，包括 40 条与代码双向核对的物理极限、只读 `.sNp`/`.ts`/`.cti`/`.mdf` 体检、多端口混模与内部环路稳定性、相控阵扫描盲点、功放 X 参数/Load-Pull 大信号检查、IEEE 370/TRL/12 项误差分析，以及投板前 Gerber / `IPC-D-356A` 网表核对。后续基本不再加新功能，只修 Bug 和兼容新仪器格式。可以先看 [中文图文技术指南](docs/TECHNICAL_OVERVIEW_zh.md)、[英文技术指南](docs/TECHNICAL_OVERVIEW.md)、[适用条件与盲区说明（FIDELITY.md）](docs/FIDELITY.md)、[数学规范](docs/MATHEMATICAL_SPEC.md) 或 [实战教程](docs/TUTORIAL_zh.md)。
+> **项目状态 — Bug 修复维护版（`v1.8.0`）：** 核心检查功能已经开发完毕并通过验证，包括 40 条与代码双向核对的物理极限、只读 `.sNp`/`.ts`/`.cti`/`.mdf` 体检、多端口混模与内部环路稳定性、相控阵扫描盲点、功放 X 参数/Load-Pull 大信号检查、IEEE 370/TRL/12 项误差分析，以及投板前 Gerber / `IPC-D-356A` 网表核对。后续基本不再加新功能，只修 Bug 和兼容新仪器格式。可以先看 [中文图文技术指南](docs/TECHNICAL_OVERVIEW_zh.md)、[英文技术指南](docs/TECHNICAL_OVERVIEW.md)、[适用条件与盲区说明（FIDELITY.md）](docs/FIDELITY.md)、[数学规范](docs/MATHEMATICAL_SPEC.md) 或 [实战教程](docs/TUTORIAL_zh.md)。
 
 ## 30 秒看懂：它是干什么的？
 
@@ -81,7 +81,7 @@
 
 ```bash
 # 方式 A：直接安装从 GitHub Release 下载的 wheel 包（离线开箱即用）
-pip install rfauto_contract-1.7.0-py3-none-any.whl
+pip install rfauto_contract-1.8.0-py3-none-any.whl
 
 # 方式 B：解压 GitHub 源码压缩包（ZIP/tar.gz）后直接安装
 pip install .   # 需要 MCP 工具可改用：pip install ".[mcp]"
@@ -92,7 +92,7 @@ cd rfauto-contract
 pip install -e ".[mcp]"   # 或：pip install -e .  /  pip install -e ".[dev]"
 
 # 方式 D：在 CI 或其他环境里直接按 Tag 安装固定版本
-pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.7.0"
+pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.8.0"
 ```
 
 与 `rfauto`、`rfauto-kb`、`rfauto-helm` 装在同一环境里时，无需任何硬性代码依赖，既能通过 `.rfpack.zip` 等标准文件互通，也会自动注册 `entry_points`。
@@ -186,7 +186,7 @@ print(report.overall_status.value, report.exit_code)
 - **不强绑 `rfauto`**：装在一起就能自动挂载 `rfauto.hooks`、`rfauto.exporters` 和 `rfauto.candidate_gates`；源代码里没有任何 `import rfauto`。
 
 <details>
-<summary><b>展开查看详细规格与数据集说明（`v1.7.0`）</b></summary>
+<summary><b>展开查看详细规格与数据集说明（`v1.8.0`）</b></summary>
 
 - **文件读取**：纯 NumPy 快速 Touchstone 1.0/2.0 读取器（`io/touchstone_fast.py`）+ `.cti` / `.mdf` / TS 2.1 统一入口（`io/touchstone.py`）。
 - **规则与指标**：40 条 SymPy 与源码双向核对的物理极限（`30` 基础 + `10` 系统；`6` 条读 `.sNp` + `34` 条解析计算）、27 条实时权衡曲线与 29 项指标（含免解卷绕群时延和相位线性度）。
@@ -216,7 +216,7 @@ print(report.overall_status.value, report.exit_code)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {1.7.0},
+  version = {1.8.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -226,4 +226,4 @@ print(report.overall_status.value, report.exit_code)
 
 ## 更新日志
 
-更新日志：本次更新了 `v1.7.0`（第三轮三向总计划），修复并补齐 `spurious_plan.py` 上变频高低边 LO 命名与 `off_sign` 代数符号并开放 `--mode`/`--f-lo-min-ghz`/`--f-lo-max-ghz`/`--guard-band-mhz`/`--spur-table-dbc` CLI 参数，恢复宽带 Redheffer 星乘级联预算 `evaluate_broadband_mismatch_budget`（非无源 `.s2p` 严格 `HARD_VIOLATION` 退出码 2，接入 `budget --broadband` CLI 与 `rf_calc_link_budget` MCP）及 `linear_mag_to_db`，并将失效的 Web UI `polytopePanel` 重构为直连 `/api/feasibility` 的四轴独立可行性与放宽建议面板。优化并修复了全部 8 项 P1 物理/格式缺陷（4P 差分 IEEE 370 `100 Ω`/`25 Ω` 参考、TDR `z_ref` 重整化与移除误导别名 `causal_deconv_tdr`、三大解析器统一按选项行 `# ... R <val>` 归一化 `[Noise Data]` `Rn` 且写出真实 `noise.z0_ohm`、`phase_balance_deg` 0°/90°/180° 标称相位包裹、PDN 非并联 `OUT_OF_SCOPE` 与开路 `Z11`、2P 稳定性 `z_ref` 重整化、IPC-D-356A `P  NNAME` 长网名别名/定列 X/Y/一致性 `OVER_ETCH_OPEN`/复用趋肤深度与粗糙度公式、`.xnp` 四维谐波审计与 Load-Pull 空格复数对）及关键 P2 项（CTLE 扫描重算 `xtalk_rms_mv` 与 `--diff-pairs`、`differential_pairs` 归因与最高 16P 网格间无源检查、公开 `checks.aaa.aaa_zeros`、`.rfpack.zip` v2 扩展键、`.s<N>p`/`.cti`/`.mdf` 批量发现与相对路径键、`contract` 下生效 `eps_eff`、CITIFILE 辅助 `DATA` 块容忍、以及 25 个 MCP 工具完整对齐与统一 `exit_code`）。以及对于 `corners.py` 在线回调采样、`build_ota_chamber_budget`、`docs/readme_headers/`、死 i18n 键和 `services/pareto.py` 27 条曲线统一 `_make_curve` 及复用 `compute_balun_cmrr_db` 实现了更改。目前版本 v1.7.0
+更新日志：本次更新了 `v1.8.0`，面向真实多端口工程、双向差分仲裁与中文编码场景完成全面加固：在 `NetworkData` 新增只读 `port_names`、`is_renormalized`、`header_warnings` 字段并贯通重整化、掩模取证、故障注入与端口置换；新增共享 `parse_touchstone_comments` 解析稀疏 `! Port[k] = <name>` 与 `!Data is not renormalized` 注释，修复 `! Port Impedance` 静默覆盖 50 Ω 的高危缺陷（精确解析复数 `z0(F, N)` 或交由 `FallbackToSkrf` 处理），并在诊断报告中输出 `renormalization_warning` 及带 `port_name` 的 `blame_attribution`/`per_port_tdr`。新增 `core/ports.py`（`permute_network`、`detect_input_port`、`infer_port_alignment`），全面修复非 Port 1 输入（如 `! Port[5] = P0`）、图表 Port 5+ 截断、`inspect`/`inspect --init`、`phase_balance_deg`、仲裁通道选择及 `PORT_PERMUTATION_SUSPECTED` 预警。为 `diff` 与 `rf_diff_sparams` 新增逐频点 4 格 `pass_fail_matrix`、`any_disagreement`、`any_improvement`、`bidirectional_status` 与 `--symmetric`/`--fail-on-disagreement`/`--port-map`/`--auto-align-ports`（默认字段与退出码 100% 兼容 `v1.4.x`）。以纯 Python UTF-8 重写 `write_touchstone`（根治 `foo_s0.75.s2p` 多点文件名丢扩展名及中文注释崩溃），新增 `utf-8 -> gb18030 -> latin-1` 渐进解码、Windows GBK 终端 `errors="replace"` 防护，并为 `DeviceCapabilities.topology_class` 增加常见射频同义词规范化与可选 `topology_subtype`。目前版本 v1.8.0

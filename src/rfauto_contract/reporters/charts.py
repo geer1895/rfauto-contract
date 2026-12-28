@@ -309,19 +309,38 @@ def extract_interactive_chart_data(
         series["s21_db"] = [_safe_float(20.0 * np.log10(max(abs(c), 1e-15)), 3) for c in s21_arr]
 
     # Rich per-pair traces for arbitrary S_ij switching (mag, phase, group delay, VSWR).
+    from rfauto_contract.core.ports import detect_input_port, select_dominant_transmission_pair
+
     n_p = nominal.n_ports
+    p_in = detect_input_port(nominal)
+    dom_out, dom_in = select_dominant_transmission_pair(nominal, p_in)
+    series["input_port"] = p_in + 1
+    series["dominant_pair"] = f"S{dom_out + 1}{dom_in + 1}"
+    if nominal.port_names:
+        series["port_labels"] = list(nominal.port_names)
+
     pair_list: list[tuple[int, int]] = []
     if n_p <= 4:
         for i in range(n_p):
             for j in range(n_p):
                 pair_list.append((i, j))
     else:
-        for i in range(min(n_p, 4)):
+        # Preserve ALL diagonal reflections (including Port 5+) + highest-energy tx channels.
+        for i in range(n_p):
             pair_list.append((i, i))
-            for j in range(min(n_p, 4)):
-                if i != j:
-                    pair_list.append((i, j))
-        pair_list = pair_list[:16]
+        off_scored: list[tuple[float, int, int]] = []
+        for i in range(n_p):
+            for j in range(n_p):
+                if i == j:
+                    continue
+                energy = float(np.mean(np.abs(nominal.s[idx, i, j]) ** 2))
+                off_scored.append((energy, i, j))
+        off_scored.sort(key=lambda item: (-item[0], item[1], item[2]))
+        budget = max(12, n_p)
+        chosen_off = [(i, j) for _, i, j in off_scored[:budget]]
+        if (dom_out, dom_in) != (dom_in, dom_in) and (dom_out, dom_in) not in chosen_off:
+            chosen_off.insert(0, (dom_out, dom_in))
+        pair_list.extend(chosen_off)
 
     f_sub = nominal.freq_hz[idx]
     pairs_map: dict[str, dict[str, Any]] = {}

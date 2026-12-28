@@ -310,6 +310,18 @@
           "$ref": "#/$defs/DeviceTopology",
           "default": "generic"
         },
+        "topology_subtype": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Topology Subtype"
+        },
         "artifact_origin": {
           "default": "em_simulation",
           "enum": [

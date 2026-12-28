@@ -162,6 +162,13 @@ def rf_diff_sparams(
     contract_path: str | None = None,
     *,
     arbitrate: bool = False,
+    max_mag_diff_db: float | None = None,
+    max_complex_rel_err: float | None = None,
+    fail_on_divergence: bool = False,
+    symmetric: bool = False,
+    fail_on_disagreement: bool = False,
+    port_map: list[int] | None = None,
+    auto_align_ports: bool = False,
 ) -> dict[str, Any]:
     """Compute semantic diff or decoupled dual-solver arbitration between two .sNp files."""
     try:
@@ -172,8 +179,23 @@ def rf_diff_sparams(
         return {"error": str(exc), "exit_code": 3, "is_error": True}
     if arbitrate:
         from rfauto_contract.checks.arbitration import arbitrate_solvers
+        from rfauto_contract.core.ports import infer_port_alignment, permute_network
 
-        arb = arbitrate_solvers(base_net, cand_net)
+        if port_map is not None:
+            try:
+                cand_net = permute_network(cand_net, port_map)
+            except ValueError as exc:
+                return {"error": str(exc), "exit_code": 3, "is_error": True}
+        elif auto_align_ports:
+            inferred = infer_port_alignment(base_net, cand_net)
+            if inferred is not None and inferred != list(range(1, base_net.n_ports + 1)):
+                cand_net = permute_network(cand_net, inferred)
+        arb_kw: dict[str, Any] = {}
+        if max_mag_diff_db is not None:
+            arb_kw["max_mag_diff_db"] = max_mag_diff_db
+        if max_complex_rel_err is not None:
+            arb_kw["max_complex_rel_err"] = max_complex_rel_err
+        arb = arbitrate_solvers(base_net, cand_net, **arb_kw)
         data = arb.model_dump(mode="json")
         ec = (
             2
@@ -183,10 +205,29 @@ def rf_diff_sparams(
         data["exit_code"] = ec
         data["is_error"] = ec != 0
         return data
-    out = diff_networks(base_net, cand_net, spec)
-    reg = bool(out.get("any_regression", False))
-    out["exit_code"] = 1 if reg else 0
-    out["is_error"] = reg
+    try:
+        out = diff_networks(
+            base_net,
+            cand_net,
+            spec,
+            max_mag_diff_db=max_mag_diff_db,
+            max_complex_rel_err=max_complex_rel_err,
+            symmetric=symmetric,
+            fail_on_disagreement=fail_on_disagreement,
+            port_map=port_map,
+            auto_align_ports=auto_align_ports,
+        )
+    except ValueError as exc:
+        return {"error": str(exc), "exit_code": 3, "is_error": True}
+    if symmetric or fail_on_disagreement:
+        fail_flag = bool(out.get("any_disagreement", False))
+    else:
+        fail_flag = bool(
+            out.get("any_regression", False)
+            or (fail_on_divergence and out.get("diverged", False))
+        )
+    out["exit_code"] = 1 if fail_flag else 0
+    out["is_error"] = fail_flag
     return out
 
 
@@ -1023,7 +1064,7 @@ def create_mcp_server() -> Any:
             "Optional MCP dependency is not installed. "
             'Install it with: pip install -e ".[mcp]" '
             "(or from GitHub Release / "
-            "git+https://github.com/geer1895/rfauto-contract.git@v1.7.0#egg=rfauto-contract[mcp])"
+            "git+https://github.com/geer1895/rfauto-contract.git@v1.8.0#egg=rfauto-contract[mcp])"
         ) from exc
 
     server = FastMCP("rfauto-contract")

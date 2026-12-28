@@ -127,6 +127,9 @@ class NetworkData:
     name: str = ""
     noise: NoiseData | None = None
     reference_issues: tuple[str, ...] = ()
+    port_names: tuple[str, ...] = ()
+    is_renormalized: bool | None = None
+    header_warnings: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         freq_arr: npt.NDArray[np.float64] = np.array(self.freq_hz, dtype=np.float64, copy=True)
@@ -159,6 +162,8 @@ class NetworkData:
         object.__setattr__(self, "freq_hz", freq_arr)
         object.__setattr__(self, "s", s_arr)
         object.__setattr__(self, "z0", z0_arr)
+        object.__setattr__(self, "port_names", tuple(str(x) for x in self.port_names))
+        object.__setattr__(self, "header_warnings", tuple(str(x) for x in self.header_warnings))
 
     @property
     def n_ports(self) -> int:
@@ -197,6 +202,35 @@ class NetworkData:
         return mat
 
 
+_TOPOLOGY_SYNONYMS: dict[str, DeviceTopology] = {
+    "power_divider": DeviceTopology.DIVIDER,
+    "wilkinson": DeviceTopology.DIVIDER,
+    "splitter": DeviceTopology.DIVIDER,
+    "combiner": DeviceTopology.DIVIDER,
+    "hybrid": DeviceTopology.COUPLER,
+    "balun": DeviceTopology.COUPLER,
+    "directional_coupler": DeviceTopology.COUPLER,
+    "bpf": DeviceTopology.FILTER,
+    "lpf": DeviceTopology.FILTER,
+    "hpf": DeviceTopology.FILTER,
+    "diplexer": DeviceTopology.FILTER,
+    "duplexer": DeviceTopology.FILTER,
+    "resonator": DeviceTopology.FILTER,
+    "amplifier": DeviceTopology.LNA,
+    "amp": DeviceTopology.LNA,
+    "tline": DeviceTopology.INTERCONNECT,
+    "microstrip": DeviceTopology.INTERCONNECT,
+    "waveguide": DeviceTopology.INTERCONNECT,
+    "attenuator": DeviceTopology.GENERIC,
+    "switch": DeviceTopology.GENERIC,
+    "phase_shifter": DeviceTopology.GENERIC,
+}
+
+
+def _normalize_topology_token(raw: str) -> str:
+    return raw.strip().lower().replace("-", "_").replace(" ", "_")
+
+
 class DeviceCapabilities(BaseModel):
     """Explicit physical declarations controlling rule routing & Assumptions-as-Code."""
 
@@ -207,8 +241,34 @@ class DeviceCapabilities(BaseModel):
     linear_small_signal: bool = True
     num_ports: int = Field(ge=1)
     topology_class: DeviceTopology = DeviceTopology.GENERIC
+    topology_subtype: str | None = None
     artifact_origin: Literal["em_simulation", "vna_measurement"] = "em_simulation"
     differential_pairs: list[tuple[int, int]] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _capture_topology_subtype(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        raw_topo = data.get("topology_class")
+        if isinstance(raw_topo, str):
+            norm = _normalize_topology_token(raw_topo)
+            if norm in _TOPOLOGY_SYNONYMS and data.get("topology_subtype") is None:
+                updated = dict(data)
+                updated["topology_subtype"] = norm
+                updated["topology_class"] = _TOPOLOGY_SYNONYMS[norm]
+                return updated
+        return data
+
+    @field_validator("topology_class", mode="before")
+    @classmethod
+    def _normalize_topology_class(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            norm = _normalize_topology_token(value)
+            if norm in _TOPOLOGY_SYNONYMS:
+                return _TOPOLOGY_SYNONYMS[norm]
+            return norm
+        return value
 
     @model_validator(mode="after")
     def _validate_differential_pairs(self) -> DeviceCapabilities:

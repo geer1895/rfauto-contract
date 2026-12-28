@@ -24,6 +24,7 @@ from rfauto_contract.checks.time_domain import (
 from rfauto_contract.checks.undersampling import check_undersampling
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractReport, NetworkData
+from rfauto_contract.core.ports import port_name_for_index
 from rfauto_contract.engine.cache import ResultCache, hash_file_sha256
 from rfauto_contract.io.touchstone import load_touchstone
 
@@ -145,6 +146,28 @@ def diagnose_network(
         r_ig = check_intergrid_passivity(net, artifact_origin=origin)
         if r_ig.status != CheckStatus.OUT_OF_SCOPE:
             results.append(r_ig)
+    if net.is_renormalized is False:
+        results.append(
+            CheckResult(
+                rule_id="checks.forensics.renormalization",
+                category="forensics",
+                tier=VerdictTier.MODEL_BENCHMARK,
+                status=CheckStatus.WARN,
+                message=(
+                    "Data is not renormalized (!Data is not renormalized); verify per-port "
+                    "reference impedances before comparing or interpreting S-parameters."
+                ),
+                remediation_hint=(
+                    "Confirm per-port complex Z0 values (from '! Port Impedance' or [Reference]) "
+                    "and explicitly renormalize to a common reference (e.g. 50 Ohm) before "
+                    "comparing across solvers or specs."
+                ),
+                details={
+                    "is_renormalized": False,
+                    "header_warnings": list(net.header_warnings),
+                },
+            )
+        )
     if net.reference_issues:
         results.append(
             CheckResult(
@@ -219,18 +242,20 @@ def diagnose_network(
         ):
             loc = localize_tdr_fault(prof, z_ref=z_ref_p, eps_eff=eps_eff)
             p_status = CheckStatus.WARN if prof.precursor_energy_ratio > 0.05 else CheckStatus.PASS
-            per_port_tdr.append(
-                {
-                    "port": p_idx,
-                    "z_ref_ohm": z_ref_p,
-                    "status": p_status.value,
-                    "z_min_ohm": prof.z_min_ohm,
-                    "z_max_ohm": prof.z_max_ohm,
-                    "peak_discontinuity_ps": prof.peak_discontinuity_time_s * 1e12,
-                    "precursor_energy_ratio": prof.precursor_energy_ratio,
-                    "fault_localization": loc,
-                }
-            )
+            tdr_entry: dict[str, Any] = {
+                "port": p_idx,
+                "z_ref_ohm": z_ref_p,
+                "status": p_status.value,
+                "z_min_ohm": prof.z_min_ohm,
+                "z_max_ohm": prof.z_max_ohm,
+                "peak_discontinuity_ps": prof.peak_discontinuity_time_s * 1e12,
+                "precursor_energy_ratio": prof.precursor_energy_ratio,
+                "fault_localization": loc,
+            }
+            p_label = port_name_for_index(net, p_idx)
+            if p_label is not None:
+                tdr_entry["port_name"] = p_label
+            per_port_tdr.append(tdr_entry)
             if prof.precursor_energy_ratio > worst_precursor:
                 worst_precursor = prof.precursor_energy_ratio
                 worst_port_idx = p_idx
@@ -305,6 +330,16 @@ def diagnose_network(
         "artifact_origin": origin,
         "active_summary": active_summary,
     }
+    if net.port_names:
+        metadata["port_names"] = list(net.port_names)
+    if net.is_renormalized is False:
+        metadata["is_renormalized"] = False
+        metadata["renormalization_warning"] = (
+            "Data is not renormalized (!Data is not renormalized); verify per-port "
+            "reference impedances before comparing or interpreting S-parameters."
+        )
+    if net.header_warnings:
+        metadata["header_warnings"] = list(net.header_warnings)
     if stability_report is not None:
         metadata["stability_analysis"] = stability_report
     if eps_eff is not None:

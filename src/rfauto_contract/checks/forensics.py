@@ -175,6 +175,7 @@ def compute_passivity_blame(
     worst_freq_hz: float,
     *,
     differential_pairs: list[tuple[int, int]] | None = None,
+    port_names: tuple[str, ...] = (),
 ) -> dict[str, object]:
     """Attribute passivity violation energy to specific ports and (4/8/12P) mixed modes."""
     n_ports = int(s_worst.shape[0])
@@ -187,25 +188,32 @@ def compute_passivity_blame(
 
     per_port: list[dict[str, object]] = []
     for p in range(n_ports):
-        per_port.append(
-            {
-                "port": p + 1,
-                "input_weight": round(float(in_weights[p]), 6),
-                "output_weight": round(float(out_weights[p]), 6),
-                "column_power_excess": round(float(col_pow_excess[p]), 6),
-                "row_power_excess": round(float(row_pow_excess[p]), 6),
-                "combined_share": round(float(0.5 * (in_weights[p] + out_weights[p])), 6),
-            }
-        )
+        entry: dict[str, object] = {
+            "port": p + 1,
+            "input_weight": round(float(in_weights[p]), 6),
+            "output_weight": round(float(out_weights[p]), 6),
+            "column_power_excess": round(float(col_pow_excess[p]), 6),
+            "row_power_excess": round(float(row_pow_excess[p]), 6),
+            "combined_share": round(float(0.5 * (in_weights[p] + out_weights[p])), 6),
+        }
+        if p < len(port_names) and port_names[p]:
+            entry["port_name"] = port_names[p]
+        per_port.append(entry)
     per_port.sort(key=lambda item: float(item["combined_share"]), reverse=True)  # type: ignore[arg-type]
 
+    dom_in = int(np.argmax(in_weights)) + 1
+    dom_out = int(np.argmax(out_weights)) + 1
     blame: dict[str, object] = {
         "worst_freq_hz": float(worst_freq_hz),
         "sigma_max": round(sigma_max, 6),
-        "dominant_input_port": int(np.argmax(in_weights)) + 1,
-        "dominant_output_port": int(np.argmax(out_weights)) + 1,
+        "dominant_input_port": dom_in,
+        "dominant_output_port": dom_out,
         "per_port": per_port,
     }
+    if dom_in - 1 < len(port_names) and port_names[dom_in - 1]:
+        blame["dominant_input_port_name"] = port_names[dom_in - 1]
+    if dom_out - 1 < len(port_names) and port_names[dom_out - 1]:
+        blame["dominant_output_port_name"] = port_names[dom_out - 1]
     blocks = _compute_mixed_mode_blocks(
         s_worst, n_ports, differential_pairs=differential_pairs
     )
@@ -230,6 +238,7 @@ def compute_reciprocity_blame(
     worst_freq_hz: float,
     *,
     differential_pairs: list[tuple[int, int]] | None = None,
+    port_names: tuple[str, ...] = (),
 ) -> dict[str, object]:
     """Attribute reciprocity violation energy |S - S^T| to port pairs, ports, and modes."""
     n_ports = int(s_worst.shape[0])
@@ -244,25 +253,29 @@ def compute_reciprocity_blame(
         for j in range(i + 1, n_ports):
             err = float(abs_asym[i, j])
             share = float((2.0 * sq_asym[i, j]) / denom)
-            pairs.append(
-                {
-                    "ports": [i + 1, j + 1],
-                    "abs_diff": round(err, 6),
-                    "energy_share": round(share, 6),
-                }
-            )
+            pair_entry: dict[str, object] = {
+                "ports": [i + 1, j + 1],
+                "abs_diff": round(err, 6),
+                "energy_share": round(share, 6),
+            }
+            ni = port_names[i] if i < len(port_names) else ""
+            nj = port_names[j] if j < len(port_names) else ""
+            if ni or nj:
+                pair_entry["port_names"] = [ni, nj]
+            pairs.append(pair_entry)
     pairs.sort(key=lambda item: float(item["abs_diff"]), reverse=True)  # type: ignore[arg-type]
 
     per_port: list[dict[str, object]] = []
     for p in range(n_ports):
         p_e = float(np.sum(sq_asym[p, :]))
-        per_port.append(
-            {
-                "port": p + 1,
-                "energy_share": round(p_e / denom, 6),
-                "max_abs_diff": round(float(np.max(abs_asym[p, :])), 6),
-            }
-        )
+        p_entry: dict[str, object] = {
+            "port": p + 1,
+            "energy_share": round(p_e / denom, 6),
+            "max_abs_diff": round(float(np.max(abs_asym[p, :])), 6),
+        }
+        if p < len(port_names) and port_names[p]:
+            p_entry["port_name"] = port_names[p]
+        per_port.append(p_entry)
     per_port.sort(key=lambda item: float(item["energy_share"]), reverse=True)  # type: ignore[arg-type]
 
     blame: dict[str, object] = {
@@ -326,6 +339,10 @@ def _zero_fill_unmeasured(net: NetworkData, m: np.ndarray) -> NetworkData:
         source_path=net.source_path,
         name=net.name,
         noise=net.noise,
+        reference_issues=net.reference_issues,
+        port_names=net.port_names,
+        is_renormalized=net.is_renormalized,
+        header_warnings=net.header_warnings,
     )
 
 
@@ -518,7 +535,10 @@ def check_passivity(
     details_out: dict[str, object] = {"pqmi_percent": pqmi, "renorm_z_ref_ohm": z_ref_ohm}
     if not passed:
         details_out["blame_attribution"] = compute_passivity_blame(
-            renorm.s[worst_idx], worst_freq, differential_pairs=differential_pairs
+            renorm.s[worst_idx],
+            worst_freq,
+            differential_pairs=differential_pairs,
+            port_names=net.port_names,
         )
 
     return CheckResult(
@@ -804,7 +824,10 @@ def check_reciprocity(
     }
     if not passed:
         rec_details["blame_attribution"] = compute_reciprocity_blame(
-            renorm.s[worst_idx], worst_freq, differential_pairs=differential_pairs
+            renorm.s[worst_idx],
+            worst_freq,
+            differential_pairs=differential_pairs,
+            port_names=net.port_names,
         )
 
     return CheckResult(

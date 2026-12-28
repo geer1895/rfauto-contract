@@ -13,6 +13,7 @@ from scipy.interpolate import CubicSpline
 
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec, NetworkData
+from rfauto_contract.core.ports import infer_port_alignment
 from rfauto_contract.core.renorm import renormalize_network
 from rfauto_contract.core.units import parse_band_hz, parse_frequency_hz, parse_time_s
 
@@ -277,33 +278,36 @@ def _select_center_freq_channel(
     s_pri: npt.NDArray[np.complex128],
     s_sec: npt.NDArray[np.complex128],
 ) -> tuple[int, int, str]:
-    """Select a shared channel (row, col, label) for center-frequency shift comparison."""
+    """Select the highest-energy shared off-diagonal channel (row, col, label)."""
     n = int(s_pri.shape[1])
     if n <= 1:
         return 0, 0, "S11"
-    if (
-        float(np.max(np.abs(s_pri[:, 1, 0]))) >= 1e-4
-        and float(np.max(np.abs(s_sec[:, 1, 0]))) >= 1e-4
-    ):
-        return 1, 0, "S21"
-    if n > 2:
-        best_pair: tuple[int, int] | None = None
-        best_peak = 0.0
-        for i in range(n):
-            for j in range(n):
-                if i == j:
-                    continue
-                joint_peak = float(
-                    np.max(np.maximum(np.abs(s_pri[:, i, j]), np.abs(s_sec[:, i, j])))
-                )
-                if joint_peak > best_peak:
-                    best_peak = joint_peak
-                    best_pair = (i, j)
-        if best_pair is not None and best_peak >= 1e-4:
-            ri, cj = best_pair
-            return ri, cj, f"S{ri + 1}{cj + 1}"
-        return 0, 0, "S11"
-    return 1, 0, "S21"
+    best_pair: tuple[int, int] | None = None
+    best_energy = -1.0
+    best_peak = 0.0
+    for i in range(n):
+        for j in range(n):
+            if i == j:
+                continue
+            peak = float(
+                np.max(np.maximum(np.abs(s_pri[:, i, j]), np.abs(s_sec[:, i, j])))
+            )
+            if peak < 1e-4:
+                continue
+            energy = float(
+                np.mean(np.abs(s_pri[:, i, j]) ** 2 + np.abs(s_sec[:, i, j]) ** 2)
+            )
+            if energy > best_energy * (1.0 + 1e-12) + 1e-15 or (
+                abs(energy - best_energy) <= max(1e-12 * best_energy, 1e-15)
+                and (i, j) == (1, 0)
+            ):
+                best_energy = energy
+                best_peak = peak
+                best_pair = (i, j)
+    if best_pair is not None and best_peak >= 1e-4:
+        ri, cj = best_pair
+        return ri, cj, f"S{ri + 1}{cj + 1}"
+    return 0, 0, "S11"
 
 
 def _center_freq_hz(
@@ -536,11 +540,25 @@ def arbitrate_solvers(
         and (any(abs(d) > 0.05e-12 for d in port_delays_s) or any(p < 0 for p in port_pol))
     )
 
+    # Detect port-name permutation between primary and secondary without mutating data.
+    align_order = infer_port_alignment(primary, secondary)
+    port_perm_suspected = bool(
+        align_order is not None and align_order != list(range(1, primary.n_ports + 1))
+    )
+    perm_warning = (
+        f"PORT_PERMUTATION_SUSPECTED: port_names match under permutation "
+        f"--port-map {','.join(str(p) for p in align_order)}."
+        if port_perm_suspected and align_order is not None
+        else ""
+    )
+
     raw_mag1_db = 20.0 * np.log10(np.maximum(np.abs(s_pri), 1e-15))
     raw_mag2_db = 20.0 * np.log10(np.maximum(np.abs(s_sec), 1e-15))
     active = (raw_mag1_db > noise_floor_db) | (raw_mag2_db > noise_floor_db)
     mag1_db = np.maximum(raw_mag1_db, noise_floor_db)
     mag2_db = np.maximum(raw_mag2_db, noise_floor_db)
+    per_pair_max_mag_diff_db: dict[str, float] = {}
+    worst_mag_diff_pair: str | None = None
     if np.any(active):
         diff_db = np.where(active, np.abs(mag1_db - mag2_db), 0.0)
         mean_mag_diff_db = float(np.mean(diff_db[active]))
@@ -548,10 +566,23 @@ def arbitrate_solvers(
         worst_db_idx = int(np.argmax(per_freq_db))
         max_db = float(per_freq_db[worst_db_idx])
         worst_db_freq = float(grid[worst_db_idx])
+        worst_pair_val = -1.0
+        for i in range(n):
+            for j in range(n):
+                lbl = f"S{i + 1}{j + 1}"
+                p_act = active[:, i, j]
+                p_max = float(np.max(diff_db[:, i, j][p_act])) if np.any(p_act) else 0.0
+                per_pair_max_mag_diff_db[lbl] = p_max
+                if np.any(p_act) and p_max > worst_pair_val:
+                    worst_pair_val = p_max
+                    worst_mag_diff_pair = lbl
     else:
         mean_mag_diff_db = 0.0
         max_db = 0.0
         worst_db_freq = float(grid[0])
+        for i in range(n):
+            for j in range(n):
+                per_pair_max_mag_diff_db[f"S{i + 1}{j + 1}"] = 0.0
     max_complex_abs_diff = float(np.max(np.abs(s_pri - s_sec)))
 
     # Step 3: Decoupled center-frequency shift (absolute Hz and symmetric percentage).
@@ -587,18 +618,24 @@ def arbitrate_solvers(
     if z0_mismatch:
         failures.append("reference impedance z0 mismatch between primary and secondary solvers")
 
-    diag_code = (
-        "PORT_REFERENCE_OFFSET_OR_FLIP"
-        if offset_or_flip_detected
-        else ("ALIGNED" if not failures else "SOLVER_DIVERGENCE")
-    )
+    if port_perm_suspected:
+        diag_code = "PORT_PERMUTATION_SUSPECTED"
+    elif offset_or_flip_detected:
+        diag_code = "PORT_REFERENCE_OFFSET_OR_FLIP"
+    else:
+        diag_code = "ALIGNED" if not failures else "SOLVER_DIVERGENCE"
     margin_db = max_mag_diff_db - max_db
     passed = len(failures) == 0
 
     hint = None
     suggested_deembed_delay_ps: float | None = None
     deembed_guidance = ""
-    if offset_or_flip_detected:
+    if port_perm_suspected and align_order is not None:
+        hint = (
+            f"{perm_warning} Re-run diff with --port-map "
+            f"{','.join(str(p) for p in align_order)} or --auto-align-ports."
+        )
+    elif offset_or_flip_detected:
         delays_ps = [round(d * 1e12, 3) for d in port_delays_s]
         dominant = max(delays_ps, key=abs)
         if abs(dominant) > 0.05:
@@ -639,9 +676,12 @@ def arbitrate_solvers(
         units="dB",
         worst_freq_hz=worst_db_freq if max_db >= 0.0 else worst_rel_freq,
         message=(
-            f"Dual-solver arbitration passed: max |ΔS|={max_db:.2f} dB, "
-            f"complex rel err={max_rel:.3f}, Δf0={freq_shift_hz/1e6:.1f} MHz "
-            f"({freq_shift_pct:.2f}%)."
+            (
+                f"Dual-solver arbitration passed: max |ΔS|={max_db:.2f} dB, "
+                f"complex rel err={max_rel:.3f}, Δf0={freq_shift_hz/1e6:.1f} MHz "
+                f"({freq_shift_pct:.2f}%)."
+                + (f" [{perm_warning}]" if port_perm_suspected else "")
+            )
             if passed
             else f"Dual-solver disagreement [{diag_code}]: {'; '.join(failures)}."
         ),
@@ -650,6 +690,8 @@ def arbitrate_solvers(
             "diagnostic_code": diag_code,
             "max_mag_diff_db": max_db,
             "mean_mag_diff_db": mean_mag_diff_db,
+            "worst_mag_diff_pair": worst_mag_diff_pair,
+            "per_pair_max_mag_diff_db": per_pair_max_mag_diff_db,
             "max_complex_abs_diff": max_complex_abs_diff,
             "max_complex_rel_err": max_rel,
             "raw_complex_rms": raw_rms,
@@ -665,6 +707,9 @@ def arbitrate_solvers(
             "center_freq_shift_hz": freq_shift_hz,
             "center_freq_shift_pct": freq_shift_pct,
             "z0_mismatch": z0_mismatch,
+            "port_permutation_suspected": port_perm_suspected,
+            "suggested_port_map": align_order if port_perm_suspected else None,
+            "port_permutation_warning": perm_warning,
             "fsv": fsv_summary,
         },
     )

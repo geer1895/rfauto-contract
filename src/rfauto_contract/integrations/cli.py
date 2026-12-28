@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib
 import json
 import math
 import os
+import sys
 import tempfile
 import zipfile
 from pathlib import Path
@@ -219,6 +221,18 @@ def _version_callback(value: bool) -> None:
         raise typer.Exit(code=0)
 
 
+def _configure_console_encoding() -> None:
+    """Prevent UnicodeEncodeError on Windows GBK consoles when printing warning glyphs."""
+    for stream in (sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            with contextlib.suppress(Exception):
+                reconf(errors="replace")
+
+
+_configure_console_encoding()
+
+
 @app.callback()
 def _main_callback(
     version_flag: Annotated[
@@ -233,6 +247,7 @@ def _main_callback(
     ] = False,
 ) -> None:
     """Standalone RF physical contract verifier & bounds oracle for the rfauto family."""
+    _configure_console_encoding()
 
 
 @app.command()
@@ -424,6 +439,34 @@ def diff(
             help="Exit 1 when diff status is OUT_OF_SCOPE (default preserves exit 0).",
         ),
     ] = False,
+    symmetric: Annotated[
+        bool,
+        typer.Option(
+            "--symmetric",
+            help="Use order-invariant bidirectional status and symmetric exit code.",
+        ),
+    ] = False,
+    fail_on_disagreement: Annotated[
+        bool,
+        typer.Option(
+            "--fail-on-disagreement",
+            help="Exit 1 symmetrically whenever base and candidate disagree.",
+        ),
+    ] = False,
+    port_map: Annotated[
+        str | None,
+        typer.Option(
+            "--port-map",
+            help="1-based comma-separated permutation aligning candidate ports (e.g. '5,1,2,3,4').",
+        ),
+    ] = None,
+    auto_align_ports: Annotated[
+        bool,
+        typer.Option(
+            "--auto-align-ports",
+            help="Automatically align candidate ports to base by exact normalized port_names.",
+        ),
+    ] = False,
     markdown: Annotated[
         bool, typer.Option("--markdown", help="Emit PR-friendly Markdown diff.")
     ] = False,
@@ -433,6 +476,16 @@ def diff(
     ] = False,
 ) -> None:
     """Compute a semantic diff between two S-parameter files."""
+    parsed_port_map: list[int] | None = None
+    if port_map is not None:
+        try:
+            parsed_port_map = [int(x.strip()) for x in port_map.split(",") if x.strip()]
+            if not parsed_port_map:
+                raise ValueError("empty port map")
+        except ValueError as exc:
+            typer.echo(f"Invalid --port-map {port_map!r}: {exc}", err=True)
+            raise typer.Exit(code=3) from exc
+
     try:
         net_base = load_touchstone(base)
         net_cand = load_touchstone(candidate)
@@ -441,13 +494,21 @@ def diff(
         typer.echo(f"Input error: {exc}", err=True)
         raise typer.Exit(code=3) from exc
 
-    summary = diff_networks(
-        net_base,
-        net_cand,
-        spec,
-        max_mag_diff_db=max_delta_db,
-        max_complex_rel_err=max_rel_err,
-    )
+    try:
+        summary = diff_networks(
+            net_base,
+            net_cand,
+            spec,
+            max_mag_diff_db=max_delta_db,
+            max_complex_rel_err=max_rel_err,
+            symmetric=symmetric,
+            fail_on_disagreement=fail_on_disagreement,
+            port_map=parsed_port_map,
+            auto_align_ports=auto_align_ports,
+        )
+    except ValueError as exc:
+        typer.echo(f"Input error: {exc}", err=True)
+        raise typer.Exit(code=3) from exc
     if markdown and as_json:
         typer.echo("Pass only one of --markdown or --json.", err=True)
         raise typer.Exit(code=3)
@@ -455,7 +516,12 @@ def diff(
         typer.echo(render_diff_markdown(summary))
     else:
         typer.echo(json.dumps(summary, indent=2, allow_nan=False))
-    if (
+    if symmetric or fail_on_disagreement:
+        if summary.get("any_disagreement") or (
+            fail_on_out_of_scope and summary.get("diff_status") == "OUT_OF_SCOPE"
+        ):
+            raise typer.Exit(code=1)
+    elif (
         summary.get("any_regression")
         or (fail_on_divergence and summary.get("diverged"))
         or (fail_on_out_of_scope and summary.get("diff_status") == "OUT_OF_SCOPE")
@@ -510,8 +576,12 @@ def inspect(
         typer.echo(f"Input error: {exc}", err=True)
         raise typer.Exit(code=3) from exc
 
+    from rfauto_contract.core.ports import detect_input_port, select_dominant_transmission_pair
     from rfauto_contract.core.renorm import needs_renormalization, renormalize_network
     from rfauto_contract.reporters.charts import _safe_float
+
+    p_in = detect_input_port(net) if net.n_ports >= 3 else 0
+    dom_out, dom_in = select_dominant_transmission_pair(net, p_in)
 
     f_finite = net.freq_hz[np.isfinite(net.freq_hz)]
     if f_finite.size >= 1:
@@ -521,7 +591,7 @@ def inspect(
         f_lo_ghz, f_hi_ghz = 0.0, 0.0
     s11_db = 20.0 * np.log10(np.maximum(np.abs(net.s[:, 0, 0]), 1e-15))
     s11_fin = s11_db[np.isfinite(s11_db)]
-    info = {
+    info: dict[str, Any] = {
         "file": str(net.source_path),
         "n_ports": net.n_ports,
         "n_freqs": net.n_freqs,
@@ -531,11 +601,28 @@ def inspect(
         "s11_min_db": _safe_float(float(np.min(s11_fin)), 2) if s11_fin.size else None,
         "z0_real_ohm": [_safe_float(float(z.real), 3) for z in net.z0_matrix()[0]],
     }
+    if net.port_names:
+        info["port_names"] = list(net.port_names)
+    if net.is_renormalized is False:
+        info["is_renormalized"] = False
     if net.n_ports >= 2:
         s21_db = 20.0 * np.log10(np.maximum(np.abs(net.s[:, 1, 0]), 1e-15))
         s21_fin = s21_db[np.isfinite(s21_db)]
         info["s21_max_db"] = _safe_float(float(np.max(s21_fin)), 2) if s21_fin.size else None
         info["s21_min_db"] = _safe_float(float(np.min(s21_fin)), 2) if s21_fin.size else None
+    if p_in != 0:
+        info["detected_input_port"] = p_in + 1
+        info["dominant_tx_pair"] = f"S{dom_out + 1}{dom_in + 1}"
+        pin_db = 20.0 * np.log10(np.maximum(np.abs(net.s[:, p_in, p_in]), 1e-15))
+        pin_fin = pin_db[np.isfinite(pin_db)]
+        tx_db = 20.0 * np.log10(np.maximum(np.abs(net.s[:, dom_out, dom_in]), 1e-15))
+        tx_fin = tx_db[np.isfinite(tx_db)]
+        info["input_match_max_db"] = (
+            _safe_float(float(np.max(pin_fin)), 2) if pin_fin.size else None
+        )
+        info["dominant_tx_min_db"] = (
+            _safe_float(float(np.min(tx_fin)), 2) if tx_fin.size else None
+        )
 
     if not init_contract:
         typer.echo(json.dumps(info, indent=2, allow_nan=False))
@@ -560,10 +647,11 @@ def inspect(
             typer.echo(f"Renormalization error during --init: {exc}", err=True)
             raise typer.Exit(code=3) from exc
 
-    eval_s11_db = 20.0 * np.log10(np.maximum(np.abs(eval_net.s[:, 0, 0]), 1e-15))
-    if not np.all(np.isfinite(eval_s11_db)):
+    eval_match_db = 20.0 * np.log10(np.maximum(np.abs(eval_net.s[:, p_in, p_in]), 1e-15))
+    if not np.all(np.isfinite(eval_match_db)):
         typer.echo(
-            "Cannot bootstrap contract: renormalized S11 contains non-finite values.",
+            f"Cannot bootstrap contract: renormalized S{p_in + 1}{p_in + 1} "
+            "contains non-finite values.",
             err=True,
         )
         raise typer.Exit(code=3)
@@ -579,29 +667,31 @@ def inspect(
         rel_sp = os.path.relpath(sparam.resolve(), output.resolve().parent).replace("\\", "/")
     except ValueError:
         rel_sp = str(sparam.resolve())
+    match_p = p_in + 1
     specs: list[dict[str, object]] = [
         {
-            "id": "port1_match",
+            "id": f"port{match_p}_match",
             "metric": "s_db",
-            "port_out": 1,
-            "port_in": 1,
+            "port_out": match_p,
+            "port_in": match_p,
             "band": band_strs,
             "op": "<=",
-            "limit": f"{float(np.max(eval_s11_db)) + 1.0:.2f} dB",
+            "limit": f"{float(np.max(eval_match_db)) + 1.0:.2f} dB",
         }
     ]
     if eval_net.n_ports >= 2:
-        eval_s21_db = 20.0 * np.log10(np.maximum(np.abs(eval_net.s[:, 1, 0]), 1e-15))
-        if np.all(np.isfinite(eval_s21_db)):
+        tx_out, tx_in = (dom_out, dom_in) if p_in != 0 else (1, 0)
+        eval_tx_db = 20.0 * np.log10(np.maximum(np.abs(eval_net.s[:, tx_out, tx_in]), 1e-15))
+        if np.all(np.isfinite(eval_tx_db)):
             specs.append(
                 {
                     "id": "insertion_loss",
                     "metric": "s_db",
-                    "port_out": 2,
-                    "port_in": 1,
+                    "port_out": tx_out + 1,
+                    "port_in": tx_in + 1,
                     "band": band_strs,
                     "op": ">=",
-                    "limit": f"{float(np.min(eval_s21_db)) - 1.0:.2f} dB",
+                    "limit": f"{float(np.min(eval_tx_db)) - 1.0:.2f} dB",
                 }
             )
     doc = {

@@ -10,8 +10,12 @@ from typing import Any
 import numpy as np
 
 from rfauto_contract.core.models import NetworkData, NoiseData
-from rfauto_contract.core.text_io import decode_text_bytes
-from rfauto_contract.io.touchstone_fast import FallbackToSkrf, parse_touchstone_fast
+from rfauto_contract.core.text_io import PROGRESSIVE_ENCODINGS, decode_text_bytes
+from rfauto_contract.io.touchstone_fast import (
+    FallbackToSkrf,
+    parse_touchstone_comments,
+    parse_touchstone_fast,
+)
 
 
 class TouchstoneLoadError(Exception):
@@ -31,7 +35,9 @@ def _extract_noise_from_touchstone_file(file_path: Path) -> tuple[bool, NoiseDat
     from rfauto_contract.io.touchstone_fast import _build_noise_data, _parse_option_tokens
 
     try:
-        text = read_text_auto(file_path, errors="replace")
+        text = read_text_auto(
+            file_path, errors="replace", fallback_encodings=PROGRESSIVE_ENCODINGS
+        )
     except OSError:
         return False, None
 
@@ -134,6 +140,21 @@ def from_skrf_network(ntwk: Any, *, source_path: Path | None = None) -> NetworkD
         z0 = z0_raw
 
     noise = _extract_noise_data(ntwk, source_path=source_path)
+    port_names: tuple[str, ...] = ()
+    is_renorm: bool | None = None
+    hdr_warnings: tuple[str, ...] = ()
+    if source_path is not None and source_path.is_file():
+        from rfauto_contract.core.text_io import read_text_auto
+
+        try:
+            raw_text = read_text_auto(
+                source_path, errors="replace", fallback_encodings=PROGRESSIVE_ENCODINGS
+            )
+            port_names, is_renorm, hdr_warnings = parse_touchstone_comments(
+                raw_text.splitlines(), int(s.shape[1])
+            )
+        except OSError:
+            pass
     name = getattr(ntwk, "name", None) or (source_path.stem if source_path is not None else "")
     return NetworkData(
         freq_hz=freq_hz,
@@ -142,6 +163,9 @@ def from_skrf_network(ntwk: Any, *, source_path: Path | None = None) -> NetworkD
         source_path=source_path,
         name=str(name),
         noise=noise,
+        port_names=port_names,
+        is_renormalized=is_renorm,
+        header_warnings=hdr_warnings,
     )
 
 
@@ -162,7 +186,9 @@ def _sniff_needs_v21(file_path: Path) -> bool:
     seen_keyword = False
     with file_path.open("rb") as fh:
         raw_head = fh.read(_SNIFF_MAX_BYTES)
-    text = decode_text_bytes(raw_head, errors="replace")
+    text = decode_text_bytes(
+        raw_head, errors="replace", fallback_encodings=PROGRESSIVE_ENCODINGS
+    )
     for raw in text.splitlines():
         read += len(raw)
         if read > _SNIFF_MAX_BYTES:
@@ -248,7 +274,11 @@ def load_touchstone(path: str | Path) -> NetworkData:
 
         from rfauto_contract.core.text_io import read_text_auto
 
-        buf = io.StringIO(read_text_auto(file_path, errors="replace"))
+        buf = io.StringIO(
+            read_text_auto(
+                file_path, errors="replace", fallback_encodings=PROGRESSIVE_ENCODINGS
+            )
+        )
         buf.name = str(file_path)
         ntwk = skrf.Network(buf)
     except Exception as exc:
@@ -260,6 +290,14 @@ def load_touchstone(path: str | Path) -> NetworkData:
         raise TouchstoneLoadError(f"Invalid network data in {file_path}: {exc}") from exc
 
 
+_WRITE_FREQ_SCALE: dict[str, float] = {
+    "HZ": 1.0,
+    "KHZ": 1.0e3,
+    "MHZ": 1.0e6,
+    "GHZ": 1.0e9,
+}
+
+
 def write_touchstone(
     data: NetworkData,
     path: str | Path,
@@ -267,30 +305,94 @@ def write_touchstone(
     freq_unit: str = "ghz",
     fmt: str = "ri",
 ) -> Path:
-    """Write a NetworkData instance to a standard Touchstone (.sNp) file."""
-    import skrf
+    """Write a NetworkData instance to a standard Touchstone (.sNp) file in pure UTF-8.
+
+    Avoids scikit-rf's ``get_extn()`` truncation bug on multi-dot filenames (e.g.
+    ``foo_s0.75.s2p``) and its ``ISO-8859-1`` encoding crash on Unicode comments/paths.
+    Follows Touchstone v1.1 line wrapping (max 4 complex pairs per row for N >= 5) and
+    preserves ``port_names``, ``is_renormalized=False``, and complex/varying ``z0``.
+    """
+    unit_u = freq_unit.strip().upper()
+    if unit_u not in _WRITE_FREQ_SCALE:
+        raise ValueError(
+            f"Unsupported freq_unit {freq_unit!r}; expected one of: HZ, KHZ, MHZ, GHZ."
+        )
+    fmt_u = fmt.strip().upper()
+    if fmt_u not in ("RI", "MA", "DB"):
+        raise ValueError(f"Unsupported Touchstone format {fmt!r}; expected RI, MA, or DB.")
 
     target = Path(path).resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
-
-    freq = skrf.Frequency.from_f(data.freq_hz, unit="Hz")
-    freq.unit = freq_unit
+    freq_scale = _WRITE_FREQ_SCALE[unit_u]
+    n_ports = data.n_ports
     z0_mat = data.z0_matrix()
-    ntwk = skrf.Network(
-        frequency=freq,
-        s=data.s.copy(),
-        z0=z0_mat.copy(),
-        name=data.name or target.stem,
+
+    lines: list[str] = []
+    if data.name:
+        clean_name = " ".join(str(data.name).splitlines()).strip()
+        if clean_name:
+            lines.append(f"! {clean_name}")
+    if data.port_names:
+        for k, p_name in enumerate(data.port_names[:n_ports], start=1):
+            clean_pn = " ".join(str(p_name).splitlines()).strip()
+            if clean_pn:
+                lines.append(f"! Port[{k}] = {clean_pn}")
+    if data.is_renormalized is False:
+        lines.append("!Data is not renormalized")
+
+    z0_first_real = float(z0_mat[0, 0].real) if np.isfinite(z0_mat[0, 0].real) else 50.0
+    is_real_z0 = bool(np.all(np.isfinite(z0_mat)) and np.allclose(z0_mat.imag, 0.0, atol=1e-12))
+    is_uniform_real = is_real_z0 and bool(np.allclose(z0_mat.real, z0_first_real, atol=1e-9))
+    is_const_freq = bool(
+        data.n_freqs <= 1
+        or (np.all(np.isfinite(z0_mat)) and np.allclose(z0_mat, z0_mat[0:1, :], atol=1e-9))
     )
-    ntwk.write_touchstone(
-        filename=target.stem,
-        dir=str(target.parent),
-        form=fmt,
-        write_z0=True,
-    )
-    expected = target.parent / f"{target.stem}.s{data.n_ports}p"
-    if expected != target and expected.exists():
-        expected.replace(target)
+
+    r_opt = z0_first_real if is_uniform_real else 50.0
+    if not is_uniform_real:
+        if is_const_freq:
+            pairs_z = " ".join(
+                f"{float(z0_mat[0, p].real):.10g} {float(z0_mat[0, p].imag):.10g}"
+                for p in range(n_ports)
+            )
+            lines.append(f"! Port Impedance {pairs_z}")
+        else:
+            for k in range(data.n_freqs):
+                pairs_z = " ".join(
+                    f"{float(z0_mat[k, p].real):.10g} {float(z0_mat[k, p].imag):.10g}"
+                    for p in range(n_ports)
+                )
+                lines.append(f"! Port Impedance {pairs_z}")
+
+    lines.append(f"# {unit_u} S {fmt_u} R {r_opt:.10g}")
+
+    for k in range(data.n_freqs):
+        f_val = float(data.freq_hz[k]) / freq_scale
+        f_str = f"{f_val:.10g}"
+        if n_ports == 1:
+            p00 = _format_ts_complex_pair(complex(data.s[k, 0, 0]), fmt_u)
+            lines.append(f"{f_str} {p00}")
+        elif n_ports == 2:
+            pairs = [
+                _format_ts_complex_pair(complex(data.s[k, 0, 0]), fmt_u),
+                _format_ts_complex_pair(complex(data.s[k, 1, 0]), fmt_u),
+                _format_ts_complex_pair(complex(data.s[k, 0, 1]), fmt_u),
+                _format_ts_complex_pair(complex(data.s[k, 1, 1]), fmt_u),
+            ]
+            lines.append(f"{f_str} " + " ".join(pairs))
+        else:
+            for r in range(n_ports):
+                row_pairs = [
+                    _format_ts_complex_pair(complex(data.s[k, r, c]), fmt_u)
+                    for c in range(n_ports)
+                ]
+                # Touchstone v1.1: up to 4 complex pairs per line.
+                for chunk_start in range(0, len(row_pairs), 4):
+                    chunk = " ".join(row_pairs[chunk_start : chunk_start + 4])
+                    prefix = f"{f_str} " if (r == 0 and chunk_start == 0) else "  "
+                    lines.append(prefix + chunk)
+
+    target.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return target
 
 

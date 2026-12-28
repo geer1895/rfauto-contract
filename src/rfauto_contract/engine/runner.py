@@ -4,24 +4,31 @@ from __future__ import annotations
 
 import math
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from rfauto_contract.bounds.registry import BoundRegistry, create_default_bound_registry
-from rfauto_contract.checks.arbitration import arbitrate_solvers
+from rfauto_contract.checks.arbitration import (
+    _build_symmetric_overlap_grid,
+    _resample_mag_phase,
+    arbitrate_solvers,
+)
 from rfauto_contract.checks.forensics import ForensicsCheck
 from rfauto_contract.checks.mask_assertions import evaluate_spec_rule
+from rfauto_contract.checks.metrics import create_default_metric_registry
 from rfauto_contract.checks.registry import CheckRegistry, create_default_check_registry
-from rfauto_contract.core.enums import CheckStatus, VerdictTier
+from rfauto_contract.core.enums import CheckStatus, ComparisonOp, VerdictTier
 from rfauto_contract.core.models import (
     CheckResult,
     ContractReport,
     ContractSpec,
     NetworkData,
 )
+from rfauto_contract.core.ports import infer_port_alignment, permute_network
+from rfauto_contract.core.renorm import renormalize_network
 from rfauto_contract.io.contract_loader import (
     LoadedContract,
     compute_contract_sha256,
@@ -90,6 +97,178 @@ def _summarize_report(
     return draft.model_copy(update={"rlvr_reward": reward})
 
 
+def _eval_op_mask(
+    vals: np.ndarray, op: ComparisonOp, limit: float
+) -> np.ndarray:
+    finite = np.isfinite(vals)
+    if op == ComparisonOp.LE:
+        return np.asarray(finite & (vals <= limit + 1e-12), dtype=bool)
+    if op == ComparisonOp.LT:
+        return np.asarray(finite & (vals < limit), dtype=bool)
+    if op == ComparisonOp.GE:
+        return np.asarray(finite & (vals >= limit - 1e-12), dtype=bool)
+    return np.asarray(finite & (vals > limit), dtype=bool)
+
+
+def _compute_pass_fail_matrix(
+    base: NetworkData,
+    candidate: NetworkData,
+    spec: ContractSpec,
+) -> dict[str, Any]:
+    """Compute a symmetric 4-cell per-frequency pass/fail disagreement matrix."""
+    empty: dict[str, Any] = {
+        "evaluated_points": 0,
+        "both_pass": 0,
+        "both_fail": 0,
+        "only_base_pass": 0,
+        "only_candidate_pass": 0,
+        "both_pass_frac": 0.0,
+        "both_fail_frac": 0.0,
+        "only_base_pass_frac": 0.0,
+        "only_candidate_pass_frac": 0.0,
+        "disagreement_bands_ghz": [],
+        "worst_port_pair": None,
+        "worst_disagreement_freq_hz": None,
+    }
+    if (
+        not spec.specs
+        or base.n_ports != candidate.n_ports
+        or not base.is_finite
+        or not candidate.is_finite
+        or not base.is_freq_strictly_ascending
+        or not candidate.is_freq_strictly_ascending
+    ):
+        return empty
+
+    try:
+        b_ren = renormalize_network(base, z_ref=50.0)
+        c_ren = renormalize_network(candidate, z_ref=50.0)
+    except ValueError:
+        return empty
+
+    f_lo = max(float(b_ren.freq_hz[0]), float(c_ren.freq_hz[0]))
+    f_hi = min(float(b_ren.freq_hz[-1]), float(c_ren.freq_hz[-1]))
+    if f_lo > f_hi:
+        return empty
+    if f_lo == f_hi:
+        grid = np.array([f_lo], dtype=np.float64)
+    else:
+        grid, _, _ = _build_symmetric_overlap_grid(b_ren.freq_hz, c_ren.freq_hz, f_lo, f_hi)
+
+    n_p = b_ren.n_ports
+    n_g = int(grid.size)
+    sb = np.empty((n_g, n_p, n_p), dtype=np.complex128)
+    sc = np.empty((n_g, n_p, n_p), dtype=np.complex128)
+    for i in range(n_p):
+        for j in range(n_p):
+            sb[:, i, j] = _resample_mag_phase(b_ren.freq_hz, b_ren.s[:, i, j], grid)
+            sc[:, i, j] = _resample_mag_phase(c_ren.freq_hz, c_ren.s[:, i, j], grid)
+
+    z0_u = np.full(n_p, 50.0 + 0j, dtype=np.complex128)
+    b_grid = NetworkData(
+        freq_hz=grid, s=sb, z0=z0_u, name=b_ren.name, port_names=b_ren.port_names
+    )
+    c_grid = NetworkData(
+        freq_hz=grid, s=sc, z0=z0_u, name=c_ren.name, port_names=c_ren.port_names
+    )
+
+    mreg = create_default_metric_registry()
+    covered = np.zeros(n_g, dtype=bool)
+    base_all_pass = np.ones(n_g, dtype=bool)
+    cand_all_pass = np.ones(n_g, dtype=bool)
+    worst_diff = -1.0
+    worst_pair: str | None = None
+    worst_freq: float | None = None
+
+    for rule in spec.specs:
+        r_lo, r_hi = rule.band_hz
+        mask = (grid >= r_lo) & (grid <= r_hi)
+        if not bool(np.any(mask)):
+            continue
+        try:
+            vals_b, limit_v, _ = mreg.evaluate(
+                b_grid, rule, mask, differential_pairs=spec.device.differential_pairs
+            )
+            vals_c, _, _ = mreg.evaluate(
+                c_grid, rule, mask, differential_pairs=spec.device.differential_pairs
+            )
+        except ValueError:
+            continue
+        if vals_b.shape != vals_c.shape or vals_b.size != int(np.sum(mask)):
+            continue
+        pass_b = _eval_op_mask(vals_b, rule.op, limit_v)
+        pass_c = _eval_op_mask(vals_c, rule.op, limit_v)
+        g_idx = np.flatnonzero(mask)
+        covered[g_idx] = True
+        base_all_pass[g_idx] &= pass_b
+        cand_all_pass[g_idx] &= pass_c
+        disagree_local = pass_b != pass_c
+        if bool(np.any(disagree_local)):
+            label = (
+                f"S{rule.port_out}{rule.port_in}"
+                if (rule.port_out is not None and rule.port_in is not None)
+                else rule.metric
+            )
+            d_indices = np.flatnonzero(disagree_local)
+            for li in d_indices:
+                vb = float(vals_b[li])
+                vc = float(vals_c[li])
+                mag_d = abs(vc - vb) if (math.isfinite(vb) and math.isfinite(vc)) else math.inf
+                if mag_d > worst_diff:
+                    worst_diff = mag_d
+                    worst_pair = label
+                    worst_freq = float(grid[g_idx[li]])
+
+    n_eval = int(np.sum(covered))
+    if n_eval == 0:
+        return empty
+
+    both_pass = int(np.sum(covered & base_all_pass & cand_all_pass))
+    both_fail = int(np.sum(covered & ~base_all_pass & ~cand_all_pass))
+    only_base = int(np.sum(covered & base_all_pass & ~cand_all_pass))
+    only_cand = int(np.sum(covered & ~base_all_pass & cand_all_pass))
+    disagree_mask = covered & (base_all_pass != cand_all_pass)
+
+    bands: list[dict[str, Any]] = []
+    start_i: int | None = None
+    for k in range(n_g):
+        if disagree_mask[k]:
+            if start_i is None:
+                start_i = k
+        elif start_i is not None:
+            bands.append(
+                {
+                    "f_start_ghz": round(float(grid[start_i]) / 1e9, 6),
+                    "f_end_ghz": round(float(grid[k - 1]) / 1e9, 6),
+                    "points": int(k - start_i),
+                }
+            )
+            start_i = None
+    if start_i is not None:
+        bands.append(
+            {
+                "f_start_ghz": round(float(grid[start_i]) / 1e9, 6),
+                "f_end_ghz": round(float(grid[n_g - 1]) / 1e9, 6),
+                "points": int(n_g - start_i),
+            }
+        )
+
+    return {
+        "evaluated_points": n_eval,
+        "both_pass": both_pass,
+        "both_fail": both_fail,
+        "only_base_pass": only_base,
+        "only_candidate_pass": only_cand,
+        "both_pass_frac": round(both_pass / n_eval, 6),
+        "both_fail_frac": round(both_fail / n_eval, 6),
+        "only_base_pass_frac": round(only_base / n_eval, 6),
+        "only_candidate_pass_frac": round(only_cand / n_eval, 6),
+        "disagreement_bands_ghz": bands,
+        "worst_port_pair": worst_pair,
+        "worst_disagreement_freq_hz": worst_freq,
+    }
+
+
 def diff_networks(
     base: NetworkData,
     candidate: NetworkData,
@@ -97,22 +276,46 @@ def diff_networks(
     *,
     max_mag_diff_db: float | None = None,
     max_complex_rel_err: float | None = None,
+    symmetric: bool = False,
+    fail_on_disagreement: bool = False,
+    port_map: Sequence[int] | None = None,
+    auto_align_ports: bool = False,
 ) -> dict[str, Any]:
-    """Produce a structured semantic diff between two S-parameter networks."""
+    """Produce a structured semantic diff between two S-parameter networks.
+
+    Default behavior preserves v1.4.x fields and exit semantics. Pass ``symmetric=True``
+    or ``fail_on_disagreement=True`` for order-invariant bidirectional verdicts.
+    """
+    port_alignment_applied: dict[str, Any] | None = None
+    cand_eff = candidate
+    if port_map is not None:
+        explicit_map = [int(p) for p in port_map]
+        cand_eff = permute_network(candidate, explicit_map)
+        port_alignment_applied = {"mode": "explicit", "port_map": explicit_map}
+    elif auto_align_ports:
+        inferred = infer_port_alignment(base, candidate)
+        if inferred is not None and inferred != list(range(1, base.n_ports + 1)):
+            cand_eff = permute_network(candidate, inferred)
+            port_alignment_applied = {
+                "mode": "auto_by_port_names",
+                "port_map": inferred,
+            }
+
     arb_kw: dict[str, Any] = {}
     if max_mag_diff_db is not None:
         arb_kw["max_mag_diff_db"] = max_mag_diff_db
     if max_complex_rel_err is not None:
         arb_kw["max_complex_rel_err"] = max_complex_rel_err
-    arb = arbitrate_solvers(base, candidate, **arb_kw)
+    arb = arbitrate_solvers(base, cand_eff, **arb_kw)
     spec_deltas: list[dict[str, Any]] = []
+    pass_fail_matrix: dict[str, Any] | None = None
     if spec is not None:
         for rule in spec.specs:
             r_base = evaluate_spec_rule(
                 base, rule, differential_pairs=spec.device.differential_pairs
             )
             r_cand = evaluate_spec_rule(
-                candidate, rule, differential_pairs=spec.device.differential_pairs
+                cand_eff, rule, differential_pairs=spec.device.differential_pairs
             )
             delta = (
                 (r_cand.margin - r_base.margin)
@@ -132,6 +335,7 @@ def diff_networks(
                     "improved": bool(delta is not None and delta > 1e-9),
                 }
             )
+        pass_fail_matrix = _compute_pass_fail_matrix(base, cand_eff, spec)
 
     mean_mag_diff_db = arb.details.get("mean_mag_diff_db")
     max_db_val = arb.details.get("max_mag_diff_db")
@@ -156,7 +360,42 @@ def diff_networks(
     contract_regressed = any(bool(d["regressed"]) for d in spec_deltas)
     diverged = bool(arb.status == CheckStatus.FAIL or threshold_exceeded)
     any_regression = bool(contract_regressed or threshold_exceeded)
-    if any_regression:
+
+    if pass_fail_matrix is not None:
+        pf_disagree = bool(
+            pass_fail_matrix["only_base_pass"] > 0
+            or pass_fail_matrix["only_candidate_pass"] > 0
+        )
+        rule_disagree = any(d["base_status"] != d["candidate_status"] for d in spec_deltas)
+        any_disagreement = bool(pf_disagree or rule_disagree or threshold_exceeded)
+        any_improvement = bool(
+            any(bool(d["improved"]) for d in spec_deltas)
+            or pass_fail_matrix["only_candidate_pass"] > 0
+        )
+        if any_disagreement:
+            bidirectional_status = "DISAGREE"
+        elif pass_fail_matrix["both_fail"] > 0 or any(
+            d["base_status"] == "FAIL" and d["candidate_status"] == "FAIL"
+            for d in spec_deltas
+        ):
+            bidirectional_status = "AGREE_FAIL"
+        elif arb.status == CheckStatus.OUT_OF_SCOPE and pass_fail_matrix["evaluated_points"] == 0:
+            bidirectional_status = "OUT_OF_SCOPE"
+        else:
+            bidirectional_status = "AGREE_PASS"
+    else:
+        any_disagreement = bool(diverged)
+        any_improvement = False
+        if diverged:
+            bidirectional_status = "DISAGREE"
+        elif arb.status == CheckStatus.OUT_OF_SCOPE:
+            bidirectional_status = "OUT_OF_SCOPE"
+        else:
+            bidirectional_status = "AGREE_PASS"
+
+    if symmetric or fail_on_disagreement:
+        diff_status = bidirectional_status
+    elif any_regression:
         diff_status = "REGRESSED"
     elif arb.status == CheckStatus.OUT_OF_SCOPE:
         diff_status = "OUT_OF_SCOPE"
@@ -169,7 +408,7 @@ def diff_networks(
     else:
         diff_status = "OK"
 
-    return {
+    out: dict[str, Any] = {
         "base": str(base.source_path) if base.source_path else base.name,
         "candidate": str(candidate.source_path) if candidate.source_path else candidate.name,
         "overlap_max_mag_diff_db": max_db_val,
@@ -181,18 +420,29 @@ def diff_networks(
         "only_in_candidate_count": arb.details.get("only_in_candidate_count"),
         "center_freq_shift_hz": arb.details.get("center_freq_shift_hz"),
         "center_freq_metric_channel": arb.details.get("center_freq_metric_channel"),
+        "worst_mag_diff_pair": arb.details.get("worst_mag_diff_pair"),
+        "per_pair_max_mag_diff_db": arb.details.get("per_pair_max_mag_diff_db"),
         "diagnostic_code": arb.details.get("diagnostic_code"),
         "arbitration_status": arb.status.value,
         "has_contract": has_contract,
         "diverged": diverged,
         "diff_status": diff_status,
+        "bidirectional_status": bidirectional_status,
+        "any_disagreement": any_disagreement,
+        "any_improvement": any_improvement,
         "port_delays_ps": arb.details.get("port_delays_ps"),
         "suggested_deembed_delay_ps": arb.details.get("suggested_deembed_delay_ps"),
         "deembed_guidance": arb.details.get("deembed_guidance", ""),
         "z0_mismatch": arb.details.get("z0_mismatch", False),
+        "port_permutation_suspected": bool(arb.details.get("port_permutation_suspected", False)),
+        "suggested_port_map": arb.details.get("suggested_port_map"),
+        "port_alignment_applied": port_alignment_applied,
         "spec_deltas": spec_deltas,
         "any_regression": any_regression,
     }
+    if pass_fail_matrix is not None:
+        out["pass_fail_matrix"] = pass_fail_matrix
+    return out
 
 
 class ContractRunner:

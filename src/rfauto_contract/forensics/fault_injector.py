@@ -117,7 +117,14 @@ def _inject_non_passive(
         s_mod[k] = s_sym
 
     out_net = NetworkData(
-        freq_hz=net.freq_hz, s=s_mod, z0=net.z0, name=f"{net.name}_non_passive", noise=net.noise
+        freq_hz=net.freq_hz,
+        s=s_mod,
+        z0=net.z0,
+        name=f"{net.name}_non_passive",
+        noise=net.noise,
+        port_names=net.port_names,
+        is_renormalized=net.is_renormalized,
+        header_warnings=net.header_warnings,
     )
     eff_params = {
         "excess": round(excess, 6),
@@ -163,7 +170,14 @@ def _inject_non_causal(
     phase_adv = np.exp(1j * 2.0 * math.pi * net.freq_hz * tau_s)
     s_mod = s_mod * phase_adv[:, None, None]
     out_net = NetworkData(
-        freq_hz=net.freq_hz, s=s_mod, z0=net.z0, name=f"{net.name}_non_causal", noise=net.noise
+        freq_hz=net.freq_hz,
+        s=s_mod,
+        z0=net.z0,
+        name=f"{net.name}_non_causal",
+        noise=net.noise,
+        port_names=net.port_names,
+        is_renormalized=net.is_renormalized,
+        header_warnings=net.header_warnings,
     )
     return FaultInjectionResult(
         network=out_net,
@@ -242,6 +256,9 @@ def _inject_fixture_deembed_error(
         z0=net.z0,
         name=f"{net.name}_fixture_{mode}",
         noise=net.noise,
+        port_names=net.port_names,
+        is_renormalized=net.is_renormalized,
+        header_warnings=net.header_warnings,
     )
     return FaultInjectionResult(
         network=out_net,
@@ -275,7 +292,14 @@ def _inject_reciprocity_break(
     s_mod[:, port_i, port_j] = s_mod[:, port_i, port_j] + perturb
     s_mod[:, port_j, port_i] = s_mod[:, port_j, port_i] - perturb
     out_net = NetworkData(
-        freq_hz=net.freq_hz, s=s_mod, z0=net.z0, name=f"{net.name}_nonreciprocal", noise=net.noise
+        freq_hz=net.freq_hz,
+        s=s_mod,
+        z0=net.z0,
+        name=f"{net.name}_nonreciprocal",
+        noise=net.noise,
+        port_names=net.port_names,
+        is_renormalized=net.is_renormalized,
+        header_warnings=net.header_warnings,
     )
     return FaultInjectionResult(
         network=out_net,
@@ -324,6 +348,9 @@ def _inject_mixed_mode_ref_mismatch(
         z0=z0_mod,
         name=f"{net.name}_mm_ref_mismatch",
         noise=net.noise,
+        port_names=net.port_names,
+        is_renormalized=net.is_renormalized,
+        header_warnings=net.header_warnings,
     )
     zd_over_zc = zd_ohm / zc_ohm
     return FaultInjectionResult(
@@ -379,6 +406,9 @@ def _inject_active_device_disguise(
         z0=z0_mod,
         name=f"{net.name}_active_disguise",
         noise=noise,
+        port_names=net.port_names,
+        is_renormalized=net.is_renormalized,
+        header_warnings=net.header_warnings,
     )
     return FaultInjectionResult(
         network=out_net,
@@ -455,6 +485,9 @@ def _inject_invalid_noise_data(
         z0=net.z0,
         name=f"{net.name}_bad_noise",
         noise=bad_noise,
+        port_names=net.port_names,
+        is_renormalized=net.is_renormalized,
+        header_warnings=net.header_warnings,
     )
     return FaultInjectionResult(
         network=out_net,
@@ -505,6 +538,9 @@ def _inject_undersampling_aliasing(
         z0=net.z0 if net.z0.ndim == 1 else net.z0[:: max(stride, 1)],
         name=f"{net.name}_undersampled",
         noise=net.noise,
+        port_names=net.port_names,
+        is_renormalized=net.is_renormalized,
+        header_warnings=net.header_warnings,
     )
     return FaultInjectionResult(
         network=out_net,
@@ -584,6 +620,9 @@ def _inject_intergrid_non_passive(
         z0=net.z0,
         name=f"{net.name}_intergrid_non_passive",
         noise=net.noise,
+        port_names=net.port_names,
+        is_renormalized=net.is_renormalized,
+        header_warnings=net.header_warnings,
     )
     # Report nominal analytic midpoint magnitude.
     peak_est = 0.82 + amp if float(np.max(sv_base)) > 0.85 else float(sv_base[k_mid]) + amp

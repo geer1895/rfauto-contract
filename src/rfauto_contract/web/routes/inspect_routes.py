@@ -8,6 +8,7 @@ import numpy as np
 
 from rfauto_contract.checks.arbitration import _build_symmetric_overlap_grid, arbitrate_solvers
 from rfauto_contract.core.models import ContractReport
+from rfauto_contract.core.ports import detect_input_port, select_dominant_transmission_pair
 from rfauto_contract.core.units import parse_bool
 from rfauto_contract.engine.cache import hash_file_sha256
 from rfauto_contract.engine.runner import diff_networks
@@ -35,8 +36,21 @@ def _compute_pair_metrics(base_net: Any, cand_net: Any) -> list[dict[str, Any]]:
         return []
     grid, _, _ = _build_symmetric_overlap_grid(base_net.freq_hz, cand_net.freq_hz, f_lo, f_hi)
     pairs: list[tuple[int, int]] = [(0, 0)]
-    if base_net.n_ports >= 2:
+    if base_net.n_ports == 2:
         pairs = [(0, 0), (1, 0), (0, 1), (1, 1)]
+    elif base_net.n_ports >= 3:
+        p_in = detect_input_port(base_net)
+        dom_out, dom_in = select_dominant_transmission_pair(base_net, p_in)
+        seen: set[tuple[int, int]] = set()
+        ordered_pairs: list[tuple[int, int]] = []
+        for k in range(base_net.n_ports):
+            for cand_pair in ((k, k), (k, p_in), (p_in, k)):
+                if cand_pair not in seen:
+                    seen.add(cand_pair)
+                    ordered_pairs.append(cand_pair)
+        if (dom_out, dom_in) not in seen:
+            ordered_pairs.append((dom_out, dom_in))
+        pairs = ordered_pairs
     out: list[dict[str, Any]] = []
     for pi, pj in pairs:
         sb = base_net.s[:, pi, pj]
@@ -79,7 +93,11 @@ def _compute_residual_trace(base_net: Any, cand_net: Any) -> dict[str, Any] | No
     if grid.size > 200:
         idx = np.linspace(0, grid.size - 1, 200, dtype=int)
         grid = grid[idx]
-    pi, pj = (1, 0) if base_net.n_ports >= 2 else (0, 0)
+    if base_net.n_ports >= 2:
+        p_in = detect_input_port(base_net)
+        pi, pj = select_dominant_transmission_pair(base_net, p_in)
+    else:
+        pi, pj = 0, 0
     sb_re = np.interp(grid, base_net.freq_hz, base_net.s[:, pi, pj].real)
     sb_im = np.interp(grid, base_net.freq_hz, base_net.s[:, pi, pj].imag)
     sc_re = np.interp(grid, cand_net.freq_hz, cand_net.s[:, pi, pj].real)
@@ -233,6 +251,8 @@ def handle_post_inspect_route(
                 f_lo, f_hi = 1.0, 2.0
             if f_hi <= f_lo:
                 f_hi = f_lo * 1.0001 if f_lo > 0.0 else 1e-6
+            p_in = detect_input_port(net) if net.n_ports >= 3 else 0
+            match_p = p_in + 1
             starter = {
                 "schema_version": "0.1",
                 "name": f"Bootstrapped: {stem}",
@@ -244,10 +264,10 @@ def handle_post_inspect_route(
                 "artifacts": {"nominal": f"./{stem}.s{net.n_ports}p"},
                 "specs": [
                     {
-                        "id": "s11_match",
+                        "id": f"s{match_p}{match_p}_match",
                         "metric": "s_db",
-                        "port_out": 1,
-                        "port_in": 1,
+                        "port_out": match_p,
+                        "port_in": match_p,
                         "band": [f"{f_lo:.10g} GHz", f"{f_hi:.10g} GHz"],
                         "op": "<=",
                         "limit": "-10 dB",

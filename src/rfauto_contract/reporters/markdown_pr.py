@@ -117,6 +117,9 @@ def render_diff_markdown(diff: dict[str, Any]) -> str:
     """Render a semantic diff dictionary produced by diff_networks() as PR Markdown."""
     badge_map = {
         "REGRESSED": "REGRESSED",
+        "DISAGREE": "DISAGREE",
+        "AGREE_FAIL": "AGREE_FAIL",
+        "AGREE_PASS": "AGREE_PASS",
         "DIVERGED": "DIVERGED",
         "DIVERGED_NO_CONTRACT": "DIVERGED (no contract)",
         "ALIGNED_NO_CONTRACT": "ALIGNED (no contract)",
@@ -138,6 +141,7 @@ def render_diff_markdown(diff: dict[str, Any]) -> str:
         f"- **Base**: `{diff.get('base')}`",
         f"- **Candidate**: `{diff.get('candidate')}`",
         f"- **Arbitration**: {arb_text}",
+        f"- **Bidirectional status**: `{diff.get('bidirectional_status', 'N/A')}`",
         f"- **Diverged**: `{diff.get('diverged', False)}`",
         f"- **Max |ΔS|**: `{_fmt(diff.get('overlap_max_mag_diff_db'), ' dB')}`",
         f"- **Mean |ΔS|**: `{_fmt(diff.get('overlap_mean_mag_diff_db'), ' dB')}`",
@@ -146,13 +150,53 @@ def render_diff_markdown(diff: dict[str, Any]) -> str:
         f"`{_fmt((diff.get('center_freq_shift_hz') or 0.0) / 1e6, ' MHz')}`",
         f"- **Z0 mismatch**: `{diff.get('z0_mismatch', False)}`",
         f"- **Any regression**: `{diff.get('any_regression', False)}`",
+        f"- **Any disagreement**: `{diff.get('any_disagreement', False)}`",
     ]
+    if diff.get("worst_mag_diff_pair"):
+        lines.append(f"- **Worst pair (|ΔS|)**: `{diff['worst_mag_diff_pair']}`")
+    if diff.get("port_permutation_suspected") and diff.get("suggested_port_map"):
+        pmap_s = ",".join(str(p) for p in diff["suggested_port_map"])
+        lines.append(
+            f"- **Port permutation suspected**: use `--port-map {pmap_s}` or `--auto-align-ports`"
+        )
+    if diff.get("port_alignment_applied"):
+        lines.append(f"- **Port alignment applied**: `{diff['port_alignment_applied']}`")
     if diff.get("suggested_deembed_delay_ps") is not None:
         lines.append(
             f"- **Suggested de-embed delay**: `{diff['suggested_deembed_delay_ps']:+.3f} ps`"
         )
     if diff.get("deembed_guidance"):
         lines.append(f"- **De-embed guidance**: {diff['deembed_guidance']}")
+    pfm = diff.get("pass_fail_matrix")
+    if isinstance(pfm, dict) and pfm.get("evaluated_points", 0) > 0:
+        lines.extend(
+            [
+                "",
+                "### Pass/Fail Disagreement Matrix",
+                "",
+                "| Cell | Points | Share |",
+                "| :--- | ---: | ---: |",
+                f"| Both Pass | `{pfm['both_pass']}` | `{pfm['both_pass_frac'] * 100:.1f}%` |",
+                f"| Both Fail | `{pfm['both_fail']}` | `{pfm['both_fail_frac'] * 100:.1f}%` |",
+                f"| Only Base Pass | `{pfm['only_base_pass']}` "
+                f"| `{pfm['only_base_pass_frac'] * 100:.1f}%` |",
+                f"| Only Candidate Pass | `{pfm['only_candidate_pass']}` "
+                f"| `{pfm['only_candidate_pass_frac'] * 100:.1f}%` |",
+            ]
+        )
+        if pfm.get("worst_port_pair"):
+            wf_hz = pfm.get("worst_disagreement_freq_hz")
+            wf_txt = f" @ `{wf_hz / 1e9:.4g} GHz`" if wf_hz is not None else ""
+            lines.append(
+                f"- **Worst disagreement**: `{pfm['worst_port_pair']}`{wf_txt}"
+            )
+        bands = pfm.get("disagreement_bands_ghz") or []
+        if bands:
+            b_str = ", ".join(
+                f"[{b['f_start_ghz']:.4g}, {b['f_end_ghz']:.4g}] GHz ({b['points']} pts)"
+                for b in bands
+            )
+            lines.append(f"- **Disagreement bands**: {b_str}")
     deltas = sorted(
         list(diff.get("spec_deltas") or []),
         key=lambda d: d["margin_delta"] if d.get("margin_delta") is not None else 1e9,

@@ -3,12 +3,213 @@
 from __future__ import annotations
 
 import math
+import re
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
 
 from rfauto_contract.core.models import NetworkData, NoiseData
-from rfauto_contract.core.text_io import read_text_auto
+from rfauto_contract.core.text_io import PROGRESSIVE_ENCODINGS, read_text_auto
+
+_PORT_NAME_RE = re.compile(r"!\s*port\s*\[\s*(\d+)\s*\]\s*=\s*(.+?)\s*$", re.IGNORECASE)
+_NOT_RENORM_RE = re.compile(r"!\s*data\s+is\s+not\s+renormalized\b", re.IGNORECASE)
+_PORT_IMP_RE = re.compile(r"!\s*port\s+impedances?\b\s*[:=]?\s*(.*)$", re.IGNORECASE)
+_FLOAT_TOKEN_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$")
+_COMPLEX_TOKEN_RE = re.compile(
+    r"^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)"
+    r"\s*([+-])\s*"
+    r"(?:[jJ]\s*\*?\s*(\d+(?:\.\d*)?|\.\d+(?:[eE][+-]?\d+)?)|"
+    r"(\d+(?:\.\d*)?|\.\d+(?:[eE][+-]?\d+)?)\s*\*?\s*[jJ])$"
+)
+_PURE_IMAG_RE = re.compile(
+    r"^([+-]?)(?:[jJ]\s*\*?\s*(\d+(?:\.\d*)?|\.\d+(?:[eE][+-]?\d+)?)|"
+    r"(\d+(?:\.\d*)?|\.\d+(?:[eE][+-]?\d+)?)\s*\*?\s*[jJ])$"
+)
+
+
+def parse_touchstone_comments(
+    lines: Sequence[str],
+    n_ports: int,
+) -> tuple[tuple[str, ...], bool | None, tuple[str, ...]]:
+    """Parse standard Touchstone metadata comments shared across all loaders.
+
+    Extracts:
+      - ``! Port[k] = <name>`` (case-insensitive, 1-based sparse indices allowed)
+      - ``!Data is not renormalized`` (sets ``is_renormalized=False`` + warning)
+
+    Returns ``(port_names, is_renormalized, header_warnings)``.
+    """
+    names_by_port: dict[int, str] = {}
+    is_renormalized: bool | None = None
+    warnings_out: list[str] = []
+
+    for raw in lines:
+        if "!" not in raw:
+            continue
+        comment_part = raw[raw.find("!") :]
+        m_port = _PORT_NAME_RE.search(comment_part)
+        if m_port:
+            idx_1 = int(m_port.group(1))
+            label = m_port.group(2).strip()
+            if 1 <= idx_1 <= n_ports and label:
+                names_by_port[idx_1] = label
+            continue
+        if _NOT_RENORM_RE.search(comment_part) and is_renormalized is not False:
+            is_renormalized = False
+            warnings_out.append(
+                "Header indicates data is not renormalized (!Data is not renormalized)."
+            )
+
+    if names_by_port:
+        port_names = tuple(names_by_port.get(k, "") for k in range(1, n_ports + 1))
+    else:
+        port_names = ()
+    return port_names, is_renormalized, tuple(warnings_out)
+
+
+def _collapse_spaced_complex(text: str) -> list[str]:
+    """Collapse '50 + j*2.5' / '50 - j 2.5' into single complex tokens before splitting."""
+    def _join_match(m: re.Match[str]) -> str:
+        imag_part = re.sub(r"\s+", "", m.group(3))
+        return f"{m.group(1)}{m.group(2)}{imag_part}"
+
+    collapsed = re.sub(
+        r"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)"
+        r"\s*([+-])\s*"
+        r"([jJ]\s*\*?\s*(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|"
+        r"(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\s*\*?\s*[jJ])",
+        _join_match,
+        text,
+    )
+    return [tok.strip(",;") for tok in collapsed.split() if tok.strip(",;")]
+
+
+def _parse_impedance_row(payload: str, n_ports: int) -> list[complex] | None:
+    """Parse one '! Port Impedance' numeric payload into complex values, or None."""
+    if not payload.strip():
+        return None
+    tokens = _collapse_spaced_complex(payload)
+    if not tokens:
+        return None
+
+    # First check if all tokens are plain real floats (HFSS (re, im) pairs or real Z0).
+    if all(_FLOAT_TOKEN_RE.match(t) for t in tokens):
+        vals = [float(t) for t in tokens]
+        if len(vals) == 2 * n_ports:
+            return [complex(vals[2 * k], vals[2 * k + 1]) for k in range(n_ports)]
+        if len(vals) == n_ports:
+            return [complex(v, 0.0) for v in vals]
+        # Partial wrapped line (even number of floats for continuation assembly).
+        if len(vals) % 2 == 0 and len(vals) < 2 * n_ports:
+            return [complex(vals[2 * k], vals[2 * k + 1]) for k in range(len(vals) // 2)]
+        return None
+
+    # Otherwise check explicit complex tokens (e.g. 50+0j, 75-j2.5).
+    out: list[complex] = []
+    for tok in tokens:
+        m_c = _COMPLEX_TOKEN_RE.match(tok)
+        if m_c:
+            re_v = float(m_c.group(1))
+            sign = -1.0 if m_c.group(2) == "-" else 1.0
+            im_v = float(m_c.group(3) or m_c.group(4))
+            out.append(complex(re_v, sign * im_v))
+            continue
+        m_i = _PURE_IMAG_RE.match(tok)
+        if m_i:
+            sign = -1.0 if m_i.group(1) == "-" else 1.0
+            im_v = float(m_i.group(2) or m_i.group(3))
+            out.append(complex(0.0, sign * im_v))
+            continue
+        if _FLOAT_TOKEN_RE.match(tok):
+            out.append(complex(float(tok), 0.0))
+            continue
+        return None
+    return out if out else None
+
+
+def _parse_port_impedances(
+    lines: Sequence[str],
+    n_ports: int,
+    n_freqs: int,
+) -> tuple[bool, np.ndarray | None]:
+    """Detect and parse ``! Port Impedance ...`` comments into complex ``z0``.
+
+    Returns ``(has_port_impedance_comment, z0_array_or_None)``.
+    If ``has_port_impedance_comment`` is True and values cannot be unambiguously mapped
+    to ``(n_ports,)`` or ``(n_freqs, n_ports)``, raises ``FallbackToSkrf`` instead of
+    silently defaulting to 50 Ohm.
+    """
+    seen_marker = False
+    collected: list[complex] = []
+    in_cont = False
+
+    def _is_pure_numeric_comment(body: str) -> bool:
+        toks = _collapse_spaced_complex(body)
+        if not toks:
+            return False
+        for t in toks:
+            if (
+                _FLOAT_TOKEN_RE.match(t)
+                or _COMPLEX_TOKEN_RE.match(t)
+                or _PURE_IMAG_RE.match(t)
+            ):
+                continue
+            return False
+        return True
+
+    for raw in lines:
+        stripped = raw.strip()
+        if not stripped.startswith("!"):
+            in_cont = False
+            continue
+        m = _PORT_IMP_RE.match(stripped)
+        if m:
+            seen_marker = True
+            payload = m.group(1).strip()
+            # Skip label-only header lines like "! Port Impedance  Port[1]  Port[2]".
+            if not payload or re.search(r"port\s*\[", payload, re.IGNORECASE):
+                in_cont = False
+                continue
+            if not _is_pure_numeric_comment(payload):
+                in_cont = False
+                continue
+            parsed = _parse_impedance_row(payload, n_ports)
+            if parsed is None:
+                raise FallbackToSkrf(
+                    f"Unparseable '! Port Impedance' line: {stripped!r}"
+                )
+            collected.extend(parsed)
+            in_cont = (len(collected) % n_ports) != 0
+            continue
+        if in_cont:
+            body = stripped[1:].strip()
+            if _is_pure_numeric_comment(body):
+                parsed = _parse_impedance_row(body, n_ports)
+                if parsed is None:
+                    raise FallbackToSkrf(
+                        f"Unparseable '! Port Impedance' continuation line: {stripped!r}"
+                    )
+                collected.extend(parsed)
+                in_cont = (len(collected) % n_ports) != 0
+                continue
+            in_cont = False
+
+    if not seen_marker:
+        return False, None
+    if not collected:
+        raise FallbackToSkrf("'! Port Impedance' comment present but no numeric values parsed.")
+    if len(collected) == n_freqs * n_ports:
+        mat = np.asarray(collected, dtype=np.complex128).reshape(n_freqs, n_ports)
+        if n_freqs > 1 and np.allclose(mat, mat[0:1, :], rtol=0.0, atol=0.0):
+            return True, mat[0].copy()
+        return True, mat
+    if len(collected) == n_ports:
+        return True, np.asarray(collected, dtype=np.complex128)
+    raise FallbackToSkrf(
+        f"'! Port Impedance' value count {len(collected)} does not match "
+        f"{n_ports} (constant) or {n_freqs * n_ports} (per-frequency)."
+    )
 
 _FREQ_SCALE: dict[str, float] = {
     "HZ": 1.0,
@@ -299,6 +500,10 @@ def _parse_ts1(lines: list[str], path: Path) -> NetworkData:
         two_port_order="21_12",
     )
     z0_arr = np.full(n_ports, complex(z0_val, 0.0), dtype=np.complex128)
+    has_pi, parsed_z0 = _parse_port_impedances(lines, n_ports, arr.shape[0])
+    if has_pi and parsed_z0 is not None:
+        z0_arr = parsed_z0
+    port_names, is_renorm, hdr_warnings = parse_touchstone_comments(lines, n_ports)
     noise: NoiseData | None = None
     if n_ports == 2 and noise_chunks:
         noise_arr = np.fromstring(" ".join(noise_chunks), sep=" ", dtype=np.float64)
@@ -310,6 +515,9 @@ def _parse_ts1(lines: list[str], path: Path) -> NetworkData:
         source_path=path,
         name=path.stem,
         noise=noise,
+        port_names=port_names,
+        is_renormalized=is_renorm,
+        header_warnings=hdr_warnings,
     )
 
 
@@ -445,6 +653,10 @@ def _parse_ts2(lines: list[str], path: Path) -> NetworkData:
         z0_arr = np.full(n_ports, complex(z0_default, 0.0), dtype=np.complex128)
     else:
         raise FallbackToSkrf(f"Unexpected [Reference] length {len(ref_vals)} for {n_ports}P.")
+    has_pi, parsed_z0 = _parse_port_impedances(lines, n_ports, actual_freqs)
+    if has_pi and parsed_z0 is not None and not ref_vals:
+        z0_arr = parsed_z0
+    port_names, is_renorm, hdr_warnings = parse_touchstone_comments(lines, n_ports)
     # Touchstone 2.x spec: [Noise Data] Rn is normalized to the option line # ... R <val>.
     z0_noise = float(z0_default)
 
@@ -474,13 +686,16 @@ def _parse_ts2(lines: list[str], path: Path) -> NetworkData:
         source_path=path,
         name=path.stem,
         noise=noise,
+        port_names=port_names,
+        is_renormalized=is_renorm,
+        header_warnings=hdr_warnings,
     )
 
 
 def parse_touchstone_fast(path: Path) -> NetworkData:
     """Parse Touchstone 1.0/2.0 strictly in pure NumPy (zero scikit-rf import)."""
     try:
-        text = read_text_auto(path, errors="replace")
+        text = read_text_auto(path, errors="replace", fallback_encodings=PROGRESSIVE_ENCODINGS)
     except UnicodeDecodeError as exc:
         from rfauto_contract.io.touchstone import TouchstoneLoadError
 

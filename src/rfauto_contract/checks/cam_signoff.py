@@ -33,6 +33,7 @@ from rfauto_contract.checks.arbitration import (
 from rfauto_contract.checks.time_domain import compute_tdr_profiles_batch
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, NetworkData
+from rfauto_contract.core.ports import infer_port_alignment
 from rfauto_contract.core.renorm import renormalize_network
 from rfauto_contract.core.text_io import read_text_auto
 from rfauto_contract.io.touchstone import TouchstoneLoadError, load_touchstone
@@ -1241,6 +1242,20 @@ def _check_cad_cam_snp_arbitration(
         "only_in_cam_count": int(only_in_cam),
         "interpolated": interpolated,
     }
+    align_order = infer_port_alignment(cad_net, cam_net)
+    perm_suspected = bool(
+        align_order is not None and align_order != list(range(1, cad_net.n_ports + 1))
+    )
+    perm_note = ""
+    if perm_suspected and align_order is not None:
+        details["port_permutation_suspected"] = True
+        details["suggested_port_map"] = align_order
+        details["port_names_cad"] = list(cad_net.port_names)
+        details["port_names_cam"] = list(cam_net.port_names)
+        perm_note = (
+            f" PORT_PERMUTATION_SUSPECTED: port_names align with "
+            f"--port-map {','.join(str(p) for p in align_order)}."
+        )
     if cad_ren.n_freqs < 4 or cam_ren.n_freqs < 4:
         tdr_reason = "TDR requires at least 4 frequency samples"
         details["max_tdr_delta_z0_ohm"] = None
@@ -1264,12 +1279,16 @@ def _check_cad_cam_snp_arbitration(
             margin=thresholds.max_delta_s_abs - max_delta_s,
             units="abs",
             worst_freq_hz=worst_freq_hz,
-            remediation_hint=remediation_hint if s_exceeded else None,
+            remediation_hint=(
+                (remediation_hint + perm_note) if s_exceeded and remediation_hint else (
+                    perm_note.strip() if perm_suspected else None
+                )
+            ),
             message=(
                 f"CAD vs CAM .s{cad_ren.n_ports}p arbitration: "
                 f"max|S_CAM-S_CAD|={max_delta_s:.4g} "
                 f"(lim {thresholds.max_delta_s_abs:.4g}); "
-                f"TDR OUT_OF_SCOPE ({tdr_reason})."
+                f"TDR OUT_OF_SCOPE ({tdr_reason}).{perm_note}"
             ),
             details=details,
         )
@@ -1286,6 +1305,13 @@ def _check_cad_cam_snp_arbitration(
             details["estimated_port_polarity"] = est_polarity
     details["max_tdr_delta_z0_ohm"] = max_tdr_delta_z0
     details["tdr_status"] = "PASS" if tdr_ok else "FAIL"
+    eff_hint: str | None
+    if not ok:
+        eff_hint = (remediation_hint or "") + perm_note if perm_note else remediation_hint
+    elif perm_suspected:
+        eff_hint = perm_note.strip()
+    else:
+        eff_hint = None
     return CheckResult(
         rule_id="checks.cam.snp_arbitration",
         category="cam",
@@ -1296,13 +1322,13 @@ def _check_cad_cam_snp_arbitration(
         margin=thresholds.max_delta_s_abs - max_delta_s,
         units="abs",
         worst_freq_hz=worst_freq_hz,
-        remediation_hint=None if ok else remediation_hint,
+        remediation_hint=eff_hint,
         message=(
             f"CAD vs CAM .s{cad_ren.n_ports}p arbitration: "
             f"max|S_CAM-S_CAD|={max_delta_s:.4g} "
             f"(lim {thresholds.max_delta_s_abs:.4g}), "
             f"TDR max|Delta Z0|={max_tdr_delta_z0:.2f} Ohm "
-            f"(lim {thresholds.max_tdr_delta_z0_ohm:.2f} Ohm)."
+            f"(lim {thresholds.max_tdr_delta_z0_ohm:.2f} Ohm).{perm_note}"
         ),
         details=details,
     )

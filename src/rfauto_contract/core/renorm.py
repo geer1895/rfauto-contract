@@ -93,4 +93,7 @@ def renormalize_network(net: NetworkData, z_ref: float = 50.0) -> NetworkData:
         name=net.name,
         noise=net.noise,
         reference_issues=net.reference_issues,
+        port_names=net.port_names,
+        is_renormalized=net.is_renormalized,
+        header_warnings=net.header_warnings,
     )

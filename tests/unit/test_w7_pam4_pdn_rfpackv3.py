@@ -65,7 +65,7 @@ def _make_pdn_2port(
 
 
 def test_w7_pam4_com_erl() -> None:
-    assert __version__ == "1.7.0"
+    assert __version__ == "1.8.0"
     freqs_112 = np.linspace(0.0, 40.0e9, 401)
     good_ch = _make_pam4_channel(freqs_112, f_3db_hz=45.0e9, refl_amp=0.02)
     bad_ch = _make_pam4_channel(freqs_112, f_3db_hz=6.0e9, refl_amp=0.45)
