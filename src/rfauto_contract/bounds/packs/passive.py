@@ -9,7 +9,7 @@ from typing import Any
 from scipy.optimize import brentq
 from scipy.special import ellipk, jn_zeros, jnp_zeros, jvp, yvp
 
-from rfauto_contract.bounds.packs._common import _C0, _ETA0, _MU0
+from rfauto_contract.bounds.packs._common import _C0, _ETA0, _MU0, _parse_finite_float
 from rfauto_contract.core.enums import CheckStatus, ComparisonOp, DeviceTopology, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec
 from rfauto_contract.core.protocols import BoundRule
@@ -30,7 +30,7 @@ def compute_balun_cmrr_db(amp_imbalance_db: float, phase_imbalance_deg: float) -
     """Exact CMRR (dB, positive) for two differential arms with gain/phase imbalance.
 
     CMRR = |(1 + alpha * exp(j*dphi)) / (1 - alpha * exp(j*dphi))|
-    Wait: for an ideal 180-deg balun, differential signal is (1 + alpha*e^{jdphi}) and
+    For an ideal 180-deg balun, differential signal is (1 + alpha*e^{jdphi}) and
     common-mode leakage is (1 - alpha*e^{jdphi}). Zero imbalance => CMRR = +inf dB.
     """
     alpha = 10.0 ** (amp_imbalance_db / 20.0)
@@ -320,27 +320,42 @@ class CavityQFactorRule:
             )
 
         geom = str(config.get("geometry", "rectangular")).lower()
-        er = parse_dimensionless(config.get("er", 1.0))
-        tan_d = parse_dimensionless(config.get("tan_delta", 0.0))
-        sigma = float(config.get("sigma_s_per_m", 5.8e7))
-        if geom == "rectangular":
-            qu_max = compute_rect_te101_qu(
-                parse_length_m(config["a"]),
-                parse_length_m(config["b"]),
-                parse_length_m(config["d"]),
-                er=er,
-                tan_delta=tan_d,
-                sigma_s_per_m=sigma,
+        try:
+            er = parse_dimensionless(config.get("er", 1.0))
+            tan_d = parse_dimensionless(config.get("tan_delta", 0.0))
+            sigma = _parse_finite_float(
+                config.get("sigma_s_per_m", 5.8e7), "sigma_s_per_m", positive=True
             )
-        else:
-            qu_max = compute_cyl_tm010_qu(
-                parse_length_m(config["radius"]),
-                parse_length_m(config["height"]),
-                er=er,
-                tan_delta=tan_d,
-                sigma_s_per_m=sigma,
+            target_qu = _parse_finite_float(config["target_qu"], "target_qu", positive=True)
+            if er < 1.0 or tan_d < 0.0:
+                raise ValueError("require er >= 1 and tan_delta >= 0.")
+            if geom == "rectangular":
+                a_m = parse_length_m(config["a"])
+                b_m = parse_length_m(config["b"])
+                d_m = parse_length_m(config["d"])
+                if a_m <= 0.0 or b_m <= 0.0 or d_m <= 0.0:
+                    raise ValueError("cavity dimensions a, b, d must be > 0.")
+                qu_max = compute_rect_te101_qu(
+                    a_m, b_m, d_m, er=er, tan_delta=tan_d, sigma_s_per_m=sigma
+                )
+            else:
+                r_m = parse_length_m(config["radius"])
+                h_m = parse_length_m(config["height"])
+                if r_m <= 0.0 or h_m <= 0.0:
+                    raise ValueError("cavity dimensions radius, height must be > 0.")
+                qu_max = compute_cyl_tm010_qu(
+                    r_m, h_m, er=er, tan_delta=tan_d, sigma_s_per_m=sigma
+                )
+        except ValueError as exc:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.OUT_OF_SCOPE,
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=f"Abstained: {exc}",
             )
-        target_qu = float(config["target_qu"])
         margin = qu_max - target_qu
         passed = margin >= 0.0
         return CheckResult(
@@ -1228,8 +1243,14 @@ def compute_coax_max_power_w(
     er: float = 1.0,
 ) -> float:
     """Peak RF power handling (W) limited by electric field at coax inner conductor."""
-    if inner_r_m <= 0.0 or outer_r_m <= inner_r_m:
-        raise ValueError("Require 0 < inner_r_m < outer_r_m.")
+    if (
+        inner_r_m <= 0.0
+        or outer_r_m <= inner_r_m
+        or e_max_v_per_m <= 0.0
+        or not math.isfinite(e_max_v_per_m)
+        or er <= 0.0
+    ):
+        raise ValueError("Require 0 < inner_r_m < outer_r_m, e_max_v_per_m > 0, and er > 0.")
     eta = _ETA0 / math.sqrt(er)
     num = math.pi * (e_max_v_per_m**2) * (inner_r_m**2) * math.log(outer_r_m / inner_r_m)
     return float(num / eta)
@@ -1244,6 +1265,15 @@ def compute_rect_wg_te10_max_power_w(
     er: float = 1.0,
 ) -> float:
     """Peak RF power handling (W) for rectangular waveguide TE_10 mode."""
+    if (
+        a_m <= 0.0
+        or b_m <= 0.0
+        or freq_hz <= 0.0
+        or e_max_v_per_m <= 0.0
+        or not math.isfinite(e_max_v_per_m)
+        or er <= 0.0
+    ):
+        raise ValueError("Require a_m, b_m, freq_hz, e_max_v_per_m, er > 0.")
     fc = _C0 / (2.0 * a_m * math.sqrt(er))
     if freq_hz <= fc:
         return 0.0
@@ -1292,24 +1322,39 @@ class PowerHandlingBreakdownRule:
             )
 
         geom = str(config.get("geometry", "coax")).lower()
-        e_max = float(config["e_max_v_per_m"])
-        er = parse_dimensionless(config.get("er", 1.0))
-        if geom == "coax":
-            p_max = compute_coax_max_power_w(
-                parse_length_m(config["inner_r"]),
-                parse_length_m(config["outer_r"]),
-                e_max,
-                er=er,
+        try:
+            e_max = _parse_finite_float(config["e_max_v_per_m"], "e_max_v_per_m", positive=True)
+            er = parse_dimensionless(config.get("er", 1.0))
+            p_tgt = _parse_finite_float(
+                config["target_power_w"], "target_power_w", non_negative=True
             )
-        else:
-            p_max = compute_rect_wg_te10_max_power_w(
-                parse_length_m(config["a"]),
-                parse_length_m(config["b"]),
-                parse_frequency_hz(config["freq"]),
-                e_max,
-                er=er,
+            if er < 1.0:
+                raise ValueError("er must be >= 1.")
+            if geom == "coax":
+                p_max = compute_coax_max_power_w(
+                    parse_length_m(config["inner_r"]),
+                    parse_length_m(config["outer_r"]),
+                    e_max,
+                    er=er,
+                )
+            else:
+                p_max = compute_rect_wg_te10_max_power_w(
+                    parse_length_m(config["a"]),
+                    parse_length_m(config["b"]),
+                    parse_frequency_hz(config["freq"]),
+                    e_max,
+                    er=er,
+                )
+        except ValueError as exc:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.OUT_OF_SCOPE,
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=f"Abstained: {exc}",
             )
-        p_tgt = float(config["target_power_w"])
         margin = p_max - p_tgt
         passed = margin >= 0.0
         return CheckResult(
@@ -1344,8 +1389,13 @@ def compute_dielectric_loss_db_per_m(
     freq_hz: float, er_eff: float, tan_delta: float
 ) -> float:
     """Plane-wave / TEM dielectric attenuation constant alpha_d in dB/m."""
-    if freq_hz <= 0.0 or er_eff <= 0.0:
-        raise ValueError("freq_hz and er_eff must be strictly positive.")
+    if (
+        freq_hz <= 0.0
+        or er_eff <= 0.0
+        or tan_delta < 0.0
+        or not (math.isfinite(freq_hz) and math.isfinite(er_eff) and math.isfinite(tan_delta))
+    ):
+        raise ValueError("freq_hz > 0, er_eff > 0, and tan_delta >= 0 must be finite.")
     lam0 = _C0 / freq_hz
     return float(_ALPHA_D_DB_COEFF * math.sqrt(er_eff) * tan_delta / lam0)
 
@@ -1403,28 +1453,48 @@ class SkinEffectLossRule:
                 message=f"Abstained: {reason}",
             )
 
-        freq_hz = parse_frequency_hz(config["freq"])
-        length_m = parse_length_m(config["length"])
-        er_eff = parse_dimensionless(config["er_eff"])
-        tan_d = parse_dimensionless(config["tan_delta"])
-        max_loss_db = abs(parse_db(config["max_loss_db"]))
+        try:
+            freq_hz = parse_frequency_hz(config["freq"])
+            length_m = parse_length_m(config["length"])
+            er_eff = parse_dimensionless(config["er_eff"])
+            tan_d = parse_dimensionless(config["tan_delta"])
+            max_loss_db = abs(parse_db(config["max_loss_db"]))
+            if freq_hz <= 0.0 or length_m < 0.0 or er_eff <= 0.0 or tan_d < 0.0:
+                raise ValueError(
+                    "require freq > 0, length >= 0, er_eff > 0, and tan_delta >= 0."
+                )
+            alpha_d = compute_dielectric_loss_db_per_m(freq_hz, er_eff, tan_d)
+            loss_diel_db = alpha_d * length_m
 
-        alpha_d = compute_dielectric_loss_db_per_m(freq_hz, er_eff, tan_d)
-        loss_diel_db = alpha_d * length_m
-
-        # Optional conductor skin-effect loss estimate if width & z0 are declared.
-        loss_cond_db = 0.0
-        k_sr = 1.0
-        sigma = float(config.get("sigma_s_per_m", 5.8e7))
-        rq = parse_length_m(config["rms_roughness"]) if config.get("rms_roughness") else 0.0
-        delta_s = compute_skin_depth_m(freq_hz, sigma)
-        if config.get("trace_width") is not None and config.get("z0") is not None:
-            width_m = parse_length_m(config["trace_width"])
-            z0 = float(config["z0"])
-            r_s = 1.0 / (sigma * delta_s)
-            k_sr = compute_hammerstad_roughness_factor(freq_hz, rq, sigma)
-            alpha_c_np = (r_s / (z0 * width_m)) * k_sr
-            loss_cond_db = float(8.685889638 * alpha_c_np * length_m)
+            # Optional conductor skin-effect loss estimate if width & z0 are declared.
+            loss_cond_db = 0.0
+            k_sr = 1.0
+            sigma = _parse_finite_float(
+                config.get("sigma_s_per_m", 5.8e7), "sigma_s_per_m", positive=True
+            )
+            rq = parse_length_m(config["rms_roughness"]) if config.get("rms_roughness") else 0.0
+            if rq < 0.0:
+                raise ValueError("rms_roughness must be >= 0.")
+            delta_s = compute_skin_depth_m(freq_hz, sigma)
+            if config.get("trace_width") is not None and config.get("z0") is not None:
+                width_m = parse_length_m(config["trace_width"])
+                z0 = parse_impedance_ohm(config["z0"])
+                if width_m <= 0.0 or z0 <= 0.0:
+                    raise ValueError("trace_width and z0 must be > 0.")
+                r_s = 1.0 / (sigma * delta_s)
+                k_sr = compute_hammerstad_roughness_factor(freq_hz, rq, sigma)
+                alpha_c_np = (r_s / (z0 * width_m)) * k_sr
+                loss_cond_db = float(8.685889638 * alpha_c_np * length_m)
+        except ValueError as exc:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.OUT_OF_SCOPE,
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=f"Abstained: {exc}",
+            )
 
         min_total_loss_db = loss_diel_db + loss_cond_db
         margin = max_loss_db - min_total_loss_db
@@ -1562,22 +1632,35 @@ class WaveguideCutoffRule:
             if config.get("freq") is not None
             else config["freq_max"]
         )
-        freq_hz = parse_frequency_hz(raw_freq)
-        er = parse_dimensionless(config.get("er", 1.0))
-        if geom == "rectangular":
-            a_m = parse_length_m(config["a"])
-            b_m = parse_length_m(config["b"])
-            fc_dom = compute_rect_wg_cutoff_hz(a_m, b_m, 1, 0, er=er)
-            fc_next = min(
-                compute_rect_wg_cutoff_hz(a_m, b_m, 2, 0, er=er),
-                compute_rect_wg_cutoff_hz(a_m, b_m, 0, 1, er=er),
+        try:
+            freq_hz = parse_frequency_hz(raw_freq)
+            er = parse_dimensionless(config.get("er", 1.0))
+            if freq_hz <= 0.0 or er < 1.0:
+                raise ValueError("require freq > 0 and er >= 1.")
+            if geom == "rectangular":
+                a_m = parse_length_m(config["a"])
+                b_m = parse_length_m(config["b"])
+                fc_dom = compute_rect_wg_cutoff_hz(a_m, b_m, 1, 0, er=er)
+                fc_next = min(
+                    compute_rect_wg_cutoff_hz(a_m, b_m, 2, 0, er=er),
+                    compute_rect_wg_cutoff_hz(a_m, b_m, 0, 1, er=er),
+                )
+                dom_name = "TE10"
+            else:
+                r_m = parse_length_m(config["radius"])
+                fc_dom = compute_circ_wg_cutoff_hz(r_m, 1, 1, mode_type="TE", er=er)
+                fc_next = compute_circ_wg_cutoff_hz(r_m, 0, 1, mode_type="TM", er=er)
+                dom_name = "TE11"
+        except ValueError as exc:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.OUT_OF_SCOPE,
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=f"Abstained: {exc}",
             )
-            dom_name = "TE10"
-        else:
-            r_m = parse_length_m(config["radius"])
-            fc_dom = compute_circ_wg_cutoff_hz(r_m, 1, 1, mode_type="TE", er=er)
-            fc_next = compute_circ_wg_cutoff_hz(r_m, 0, 1, mode_type="TM", er=er)
-            dom_name = "TE11"
 
         if is_below_cutoff_mode:
             passed = freq_hz < fc_dom
@@ -1696,11 +1779,20 @@ class WaveguideWallLossRule:
         for key in ("a", "b", "freq", "length", "max_loss_db"):
             if config.get(key) is None:
                 return False, [], f"Missing required {key!r}."
-        a_m = parse_length_m(config["a"])
-        b_m = parse_length_m(config["b"])
-        freq_hz = parse_frequency_hz(config["freq"])
-        er = parse_dimensionless(config.get("er", 1.0))
-        fc = compute_rect_wg_cutoff_hz(a_m, b_m, 1, 0, er=er)
+        try:
+            a_m = parse_length_m(config["a"])
+            b_m = parse_length_m(config["b"])
+            freq_hz = parse_frequency_hz(config["freq"])
+            length_m = parse_length_m(config["length"])
+            er = parse_dimensionless(config.get("er", 1.0))
+            _parse_finite_float(
+                config.get("sigma_s_per_m", 5.8e7), "sigma_s_per_m", positive=True
+            )
+            if length_m < 0.0 or er < 1.0:
+                raise ValueError("require length >= 0 and er >= 1.")
+            fc = compute_rect_wg_cutoff_hz(a_m, b_m, 1, 0, er=er)
+        except ValueError as exc:
+            return False, [], str(exc)
         if freq_hz <= fc:
             return (
                 False,
@@ -1727,7 +1819,9 @@ class WaveguideWallLossRule:
         b_m = parse_length_m(config["b"])
         freq_hz = parse_frequency_hz(config["freq"])
         length_m = parse_length_m(config["length"])
-        sigma = float(config.get("sigma_s_per_m", 5.8e7))
+        sigma = _parse_finite_float(
+            config.get("sigma_s_per_m", 5.8e7), "sigma_s_per_m", positive=True
+        )
         er = parse_dimensionless(config.get("er", 1.0))
         max_loss_db = abs(parse_db(config["max_loss_db"]))
         alpha_db_m = compute_rect_wg_te10_alpha_db_per_m(

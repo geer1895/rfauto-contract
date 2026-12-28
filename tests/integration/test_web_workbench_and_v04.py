@@ -19,7 +19,7 @@ DATASET_DIR = Path(__file__).resolve().parents[2] / "datasets" / "real_world"
 def test_web_api_all_endpoints_and_security() -> None:
     code, _, body = handle_api_request("GET", "/api/health", "", b"", DATASET_DIR)
     assert code == 200
-    assert json.loads(body)["version"] == "1.9.0"
+    assert json.loads(body)["version"] == "1.9.1"
 
     code, _, body = handle_api_request("GET", "/api/catalog", "", b"", DATASET_DIR)
     cat = json.loads(body)

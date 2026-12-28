@@ -929,12 +929,17 @@ def ndf_stability_cmd(
     def _to_complex_array(raw: Any) -> Any:
         import numpy as np
 
+        if isinstance(raw, bool):
+            raise ValueError(f"Boolean value not allowed in complex array: {raw!r}")
         if isinstance(raw, dict) and "re" in raw and "im" in raw:
-            return complex(float(raw["re"]), float(raw["im"]))
+            re_v, im_v = raw["re"], raw["im"]
+            if isinstance(re_v, bool) or isinstance(im_v, bool):
+                raise ValueError(f"Boolean value not allowed in complex entry: {raw!r}")
+            return complex(float(re_v), float(im_v))
         if isinstance(raw, list):
             if (
                 len(raw) == 2
-                and all(isinstance(x, (int, float)) for x in raw)
+                and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in raw)
             ):
                 return complex(float(raw[0]), float(raw[1]))
             return np.asarray([_to_complex_array(x) for x in raw], dtype=np.complex128)

@@ -529,7 +529,7 @@ def diagnose(
     else:
         typer.echo(RichCliReporter().render(report))
         if active_summary is not None:
-            typer.echo(f"2-Port Summary: {json.dumps(active_summary)}")
+            typer.echo(f"2-Port Summary: {json.dumps(active_summary, allow_nan=False)}")
 
     if report.exit_code != 0:
         raise typer.Exit(code=report.exit_code)
@@ -556,7 +556,7 @@ def batch_diagnose_cmd(
         raise typer.Exit(code=3) from exc
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(res, indent=2), encoding="utf-8")
+        out.write_text(json.dumps(res, indent=2, allow_nan=False), encoding="utf-8")
         typer.echo(f"Wrote batch summary to {out}", err=True)
     typer.echo(
         f"Batch diagnosis: {res['parsed_ok']}/{res['total_files']} parsed ok, "
@@ -641,7 +641,7 @@ def diff_reports_cmd(
     if markdown:
         typer.echo(render_report_diff_markdown(summary))
     else:
-        typer.echo(json.dumps(summary, indent=2))
+        typer.echo(json.dumps(summary, indent=2, allow_nan=False))
     if summary.get("any_regression"):
         raise typer.Exit(code=1)
 

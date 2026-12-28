@@ -126,7 +126,7 @@ def _make_2p_line(
 
 
 def test_version_180_and_dual_skill_mirrors() -> None:
-    assert __version__ == "1.9.0"
+    assert __version__ == "1.9.1"
     s1 = (REPO_ROOT / "skills" / "rfauto-contract" / "SKILL.md").read_bytes()
     s2 = (REPO_ROOT / ".agents" / "skills" / "rfauto-contract" / "SKILL.md").read_bytes()
     assert hashlib.sha256(s1).hexdigest() == hashlib.sha256(s2).hexdigest()

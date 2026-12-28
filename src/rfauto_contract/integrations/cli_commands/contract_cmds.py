@@ -240,7 +240,7 @@ def rules(
     """List all 40 RF-Bounds rules and 29 declarative metrics."""
     summary = RuleCatalogService().summary()
     if as_json:
-        typer.echo(json.dumps(summary, indent=2))
+        typer.echo(json.dumps(summary, indent=2, allow_nan=False))
         return
     typer.echo(
         f"rfauto-contract v{summary['version']}: "
@@ -285,7 +285,7 @@ def schema(
             err=True,
         )
         raise typer.Exit(code=3)
-    rendered = json.dumps(payload, indent=2)
+    rendered = json.dumps(payload, indent=2, allow_nan=False)
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(rendered + "\n", encoding="utf-8")
@@ -313,7 +313,7 @@ def plugins(
     """List all 4 entry-point-backed plugin registries (bounds, metrics, checks, formats)."""
     data = RuleCatalogService().list_plugins()
     if as_json:
-        typer.echo(json.dumps(data, indent=2))
+        typer.echo(json.dumps(data, indent=2, allow_nan=False))
         return
     for kind in ("bounds", "metrics", "checks", "formats"):
         info = data[kind]

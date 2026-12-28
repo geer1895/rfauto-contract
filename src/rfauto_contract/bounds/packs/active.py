@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 from typing import Any
 
+from rfauto_contract.bounds.packs._common import _parse_finite_float
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec
 from rfauto_contract.core.protocols import BoundRule
@@ -54,11 +55,17 @@ class DohertyBackoffEfficiencyRule:
         for key in ("obo_db", "target_drain_efficiency"):
             if config.get(key) is None:
                 return False, [], f"Missing required {key!r}."
-        if parse_db(config["obo_db"]) < 0.0:
+        try:
+            obo_check = parse_db(config["obo_db"])
+            _parse_finite_float(
+                config.get("doherty_peak_obo_db", 6.0206),
+                "doherty_peak_obo_db",
+                positive=True,
+            )
+        except ValueError as exc:
+            return False, [], str(exc)
+        if obo_check < 0.0:
             return False, [], "obo_db must be >= 0 dB."
-        peak = float(config.get("doherty_peak_obo_db", 6.0206))
-        if peak <= 0.0:
-            return False, [], "doherty_peak_obo_db must be > 0 dB."
         return True, ["ideal_zero_knee_doherty_class_b == True"], ""
 
     def evaluate(self, spec: ContractSpec, config: dict[str, Any], base_dir: Path) -> CheckResult:
@@ -75,7 +82,11 @@ class DohertyBackoffEfficiencyRule:
             )
 
         obo_db = parse_db(config["obo_db"])
-        peak_obo = float(config.get("doherty_peak_obo_db", 6.0206))
+        peak_obo = _parse_finite_float(
+            config.get("doherty_peak_obo_db", 6.0206),
+            "doherty_peak_obo_db",
+            positive=True,
+        )
         try:
             tgt = parse_efficiency_ratio(config["target_drain_efficiency"])
         except ValueError as exc:
@@ -172,10 +183,15 @@ class FriisNoiseRule:
         _ = (spec, base_dir)
         assumptions: list[str] = []
 
-        temp_k = float(config.get("physical_temp_k", config.get("ambient_temp_k", IEEE_T0_K)))
+        try:
+            temp_k = _parse_finite_float(
+                config.get("physical_temp_k", config.get("ambient_temp_k", IEEE_T0_K)),
+                "physical_temp_k",
+                positive=True,
+            )
+        except ValueError as exc:
+            return False, assumptions, str(exc)
         has_cryo_override = "physical_temp_k" in config
-        if not math.isfinite(temp_k) or temp_k <= 0.0:
-            return False, assumptions, f"Invalid physical temperature {temp_k} K."
         if not has_cryo_override and not (280.0 <= temp_k <= 300.0):
             return (
                 False,
@@ -216,14 +232,29 @@ class FriisNoiseRule:
                 message=f"Abstained: {reason}",
             )
 
-        temp_k = float(config.get("physical_temp_k", config.get("ambient_temp_k", IEEE_T0_K)))
+        temp_k = _parse_finite_float(
+            config.get("physical_temp_k", config.get("ambient_temp_k", IEEE_T0_K)),
+            "physical_temp_k",
+            positive=True,
+        )
         target_nf_db = parse_db(config["target_system_nf_db"])
         if isinstance(config.get("stages"), list) and config["stages"]:
-            stages = [
-                (parse_db(st["nf_db"]), parse_db(st.get("gain_db", 0.0)))
-                for st in config["stages"]
-            ]
-            nf_floor_db = compute_friis_nf_db(stages)
+            try:
+                stages = [
+                    (parse_db(st["nf_db"]), parse_db(st.get("gain_db", 0.0)))
+                    for st in config["stages"]
+                ]
+                nf_floor_db = compute_friis_nf_db(stages)
+            except (KeyError, TypeError, ValueError) as exc:
+                return CheckResult(
+                    rule_id=self.rule_id,
+                    category="bound",
+                    tier=VerdictTier.CONDITIONAL_BOUND,
+                    status=CheckStatus.OUT_OF_SCOPE,
+                    assumptions_checked=assumptions,
+                    provenance=self.provenance,
+                    message=f"Abstained: {exc}",
+                )
             mode = "multi_stage"
         else:
             pre_loss_db = parse_db(config["pre_loss_db"])
@@ -344,12 +375,17 @@ class PaEfficiencyRule:
             )
 
         mode = str(config["pa_mode"])
-        theta_rad = (
-            math.radians(float(config["half_conduction_angle_deg"]))
-            if config.get("half_conduction_angle_deg") is not None
-            else None
-        )
         try:
+            theta_rad = (
+                math.radians(
+                    _parse_finite_float(
+                        config["half_conduction_angle_deg"],
+                        "half_conduction_angle_deg",
+                    )
+                )
+                if config.get("half_conduction_angle_deg") is not None
+                else None
+            )
             eta_max = compute_pa_drain_efficiency_ceiling(mode, conduction_angle_rad=theta_rad)
         except ValueError as exc:
             return CheckResult(

@@ -43,7 +43,7 @@ def validate_suite_cmd(
         raise typer.Exit(code=3) from exc
 
     if as_json:
-        typer.echo(json.dumps(rep.to_dict(), indent=2))
+        typer.echo(json.dumps(rep.to_dict(), indent=2, allow_nan=False))
     else:
         typer.echo(
             f"Suite validation: {rep.passed}/{rep.total} PASS, "
@@ -84,7 +84,7 @@ def score_runs_cmd(
         typer.echo(f"Scoring error: {exc}", err=True)
         raise typer.Exit(code=3) from exc
 
-    payload = json.dumps(board, indent=2)
+    payload = json.dumps(board, indent=2, allow_nan=False)
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(payload, encoding="utf-8")

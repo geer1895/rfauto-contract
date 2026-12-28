@@ -47,6 +47,8 @@ class MetricRegistry:
 
     def __init__(self) -> None:
         self._metrics: dict[str, MetricDefinition] = {}
+        self._builtin_ids: set[str] = set()
+        self._seen_eps: set[tuple[str, str, str]] = set()
         self._plugin_descriptors: list[PluginDescriptor] = []
 
     def register(
@@ -57,11 +59,14 @@ class MetricRegistry:
         category: str = "scalar",
         units: str = "",
         description: str = "",
+        builtin: bool = False,
     ) -> None:
         key = name.strip().lower()
         self._metrics[key] = MetricDefinition(
             name=key, category=category, units=units, description=description, fn=fn
         )
+        if builtin:
+            self._builtin_ids.add(key)
 
     def register_definition(self, defn: MetricDefinition) -> None:
         """Register a pre-constructed MetricDefinition plugin."""
@@ -78,6 +83,10 @@ class MetricRegistry:
         """Discover external MetricDefinition plugins via importlib.metadata.entry_points."""
         added: list[str] = []
         for ep in importlib.metadata.entry_points(group=group):
+            ep_key = (group, ep.name, ep.value)
+            if ep_key in self._seen_eps:
+                continue
+            self._seen_eps.add(ep_key)
             try:
                 loaded: Any = ep.load()
                 if isinstance(loaded, MetricDefinition):
@@ -87,28 +96,48 @@ class MetricRegistry:
                     if isinstance(res, MetricDefinition):
                         items = [res]
                     elif isinstance(res, Iterable) and not isinstance(res, (str, bytes, dict)):
-                        items = [m for m in res if isinstance(m, MetricDefinition)]
+                        items = []
+                        for m in res:
+                            if not isinstance(m, MetricDefinition):
+                                raise TypeError(f"Unsupported metric plugin entry item: {m!r}")
+                            items.append(m)
+                        if not items:
+                            raise TypeError(f"Empty metric plugin entry iterable: {res!r}")
                     else:
                         raise TypeError(f"Unsupported metric plugin return: {res!r}")
                 elif isinstance(loaded, Iterable) and not isinstance(loaded, (str, bytes, dict)):
-                    items = [m for m in loaded if isinstance(m, MetricDefinition)]
+                    items = []
+                    for m in loaded:
+                        if not isinstance(m, MetricDefinition):
+                            raise TypeError(f"Unsupported metric plugin entry item: {m!r}")
+                        items.append(m)
+                    if not items:
+                        raise TypeError(f"Empty metric plugin entry iterable: {loaded!r}")
                 else:
                     raise TypeError(f"Unsupported metric plugin entry: {loaded!r}")
 
                 reg_ids: list[str] = []
+                skipped_ids: list[str] = []
                 for defn in items:
                     key = defn.name.strip().lower()
                     if key in self._metrics:
+                        skipped_ids.append(key)
                         continue
                     self.register_definition(defn)
                     reg_ids.append(key)
                     added.append(key)
+                if reg_ids:
+                    status = "loaded"
+                elif skipped_ids and any(sid in self._builtin_ids for sid in skipped_ids):
+                    status = "builtin_shadowed"
+                else:
+                    status = "duplicate_ignored"
                 self._plugin_descriptors.append(
                     PluginDescriptor(
                         group=group,
                         name=ep.name,
                         value=ep.value,
-                        status="loaded" if reg_ids else "builtin_shadowed",
+                        status=status,
                         registered_ids=tuple(reg_ids),
                     )
                 )
@@ -770,6 +799,7 @@ def create_default_metric_registry(*, load_entry_points: bool = True) -> MetricR
         units="dB",
         description="50-Ohm NF",
     )
+    reg._builtin_ids.update(reg._metrics.keys())
     if load_entry_points:
         reg.discover_entry_points()
     return reg

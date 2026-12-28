@@ -272,22 +272,32 @@ def _make_rule_factory(module_name: str, class_name: str) -> Callable[[], BoundR
 
 def _coerce_bound_entries(loaded: Any) -> list[tuple[BoundRule, tuple[str, ...]]]:
     """Normalize an entry-point object into (BoundRule, aliases) pairs."""
-    target = loaded() if callable(loaded) and not hasattr(loaded, "evaluate") else loaded
+    target = (
+        loaded()
+        if isinstance(loaded, type) or (callable(loaded) and not hasattr(loaded, "evaluate"))
+        else loaded
+    )
     if hasattr(target, "rule_id") and hasattr(target, "evaluate"):
         return [(cast(BoundRule, target), ())]
     if isinstance(target, tuple) and len(target) == 2 and hasattr(target[0], "evaluate"):
         rule_obj, aliases = target
+        if isinstance(rule_obj, type):
+            rule_obj = rule_obj()
         return [(cast(BoundRule, rule_obj), tuple(str(a) for a in aliases))]
     if isinstance(target, Iterable) and not isinstance(target, (str, bytes, dict)):
         out: list[tuple[BoundRule, tuple[str, ...]]] = []
         for item in target:
             if hasattr(item, "rule_id") and hasattr(item, "evaluate"):
-                out.append((cast(BoundRule, item), ()))
+                inst = item() if isinstance(item, type) else item
+                out.append((cast(BoundRule, inst), ()))
             elif isinstance(item, tuple) and len(item) == 2 and hasattr(item[0], "evaluate"):
                 rule_obj, aliases = item
-                out.append((cast(BoundRule, rule_obj), tuple(str(a) for a in aliases)))
+                inst = rule_obj() if isinstance(rule_obj, type) else rule_obj
+                out.append((cast(BoundRule, inst), tuple(str(a) for a in aliases)))
             else:
                 raise TypeError(f"Unsupported bound plugin entry item: {item!r}")
+        if not out:
+            raise TypeError(f"Empty bound plugin entry iterable: {loaded!r}")
         return out
     raise TypeError(f"Unsupported bound plugin entry object: {loaded!r}")
 
@@ -299,23 +309,38 @@ class BoundRegistry:
         self._rules: dict[str, BoundRule] = {}
         self._factories: dict[str, Callable[[], BoundRule]] = {}
         self._aliases: dict[str, str] = {}
+        self._builtin_ids: set[str] = set()
+        self._seen_eps: set[tuple[str, str, str]] = set()
         self._plugin_descriptors: list[PluginDescriptor] = []
 
-    def register(self, rule: BoundRule, *aliases: str) -> None:
+    def register(
+        self,
+        rule: BoundRule,
+        *aliases: str,
+        protect_existing_aliases: bool = False,
+    ) -> None:
         """Register an instantiated BoundRule under its canonical rule_id and YAML aliases."""
         self._rules[rule.rule_id] = rule
         self._factories.pop(rule.rule_id, None)
         short_key = rule.rule_id.removeprefix("bounds.")
-        self._aliases[short_key] = rule.rule_id
+        if not protect_existing_aliases or short_key not in self._aliases:
+            self._aliases[short_key] = rule.rule_id
         for alias in aliases:
-            self._aliases[alias] = rule.rule_id
+            if not protect_existing_aliases or alias not in self._aliases:
+                self._aliases[alias] = rule.rule_id
 
     def register_lazy(
-        self, rule_id: str, factory: Callable[[], BoundRule], *aliases: str
+        self,
+        rule_id: str,
+        factory: Callable[[], BoundRule],
+        *aliases: str,
+        builtin: bool = False,
     ) -> None:
         """Register a lazy factory without importing the backing rule module yet."""
         if rule_id not in self._rules:
             self._factories[rule_id] = factory
+        if builtin:
+            self._builtin_ids.add(rule_id)
         short_key = rule_id.removeprefix("bounds.")
         self._aliases[short_key] = rule_id
         for alias in aliases:
@@ -326,6 +351,10 @@ class BoundRegistry:
         added: list[str] = []
         eps = importlib.metadata.entry_points(group=group)
         for ep in eps:
+            ep_key = (group, ep.name, ep.value)
+            if ep_key in self._seen_eps:
+                continue
+            self._seen_eps.add(ep_key)
             if ep.name in _BUILTIN_PACK_EP_NAMES and ep.value.startswith(
                 "rfauto_contract.bounds.packs."
             ):
@@ -343,18 +372,26 @@ class BoundRegistry:
                 loaded = ep.load()
                 entries = _coerce_bound_entries(loaded)
                 reg_ids: list[str] = []
+                skipped_ids: list[str] = []
                 for rule, aliases in entries:
                     if rule.rule_id in self._rules or rule.rule_id in self._factories:
+                        skipped_ids.append(rule.rule_id)
                         continue
-                    self.register(rule, *aliases)
+                    self.register(rule, *aliases, protect_existing_aliases=True)
                     reg_ids.append(rule.rule_id)
                     added.append(rule.rule_id)
+                if reg_ids:
+                    status = "loaded"
+                elif skipped_ids and any(sid in self._builtin_ids for sid in skipped_ids):
+                    status = "builtin_shadowed"
+                else:
+                    status = "duplicate_ignored"
                 self._plugin_descriptors.append(
                     PluginDescriptor(
                         group=group,
                         name=ep.name,
                         value=ep.value,
-                        status="loaded" if reg_ids else "builtin_shadowed",
+                        status=status,
                         registered_ids=tuple(reg_ids),
                     )
                 )
@@ -456,7 +493,9 @@ def create_default_bound_registry(*, load_entry_points: bool = True) -> BoundReg
     """Create a lazy BoundRegistry with all 40 built-in RF-Bounds rules (+ entry_points)."""
     registry = BoundRegistry()
     for rule_id, module_name, class_name, aliases in _BUILTIN_RULE_SPECS:
-        registry.register_lazy(rule_id, _make_rule_factory(module_name, class_name), *aliases)
+        registry.register_lazy(
+            rule_id, _make_rule_factory(module_name, class_name), *aliases, builtin=True
+        )
     if load_entry_points:
         registry.discover_entry_points()
     return registry

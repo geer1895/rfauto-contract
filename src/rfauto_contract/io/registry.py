@@ -131,9 +131,14 @@ def _coerce_format_specs(loaded: Any) -> list[FormatReaderSpec]:
     if isinstance(target, FormatReaderSpec):
         return [target]
     if isinstance(target, Iterable) and not isinstance(target, (str, bytes, dict)):
-        out = [item for item in target if isinstance(item, FormatReaderSpec)]
-        if out:
-            return out
+        out: list[FormatReaderSpec] = []
+        for item in target:
+            if not isinstance(item, FormatReaderSpec):
+                raise TypeError(f"Unsupported format reader plugin entry item: {item!r}")
+            out.append(item)
+        if not out:
+            raise TypeError(f"Empty format reader plugin entry iterable: {loaded!r}")
+        return out
     raise TypeError(f"Unsupported format reader plugin entry: {loaded!r}")
 
 
@@ -143,11 +148,17 @@ class FormatReaderRegistry:
     def __init__(self) -> None:
         self._specs: dict[str, FormatReaderSpec] = {}
         self._order: list[str] = []
+        self._builtin_ids: set[str] = set()
+        self._seen_eps: set[tuple[str, str, str]] = set()
         self._plugin_descriptors: list[PluginDescriptor] = []
 
-    def register(self, spec: FormatReaderSpec, *, prepend: bool = False) -> None:
+    def register(
+        self, spec: FormatReaderSpec, *, prepend: bool = False, builtin: bool = False
+    ) -> None:
         """Register a FormatReaderSpec (compound extensions like .rfpack.zip match first)."""
         self._specs[spec.format_id] = spec
+        if builtin:
+            self._builtin_ids.add(spec.format_id)
         if spec.format_id in self._order:
             self._order.remove(spec.format_id)
         if prepend:
@@ -159,22 +170,34 @@ class FormatReaderRegistry:
         """Discover external FormatReaderSpec plugins via importlib.metadata.entry_points."""
         added: list[str] = []
         for ep in importlib.metadata.entry_points(group=group):
+            ep_key = (group, ep.name, ep.value)
+            if ep_key in self._seen_eps:
+                continue
+            self._seen_eps.add(ep_key)
             try:
                 loaded = ep.load()
                 specs = _coerce_format_specs(loaded)
                 reg_ids: list[str] = []
+                skipped_ids: list[str] = []
                 for spec in specs:
                     if spec.format_id in self._specs:
+                        skipped_ids.append(spec.format_id)
                         continue
                     self.register(spec)
                     reg_ids.append(spec.format_id)
                     added.append(spec.format_id)
+                if reg_ids:
+                    status = "loaded"
+                elif skipped_ids and any(sid in self._builtin_ids for sid in skipped_ids):
+                    status = "builtin_shadowed"
+                else:
+                    status = "duplicate_ignored"
                 self._plugin_descriptors.append(
                     PluginDescriptor(
                         group=group,
                         name=ep.name,
                         value=ep.value,
-                        status="loaded" if reg_ids else "builtin_shadowed",
+                        status=status,
                         registered_ids=tuple(reg_ids),
                     )
                 )
@@ -256,7 +279,7 @@ def create_default_format_registry(*, load_entry_points: bool = True) -> FormatR
     """Create a FormatReaderRegistry pre-populated with all built-in RF file-format readers."""
     reg = FormatReaderRegistry()
     for spec in _BUILTIN_FORMAT_SPECS:
-        reg.register(spec)
+        reg.register(spec, builtin=True)
     if load_entry_points:
         reg.discover_entry_points()
     return reg

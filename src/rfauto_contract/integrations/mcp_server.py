@@ -583,6 +583,7 @@ def rf_resource_bounds_catalog() -> str:
             "bounds": enriched,
         },
         indent=2,
+        allow_nan=False,
     )
 
 
@@ -596,6 +597,7 @@ def rf_resource_metrics_catalog() -> str:
             "metrics": summary["metrics"],
         },
         indent=2,
+        allow_nan=False,
     )
 
 
@@ -998,10 +1000,17 @@ def rf_audit_ndf_stability(
     from rfauto_contract.bounds.stability_circles import compute_ndf_loop_stability
 
     def _to_complex_array(raw: Any) -> Any:
+        if isinstance(raw, bool):
+            raise ValueError(f"Boolean value not allowed in complex array: {raw!r}")
         if isinstance(raw, dict) and "re" in raw and "im" in raw:
-            return complex(float(raw["re"]), float(raw["im"]))
+            re_v, im_v = raw["re"], raw["im"]
+            if isinstance(re_v, bool) or isinstance(im_v, bool):
+                raise ValueError(f"Boolean value not allowed in complex entry: {raw!r}")
+            return complex(float(re_v), float(im_v))
         if isinstance(raw, list):
-            if len(raw) == 2 and all(isinstance(x, (int, float)) for x in raw):
+            if len(raw) == 2 and all(
+                isinstance(x, (int, float)) and not isinstance(x, bool) for x in raw
+            ):
                 return complex(float(raw[0]), float(raw[1]))
             return np.asarray([_to_complex_array(x) for x in raw], dtype=np.complex128)
         return complex(float(raw), 0.0)
@@ -1069,7 +1078,7 @@ def create_mcp_server() -> Any:
             "Optional MCP dependency is not installed. "
             'Install it with: pip install -e ".[mcp]" '
             "(or from GitHub Release / "
-            "git+https://github.com/geer1895/rfauto-contract.git@v1.9.0#egg=rfauto-contract[mcp])"
+            "git+https://github.com/geer1895/rfauto-contract.git@v1.9.1#egg=rfauto-contract[mcp])"
         ) from exc
 
     server = FastMCP("rfauto-contract")

@@ -16,7 +16,7 @@ class PluginDescriptor:
     group: str
     name: str
     value: str
-    status: str  # "loaded" | "builtin_shadowed" | "error"
+    status: str  # "loaded" | "builtin_shadowed" | "duplicate_ignored" | "error"
     registered_ids: tuple[str, ...] = ()
     error: str = ""
 

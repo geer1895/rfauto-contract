@@ -153,16 +153,23 @@ def _make_check_factory(module_name: str, class_name: str) -> Callable[[], Check
 
 
 def _coerce_check_rules(loaded: Any) -> list[CheckRule]:
-    target = loaded() if callable(loaded) and not hasattr(loaded, "evaluate") else loaded
+    target = (
+        loaded()
+        if isinstance(loaded, type) or (callable(loaded) and not hasattr(loaded, "evaluate"))
+        else loaded
+    )
     if hasattr(target, "rule_id") and hasattr(target, "evaluate"):
         return [cast(CheckRule, target)]
     if isinstance(target, Iterable) and not isinstance(target, (str, bytes, dict)):
         out: list[CheckRule] = []
         for item in target:
             if hasattr(item, "rule_id") and hasattr(item, "evaluate"):
-                out.append(cast(CheckRule, item))
+                inst = item() if isinstance(item, type) else item
+                out.append(cast(CheckRule, inst))
             else:
                 raise TypeError(f"Unsupported check plugin entry item: {item!r}")
+        if not out:
+            raise TypeError(f"Empty check plugin entry iterable: {loaded!r}")
         return out
     raise TypeError(f"Unsupported check plugin entry object: {loaded!r}")
 
@@ -175,6 +182,8 @@ class CheckRegistry:
         self._factories: dict[str, Callable[[], CheckRule]] = {}
         self._order: list[str] = []
         self._module_specs: dict[str, CheckModuleSpec] = {}
+        self._builtin_ids: set[str] = set()
+        self._seen_eps: set[tuple[str, str, str]] = set()
         self._plugin_descriptors: list[PluginDescriptor] = []
 
     def register(self, rule: CheckRule) -> None:
@@ -185,38 +194,56 @@ class CheckRegistry:
         if rid not in self._order:
             self._order.append(rid)
 
-    def register_lazy(self, check_id: str, factory: Callable[[], CheckRule]) -> None:
+    def register_lazy(
+        self, check_id: str, factory: Callable[[], CheckRule], *, builtin: bool = False
+    ) -> None:
         """Register a lazy factory for a pipeline CheckRule preserving canonical order."""
         if check_id not in self._rules:
             self._factories[check_id] = factory
+        if builtin:
+            self._builtin_ids.add(check_id)
         if check_id not in self._order:
             self._order.append(check_id)
 
-    def register_module_spec(self, spec: CheckModuleSpec) -> None:
+    def register_module_spec(self, spec: CheckModuleSpec, *, builtin: bool = False) -> None:
         """Register metadata for a pipeline or standalone check module."""
         self._module_specs[spec.check_id] = spec
+        if builtin:
+            self._builtin_ids.add(spec.check_id)
 
     def discover_entry_points(self, group: str = ENTRY_POINT_GROUP) -> list[str]:
         """Discover external CheckRule plugins via importlib.metadata.entry_points."""
         added: list[str] = []
         for ep in importlib.metadata.entry_points(group=group):
+            ep_key = (group, ep.name, ep.value)
+            if ep_key in self._seen_eps:
+                continue
+            self._seen_eps.add(ep_key)
             try:
                 loaded = ep.load()
                 rules = _coerce_check_rules(loaded)
                 reg_ids: list[str] = []
+                skipped_ids: list[str] = []
                 for rule in rules:
                     rid = rule.rule_id
                     if rid in self._rules or rid in self._factories:
+                        skipped_ids.append(rid)
                         continue
                     self.register(rule)
                     reg_ids.append(rid)
                     added.append(rid)
+                if reg_ids:
+                    status = "loaded"
+                elif skipped_ids and any(sid in self._builtin_ids for sid in skipped_ids):
+                    status = "builtin_shadowed"
+                else:
+                    status = "duplicate_ignored"
                 self._plugin_descriptors.append(
                     PluginDescriptor(
                         group=group,
                         name=ep.name,
                         value=ep.value,
-                        status="loaded" if reg_ids else "builtin_shadowed",
+                        status=status,
                         registered_ids=tuple(reg_ids),
                     )
                 )
@@ -318,12 +345,12 @@ def create_default_check_registry(*, load_entry_points: bool = True) -> CheckReg
     """Create the default check registry with 6 pipeline rules + 10 standalone check modules."""
     registry = CheckRegistry()
     for spec in _BUILTIN_PIPELINE_SPECS:
-        registry.register_module_spec(spec)
+        registry.register_module_spec(spec, builtin=True)
         registry.register_lazy(
-            spec.check_id, _make_check_factory(spec.module_name, spec.entry_name)
+            spec.check_id, _make_check_factory(spec.module_name, spec.entry_name), builtin=True
         )
     for spec in _BUILTIN_STANDALONE_SPECS:
-        registry.register_module_spec(spec)
+        registry.register_module_spec(spec, builtin=True)
     if load_entry_points:
         registry.discover_entry_points()
     return registry

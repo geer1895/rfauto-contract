@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 from typing import Any
 
-from rfauto_contract.bounds.packs._common import _C0
+from rfauto_contract.bounds.packs._common import _C0, _parse_finite_float
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec
 from rfauto_contract.core.protocols import BoundRule
@@ -113,13 +113,24 @@ class ApertureArrayRule:
             and config.get("target_gain_dbi") is not None
             and config.get("freq") is not None
         ):
-            area = float(config["aperture_area_m2"])
-            freq = parse_frequency_hz(config["freq"])
-            eff = (
-                parse_dimensionless(config["radiation_efficiency"])
-                if config.get("radiation_efficiency") is not None
-                else 1.0
-            )
+            try:
+                area = _parse_finite_float(config["aperture_area_m2"], "aperture_area_m2")
+                freq = parse_frequency_hz(config["freq"])
+                eff = (
+                    parse_dimensionless(config["radiation_efficiency"])
+                    if config.get("radiation_efficiency") is not None
+                    else 1.0
+                )
+            except ValueError as exc:
+                return CheckResult(
+                    rule_id=self.rule_id,
+                    category="bound",
+                    tier=VerdictTier.CONDITIONAL_BOUND,
+                    status=CheckStatus.OUT_OF_SCOPE,
+                    assumptions_checked=assumptions,
+                    provenance=self.provenance,
+                    message=f"Abstained: {exc}",
+                )
             if eff > 1.0:
                 return CheckResult(
                     rule_id=self.rule_id,
@@ -513,9 +524,24 @@ class AntennaFarFieldDistanceRule:
                 message=f"Abstained: {reason}",
             )
 
-        freq_hz = parse_frequency_hz(config["freq"])
-        d_m = parse_length_m(config["aperture_d"])
-        r_m = parse_length_m(config["chamber_distance"])
+        try:
+            freq_hz = parse_frequency_hz(config["freq"])
+            d_m = parse_length_m(config["aperture_d"])
+            r_m = parse_length_m(config["chamber_distance"])
+            if freq_hz <= 0.0 or d_m <= 0.0 or r_m < 0.0:
+                raise ValueError(
+                    "require freq > 0, aperture_d > 0, and chamber_distance >= 0."
+                )
+        except ValueError as exc:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.OUT_OF_SCOPE,
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=f"Abstained: {exc}",
+            )
         r_react, r_ff = compute_field_boundaries_m(freq_hz, d_m)
         phase_err = compute_spherical_phase_error_deg(freq_hz, d_m, r_m)
         margin = r_m - r_ff
@@ -615,11 +641,24 @@ class RozanovAbsorberRule:
                 message=f"Abstained: {reason}",
             )
 
-        f_low = parse_frequency_hz(config["f_low"])
-        f_high = parse_frequency_hz(config["f_high"])
-        d_actual_m = parse_length_m(config["thickness"])
-        r_db = parse_db(config["target_reflection_db"])
-        mu_static = float(config["mu_static"])
+        try:
+            f_low = parse_frequency_hz(config["f_low"])
+            f_high = parse_frequency_hz(config["f_high"])
+            d_actual_m = parse_length_m(config["thickness"])
+            r_db = parse_db(config["target_reflection_db"])
+            mu_static = _parse_finite_float(config["mu_static"], "mu_static", positive=True)
+            if f_low <= 0.0 or f_high <= f_low or d_actual_m < 0.0:
+                raise ValueError("require 0 < f_low < f_high and thickness >= 0.")
+        except ValueError as exc:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.OUT_OF_SCOPE,
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=f"Abstained: {exc}",
+            )
         assumptions.append(f"mu_static = {mu_static:g}")
 
         d_min_m = compute_rozanov_min_thickness_m(f_low, f_high, r_db, mu_static=mu_static)

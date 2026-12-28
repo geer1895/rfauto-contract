@@ -2,6 +2,21 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [1.9.1] - 2026-12-28
+
+### Fixed & Hardened (Bounds Guards, Plugin Registry Safety & Strict JSON)
+- **Bounds pack finite & positivity input guards (`bounds/packs/{_common,active,antenna,passive,system}.py`)**:
+  - Added shared `_parse_finite_float` helper rejecting `bool`, `NaN`, `Inf`, and invalid signs without altering any of the 40 SymPy-verified analytical formulas (`40/40 + 40/40` unchanged).
+  - Fixed `ApertureArrayRule` (`NaN` area silently returning `PASS`), `DohertyBackoffEfficiencyRule` (`NaN` peak OBO propagating), `SkinEffectLossRule` (negative `tan_delta` returning `PASS`, `z0 <= 0` `ZeroDivisionError`), `PowerHandlingBreakdownRule` (negative `e_max_v_per_m` squared silently, `b <= 0`), `WaveguideWallLossRule.check_preconditions` (uncaught `ValueError`), `RadarRangeEquationRule` (negative `rcs_m2` clamped to `-270 dBm`), and unguarded `temp_k`/`n_bits`/`f_in`/`n_tx`/`frob_norm_sq`/`distance`/`sigma_s_per_m`/`er` inputs across `active`, `antenna`, `passive`, and `system` packs so rules cleanly abstain with `OUT_OF_SCOPE`.
+- **Entry-point plugin safety across all 4 registries (`bounds/registry.py`, `checks/registry.py`, `checks/metrics.py`, `io/registry.py`, `core/protocols.py`)**:
+  - Instantiated class-shaped external `entry_point` targets (`isinstance(loaded, type)`) in `_coerce_bound_entries` and `_coerce_check_rules` instead of registering raw class objects.
+  - Protected existing YAML aliases in `BoundRegistry` from hijacking by external `BoundRule` plugins.
+  - Rejected mixed invalid or empty iterables with `TypeError` in `FormatReaderRegistry._coerce_format_specs` and `MetricRegistry.discover_entry_points`.
+  - Distinguished `builtin_shadowed` from external `duplicate_ignored` collisions and made `discover_entry_points()` idempotent per `(group, name, value)` key.
+- **Strict JSON & boolean guards (`integrations/cli_commands/`, `integrations/mcp_server.py`)**:
+  - Enforced `allow_nan=False` on all 10 remaining `json.dumps` calls across CLI commands and MCP catalog resources.
+  - Rejected `bool` values in `_to_complex_array` (`ndf-stability` CLI and `rf_audit_ndf_stability` MCP tool).
+
 ## [1.9.0] - 2026-12-28
 
 > **Note:** This is the **Wave 4.1 plugin-architecture release** on the post-pruning `40 bounds / 29 metrics / 25 MCP tools` baseline, distinct from the historical pre-pruning `2026-12-23` `[1.9.0]` entry archived further below.
