@@ -516,7 +516,7 @@ def compute_effective_return_loss_db(
     spu = max(8, samples_per_ui)
     dt = ui_s / spu
     n_fft = 4096
-    f_grid = np.fft.rfftfreq(n_fft, d=dt)
+    f_grid = np.asarray(np.fft.rfftfreq(n_fft, d=dt), dtype=np.float64)
     f_max = float(freqs_hz[-1])
     # Causal shift keeps symmetric Gaussian rise strictly away from irfft wrap-around at T.
     delay_samples = min(n_fft // 8, max(4 * spu, int(math.ceil(4.0 * rise_time_ps * 1e-12 / dt))))
@@ -907,7 +907,7 @@ def optimize_channel_equalizer(
     spu = cfg.samples_per_ui
     dt = ui_s / spu
     n_fft = 4096
-    f_grid = np.fft.rfftfreq(n_fft, d=dt)
+    f_grid = np.asarray(np.fft.rfftfreq(n_fft, d=dt), dtype=np.float64)
     f_in = net.freq_hz
     half_amp_mv = 0.5 * cfg.v_swing_v * 1000.0
     level_scale = (1.0 / 3.0) if cfg.modulation == "pam4" else 1.0
@@ -1148,7 +1148,7 @@ def evaluate_si_pi_channel(
     ui_s = 1.0 / (f_baud_gbps * 1e9)
     dt = ui_s / cfg.samples_per_ui
     n_fft = 4096
-    f_grid = np.fft.rfftfreq(n_fft, d=dt)
+    f_grid = np.asarray(np.fft.rfftfreq(n_fft, d=dt), dtype=np.float64)
     f_in = net.freq_hz
     spu = cfg.samples_per_ui
     half_amp_mv = 0.5 * cfg.v_swing_v * 1000.0

@@ -242,7 +242,7 @@ def _try_transversal_from_immittance(
             ),
         }
 
-    m_imm = np.linalg.solve(denom_mat, num_mat)
+    m_imm = np.asarray(np.linalg.solve(denom_mat, num_mat), dtype=np.complex128)
     s_var = np.asarray(1j * omega, dtype=np.complex128)
 
     try:
