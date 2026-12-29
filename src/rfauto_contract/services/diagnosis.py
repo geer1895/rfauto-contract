@@ -92,6 +92,7 @@ def diagnose_network(
     eps_eff: float | None = None,
     include_stability: bool = False,
     differential_pairs: list[tuple[int, int]] | None = None,
+    z_ref_ohm: float | None = None,
 ) -> ContractReport:
     """Run zero-YAML X-Ray triage on an in-memory NetworkData object.
 
@@ -312,7 +313,17 @@ def diagnose_network(
     if include_stability and net.is_finite:
         from rfauto_contract.bounds.stability_circles import compute_stability_analysis
 
-        stability_report = compute_stability_analysis(net)
+        if z_ref_ohm is not None and np.isfinite(float(z_ref_ohm)) and float(z_ref_ohm) > 0.0:
+            eff_z_ref = float(z_ref_ohm)
+        else:
+            z0_real = np.real(net.z0_matrix())
+            z0_fin = z0_real[np.isfinite(z0_real) & (z0_real > 0.0)]
+            eff_z_ref = float(np.median(z0_fin)) if z0_fin.size else 50.0
+        stability_report = compute_stability_analysis(
+            net,
+            differential_pairs=differential_pairs,
+            z_ref=eff_z_ref,
+        )
 
     metadata: dict[str, Any] = {
         "n_ports": net.n_ports,

@@ -196,6 +196,14 @@ def compute_stability_analysis(
     if not np.all(np.isfinite(s_mat)):
         raise ValueError("Cannot compute stability analysis on non-finite S-parameters.")
 
+    from rfauto_contract.core.renorm import needs_renormalization, renormalize_network
+
+    z0_sub = net.z0[mask] if (band_hz is not None and net.z0.ndim == 2) else net.z0
+    sub_net = NetworkData(freq_hz=freqs, s=s_mat, z0=z0_sub, name=net.name)
+    if needs_renormalization(sub_net.z0_matrix(), z_ref):
+        sub_net = renormalize_network(sub_net, z_ref=z_ref)
+        s_mat = sub_net.s
+
     sv = np.linalg.svd(s_mat, compute_uv=False)
     sigma_max = np.max(sv, axis=1)
     worst_sig_idx = int(np.argmax(sigma_max))
@@ -207,7 +215,6 @@ def compute_stability_analysis(
         # 2K-port differential/mixed-mode active stability (4P, 8P, 12P, ...).
         if net.n_ports >= 4 and net.n_ports % 2 == 0:
             from rfauto_contract.checks.mask_assertions import compute_mixed_mode_s
-            from rfauto_contract.core.renorm import needs_renormalization, renormalize_network
 
             k_pairs = net.n_ports // 2
             pairs = (
@@ -215,22 +222,7 @@ def compute_stability_analysis(
                 if differential_pairs is not None
                 else [(2 * idx + 1, 2 * idx + 2) for idx in range(k_pairs)]
             )
-            mm_net = net
-            if band_hz is not None:
-                f_lo, f_hi = band_hz
-                mask = (net.freq_hz >= f_lo) & (net.freq_hz <= f_hi)
-                mm_net = NetworkData(
-                    freq_hz=freqs,
-                    s=s_mat,
-                    z0=(
-                        net.z0[mask]
-                        if net.z0.ndim == 2
-                        else net.z0
-                    ),
-                    name=net.name,
-                )
-            if needs_renormalization(mm_net.z0_matrix(), 50.0):
-                mm_net = renormalize_network(mm_net, z_ref=50.0)
+            mm_net = sub_net
             s_mm = compute_mixed_mode_s(mm_net.s, pairs)
             kp = len(pairs)
             s_dd = s_mm[:, :kp, :kp]
@@ -359,16 +351,6 @@ def compute_stability_analysis(
         }
 
     from rfauto_contract.bounds.active_two_port import compute_two_port_invariants
-    from rfauto_contract.core.renorm import needs_renormalization, renormalize_network
-
-    z0_sub = (
-        net.z0[mask]
-        if (band_hz is not None and net.z0.ndim == 2)
-        else net.z0
-    )
-    net_2p = NetworkData(freq_hz=freqs, s=s_mat, z0=z0_sub, name=net.name)
-    if needs_renormalization(net_2p.z0_matrix(), z_ref):
-        s_mat = renormalize_network(net_2p, z_ref=z_ref).s
 
     summary_2p = _two_port_stability_summary(freqs, s_mat)
     inv = compute_two_port_invariants(s_mat)

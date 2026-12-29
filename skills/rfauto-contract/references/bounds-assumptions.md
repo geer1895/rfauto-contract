@@ -1,4 +1,4 @@
-# RF-Bounds Rules & Preconditions (`v0.5.0`, B1–B40)
+# RF-Bounds Rules & Preconditions (`v1.9.1`, B1–B40)
 
 All **40** built-in rules (`30 core_rf` + `10 rf_system`, with `27` live Pareto curves) enforce **Assumptions-as-Code**: missing preconditions always return `OUT_OF_SCOPE` rather than guessing and causing a false positive.
 

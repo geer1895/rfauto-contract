@@ -97,7 +97,7 @@ report = (
 print(report.overall_status.value, report.exit_code)
 ```
 
-List all **40 SymPy-verified `RF-Bounds` rules** (`30 core_rf` + `10 rf_system`) and 26 declarative metrics:
+List all **40 SymPy-verified `RF-Bounds` rules** (`30 core_rf` + `10 rf_system`) and 29 declarative metrics:
 
 ```bash
 rfauto-contract rules

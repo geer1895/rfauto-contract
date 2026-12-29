@@ -8,6 +8,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from rfauto_contract.core.text_io import read_text_auto
+
 # Process-level mtime cache keyed by resolved datasets_dir string.
 _CACHE: dict[str, tuple[tuple[float, float], dict[str, Any]]] = {}
 _CACHE_LOCK = threading.Lock()
@@ -38,7 +40,7 @@ def _load_merged_index(datasets_dir: Path) -> dict[str, Any]:
     corner_families: dict[str, list[str]] = {}
 
     if real_manifest.exists():
-        raw = json.loads(real_manifest.read_text(encoding="utf-8"))
+        raw = json.loads(read_text_auto(real_manifest))
         for entry in raw.get("files", []):
             item = dict(entry)
             item.setdefault("source_origin", "real_measured_opensource")
@@ -52,7 +54,7 @@ def _load_merged_index(datasets_dir: Path) -> dict[str, Any]:
             categories[c] = categories.get(c, 0) + 1
 
     if corpus_manifest.exists():
-        raw_c = json.loads(corpus_manifest.read_text(encoding="utf-8"))
+        raw_c = json.loads(read_text_auto(corpus_manifest))
         for entry in raw_c.get("files", []):
             item = dict(entry)
             files.append(item)

@@ -57,7 +57,11 @@ def validate_suite_cmd(
                 typer.echo(f"      - {issue}")
 
     if not rep.ok:
-        raise typer.Exit(code=2 if any(i.exit_code == 2 for i in rep.items) else 1)
+        if any(i.exit_code == 2 for i in rep.items):
+            raise typer.Exit(code=2)
+        if any(i.exit_code == 3 for i in rep.items):
+            raise typer.Exit(code=3)
+        raise typer.Exit(code=1)
 
 
 def score_runs_cmd(

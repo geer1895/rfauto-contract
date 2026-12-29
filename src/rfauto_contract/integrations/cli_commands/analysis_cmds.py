@@ -51,11 +51,15 @@ def feasibility(
     prior_points: list[dict[str, Any]] | None = None
     if prior_points_file is not None:
         prior_doc = _load_json_dict(prior_points_file, "Prior points")
-        for key in ("prior_points", "targets", "pareto_points"):
+        for key in ("prior_points", "targets", "pareto_points", "specs"):
             raw_pts = prior_doc.get(key)
             if isinstance(raw_pts, list):
                 prior_points = [dict(p) for p in raw_pts if isinstance(p, dict)]
                 break
+        if prior_points is None and (
+            "band_ghz" in prior_doc or "f_ghz" in prior_doc or "template" in prior_doc
+        ):
+            prior_points = [dict(prior_doc)]
     try:
         result = compute_feasibility_map(
             f_ghz=f_ghz,
@@ -68,6 +72,8 @@ def feasibility(
         typer.echo(f"Feasibility input error: {exc}", err=True)
         raise typer.Exit(code=3) from exc
 
+    feasible = bool(result.get("feasible", True))
+    result["exit_code"] = 0 if feasible else 1
     rendered = json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False)
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -79,6 +85,8 @@ def feasibility(
         typer.echo(f"Wrote feasibility radar HTML to {html_out}", err=True)
     if out is None:
         typer.echo(rendered)
+    if not feasible:
+        raise typer.Exit(code=1)
 
 
 def budget(
@@ -116,6 +124,12 @@ def budget(
     Tip: run `rfauto-contract schema --kind budget` for the JSON Schema or try
     `examples/link_budget_demo.yaml`.
     """
+    if as_json and markdown:
+        typer.echo(
+            "Error: --json and --markdown are mutually exclusive on `budget`.",
+            err=True,
+        )
+        raise typer.Exit(code=3)
     try:
         spec = load_budget_file(link_yaml)
     except LinkBudgetLoadError as exc:
@@ -153,29 +167,47 @@ def budget(
             typer.echo(f"Broadband budget error: {exc}", err=True)
             raise typer.Exit(code=3) from exc
 
+    eff_exit = int(res.exit_code)
+    eff_status = res.overall_status.value
+    if bb_res is not None:
+        bb_ec = int(bb_res.get("exit_code", 0))
+        if bb_ec > eff_exit:
+            eff_exit = bb_ec
+            eff_status = "FAIL" if eff_exit >= 1 else eff_status
+
     if html_out is not None:
         html_out.parent.mkdir(parents=True, exist_ok=True)
-        html_out.write_text(render_budget_html(res), encoding="utf-8")
+        res_html = (
+            res.model_copy(update={"exit_code": eff_exit})
+            if eff_exit != int(res.exit_code)
+            else res
+        )
+        html_out.write_text(render_budget_html(res_html), encoding="utf-8")
         typer.echo(f"Wrote link budget HTML to {html_out}", err=True)
 
     if emit_contracts_dir is not None:
         written = emit_stage_contracts(res, emit_contracts_dir)
         typer.echo(f"Emitted {len(written)} stage contract(s) to {emit_contracts_dir}", err=True)
 
-    eff_exit = int(res.exit_code)
-    if bb_res is not None:
-        eff_exit = max(eff_exit, int(bb_res.get("exit_code", 0)))
-
     if as_json:
         if bb_res is not None:
             payload = res.model_dump(mode="json")
             payload["broadband"] = bb_res
             payload["exit_code"] = eff_exit
+            if eff_exit != int(res.exit_code):
+                payload["overall_status"] = eff_status
+                payload["broadband_escalated"] = True
             typer.echo(json.dumps(payload, indent=2, allow_nan=False))
         else:
             typer.echo(res.model_dump_json(indent=2))
     elif markdown:
-        typer.echo(render_budget_markdown(res))
+        md_txt = render_budget_markdown(res)
+        if bb_res is not None and eff_exit != int(res.exit_code):
+            md_txt = (
+                f"> **Broadband Cascade Escalated**: status=`{bb_res.get('status')}`, "
+                f"exit_code=`{eff_exit}`\n\n" + md_txt
+            )
+        typer.echo(md_txt)
     else:
         bb_note = ""
         if bb_res is not None:
@@ -184,7 +216,7 @@ def budget(
                 f"(ripple={bb_res.get('mismatch_ripple_pp_db', 'N/A')} dB)"
             )
         typer.echo(
-            f"[rf-contract budget] {res.name}: {res.overall_status.value} "
+            f"[rf-contract budget] {res.name}: {eff_status} "
             f"(exit {eff_exit}) | G={res.total_gain_db} dB | "
             f"NF={res.total_nf_db} dB | IIP3={res.total_iip3_dbm} dBm | "
             f"SFDR={res.sfdr_db} dB | Bottleneck={res.bottleneck_stage or 'none'}{bb_note}"
@@ -461,7 +493,7 @@ def spurious_cmd(
     if spur_table_dbc is not None:
         try:
             raw_p = Path(spur_table_dbc)
-            raw_txt = raw_p.read_text(encoding="utf-8") if raw_p.is_file() else spur_table_dbc
+            raw_txt = read_text_auto(raw_p) if raw_p.is_file() else spur_table_dbc
             parsed_tbl = json.loads(raw_txt)
             if not isinstance(parsed_tbl, dict):
                 raise ValueError("--spur-table-dbc must decode to a JSON object.")

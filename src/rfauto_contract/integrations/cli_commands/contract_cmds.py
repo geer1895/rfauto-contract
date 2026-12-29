@@ -301,7 +301,7 @@ def web(
         Path, typer.Option("--datasets", help="Touchstone dataset library directory.")
     ] = Path("datasets/real_world"),
 ) -> None:
-    """Alias for `serve`: launch the local RF Engineering Web Workbench."""
+    """Launch the local RF Engineering Web Workbench."""
     from rfauto_contract.web.server import serve_workbench
 
     serve_workbench(host=host, port=port, datasets_dir=datasets)

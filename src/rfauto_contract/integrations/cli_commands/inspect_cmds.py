@@ -157,7 +157,14 @@ def diff(
         ec = (
             2
             if arb.status == CheckStatus.FAIL and arb.tier == VerdictTier.HARD_VIOLATION
-            else (1 if arb.status == CheckStatus.FAIL else 0)
+            else (
+                1
+                if (
+                    arb.status == CheckStatus.FAIL
+                    or (fail_on_out_of_scope and arb.status == CheckStatus.OUT_OF_SCOPE)
+                )
+                else 0
+            )
         )
         data = arb.model_dump(mode="json")
         data["exit_code"] = ec
@@ -184,21 +191,27 @@ def diff(
     except ValueError as exc:
         typer.echo(f"Input error: {exc}", err=True)
         raise typer.Exit(code=3) from exc
-    if markdown and not as_json:
-        typer.echo(render_diff_markdown(summary))
-    else:
-        typer.echo(json.dumps(summary, indent=2, allow_nan=False))
+    diff_exit = 0
     if symmetric or fail_on_disagreement:
-        if summary.get("any_disagreement") or (
-            fail_on_out_of_scope and summary.get("diff_status") == "OUT_OF_SCOPE"
+        if (
+            summary.get("any_disagreement")
+            or (fail_on_divergence and summary.get("diverged"))
+            or (fail_on_out_of_scope and summary.get("diff_status") == "OUT_OF_SCOPE")
         ):
-            raise typer.Exit(code=1)
+            diff_exit = 1
     elif (
         summary.get("any_regression")
         or (fail_on_divergence and summary.get("diverged"))
         or (fail_on_out_of_scope and summary.get("diff_status") == "OUT_OF_SCOPE")
     ):
-        raise typer.Exit(code=1)
+        diff_exit = 1
+    summary["exit_code"] = diff_exit
+    if markdown and not as_json:
+        typer.echo(render_diff_markdown(summary))
+    else:
+        typer.echo(json.dumps(summary, indent=2, allow_nan=False))
+    if diff_exit != 0:
+        raise typer.Exit(code=diff_exit)
 
 
 def inspect(
@@ -478,6 +491,7 @@ def diagnose(
             eps_eff=eps_eff,
             include_stability=stability,
             differential_pairs=parsed_pairs,
+            z_ref_ohm=z_ref_ohm,
         )
     except ValueError as exc:
         typer.echo(f"Diagnose input error: {exc}", err=True)
@@ -493,6 +507,15 @@ def diagnose(
     )
     if kb_notes:
         report.metadata["kb_notes"] = kb_notes
+
+    strict_escalated = (
+        strict
+        and report.exit_code == 0
+        and (not report.forensics_clean or report.overall_status.value in ("WARN", "FAIL"))
+    )
+    if strict_escalated:
+        report.exit_code = 1
+        report.metadata["strict_escalated"] = True
 
     active_summary = report.metadata.get("active_summary")
     if html_out is not None:
@@ -524,15 +547,6 @@ def diagnose(
         )
         typer.echo(f"Wrote RFPack bundle to {out_bundle}", err=True)
 
-    strict_escalated = (
-        strict
-        and report.exit_code == 0
-        and (not report.forensics_clean or report.overall_status.value in ("WARN", "FAIL"))
-    )
-    if strict_escalated:
-        report.exit_code = 1
-        report.metadata["strict_escalated"] = True
-
     if as_json:
         typer.echo(report.model_dump_json(indent=2))
     else:
@@ -549,7 +563,7 @@ def batch_diagnose_cmd(
     origin: Annotated[
         str, typer.Option("--origin", help="auto | em_simulation | vna_measurement")
     ] = "auto",
-    workers: Annotated[int, typer.Option("--workers", help="Worker thread count.")] = 4,
+    workers: Annotated[int, typer.Option("--workers", help="Worker process count.")] = 4,
     no_cache: Annotated[bool, typer.Option("--no-cache", help="Disable result cache.")] = False,
     out: Annotated[Path | None, typer.Option("--out", help="Optional JSON summary output.")] = None,
 ) -> None:
@@ -561,6 +575,8 @@ def batch_diagnose_cmd(
     except (FileNotFoundError, ValueError) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=3) from exc
+    has_errors = int(res.get("parse_errors", 0)) > 0 or int(res.get("runtime_errors", 0)) > 0
+    res["exit_code"] = 3 if has_errors else 0
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(res, indent=2, allow_nan=False), encoding="utf-8")
@@ -574,6 +590,8 @@ def batch_diagnose_cmd(
         f"{res['causality_oos']}/{res['causality_fail']}, "
         f"elapsed={res['elapsed_s']}s"
     )
+    if has_errors:
+        raise typer.Exit(code=3)
 
 
 def batch_verify_cmd(

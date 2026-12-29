@@ -97,7 +97,7 @@ report = (
 print(report.overall_status.value, report.exit_code)
 ```
 
-查看全部 **40 条经过 SymPy 校验的物理极限规则**（`30 core_rf` + `10 rf_system`）与 26 项指标：
+查看全部 **40 条经过 SymPy 校验的物理极限规则**（`30 core_rf` + `10 rf_system`）与 29 项指标：
 
 ```bash
 rfauto-contract rules

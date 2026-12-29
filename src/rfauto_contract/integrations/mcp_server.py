@@ -120,6 +120,7 @@ def rf_audit_sparam(
         include_stability=include_stability,
         measured_mask=mask_arr,
         differential_pairs=differential_pairs,
+        z_ref_ohm=z_ref_ohm,
     )
     filtered = [
         r
@@ -201,7 +202,14 @@ def rf_diff_sparams(
         ec = (
             2
             if arb.status == CheckStatus.FAIL and arb.tier.value == "HARD_VIOLATION"
-            else (1 if arb.status == CheckStatus.FAIL else 0)
+            else (
+                1
+                if (
+                    arb.status == CheckStatus.FAIL
+                    or (fail_on_out_of_scope and arb.status == CheckStatus.OUT_OF_SCOPE)
+                )
+                else 0
+            )
         )
         data["exit_code"] = ec
         data["is_error"] = ec != 0
@@ -223,6 +231,7 @@ def rf_diff_sparams(
     if symmetric or fail_on_disagreement:
         fail_flag = bool(
             out.get("any_disagreement", False)
+            or (fail_on_divergence and out.get("diverged", False))
             or (fail_on_out_of_scope and out.get("diff_status") == "OUT_OF_SCOPE")
         )
     else:
@@ -263,7 +272,11 @@ def rf_calc_link_budget(
         except (LinkBudgetLoadError, ValueError, FileNotFoundError) as exc:
             return {"error": str(exc), "exit_code": 3, "is_error": True}
         out["broadband"] = bb
-        eff_exit = max(eff_exit, int(bb.get("exit_code", 0)))
+        bb_ec = int(bb.get("exit_code", 0))
+        if bb_ec > eff_exit:
+            eff_exit = bb_ec
+            out["overall_status"] = "FAIL" if eff_exit >= 1 else out.get("overall_status")
+            out["broadband_escalated"] = True
     out["exit_code"] = eff_exit
     out["is_error"] = eff_exit != 0
     return out
@@ -345,6 +358,8 @@ def rf_inspect_rfpack(
     out["root_causes"] = list(rep.metadata.get("root_causes") or [])
     if rep.exit_code > int(out["exit_code"]):
         out["exit_code"] = rep.exit_code
+    if int(out["exit_code"]) == 2 and out.get("overall_status") in ("PASS", "WARN", "OUT_OF_SCOPE"):
+        out["overall_status"] = "FAIL"
     out["is_error"] = int(out["exit_code"]) != 0
     return out
 
@@ -962,8 +977,20 @@ def rf_audit_array_scan(
     try:
         net = load_touchstone(touchstone_path)
         if scan_angles_deg is None:
+            if not math.isfinite(theta_step_deg) or theta_step_deg <= 0.0:
+                raise ValueError(
+                    f"theta_step_deg must be finite and > 0, got {theta_step_deg!r}"
+                )
+            if not math.isfinite(theta_max_deg) or theta_max_deg < 0.0:
+                raise ValueError(
+                    f"theta_max_deg must be finite and >= 0, got {theta_max_deg!r}"
+                )
             phis = phi_deg if phi_deg is not None else [0.0, 90.0]
             n_steps = int(math.floor((theta_max_deg + 1e-9) / theta_step_deg)) + 1
+            if n_steps > 10_000:
+                raise ValueError(
+                    f"theta grid too large ({n_steps} steps > 10000); increase theta_step_deg."
+                )
             thetas = [round(i * theta_step_deg, 6) for i in range(n_steps)]
             angles = [(th, ph) for ph in phis for th in thetas]
         else:
@@ -1078,7 +1105,7 @@ def create_mcp_server() -> Any:
             "Optional MCP dependency is not installed. "
             'Install it with: pip install -e ".[mcp]" '
             "(or from GitHub Release / "
-            "git+https://github.com/geer1895/rfauto-contract.git@v1.9.1#egg=rfauto-contract[mcp])"
+            '"rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.9.1")'
         ) from exc
 
     server = FastMCP("rfauto-contract")

@@ -116,6 +116,7 @@ def _evaluate_side(
                     "hits": [],
                     "nearest_miss_hz": None,
                     "nearest_miss_dbc": None,
+                    "worst_spur_dbc": None,
                     "score": 1e12,
                 }
             lo_min = max(0.0, lo_min)
@@ -132,6 +133,7 @@ def _evaluate_side(
                 "hits": [],
                 "nearest_miss_hz": None,
                 "nearest_miss_dbc": None,
+                "worst_spur_dbc": None,
                 "score": 1e12,
             }
         else:
@@ -251,6 +253,12 @@ def evaluate_spurious_plan(spec: SpuriousPlanSpec) -> dict[str, Any]:
     )
     results = {s: _evaluate_side(spec, s, table) for s in sides}
     best_side = min(sides, key=lambda s: float(results[s]["score"]))
+    best_applicable = bool(results[best_side].get("applicable", True))
+    status_str = (
+        "FAIL"
+        if (not best_applicable or results[best_side]["critical_hit_count"] > 0)
+        else "PASS"
+    )
     out: dict[str, Any] = {
         "schema_version": "1.0",
         "derived": True,
@@ -260,8 +268,10 @@ def evaluate_spurious_plan(spec: SpuriousPlanSpec) -> dict[str, Any]:
         "max_m": spec.max_m,
         "max_n": spec.max_n,
         "guard_band_hz": spec.guard_band_hz,
-        "status": "FAIL" if results[best_side]["critical_hit_count"] > 0 else "PASS",
+        "status": status_str,
         "plans": results,
     }
+    if not best_applicable and results[best_side].get("reason"):
+        out["reason"] = results[best_side]["reason"]
     json.dumps(out, allow_nan=False)
     return out

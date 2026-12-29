@@ -143,7 +143,10 @@ def handle_post_inspect_route(
                 if hit is not None:
                     rep = ContractReport.model_validate(hit)
         if rep is None:
-            rep = diagnose_network(net, origin=origin)
+            try:
+                rep = diagnose_network(net, origin=origin)
+            except ValueError as exc:
+                return json_resp(400, {"error": str(exc)})
             if cache_key is not None:
                 DIAG_CACHE.put(cache_key, rep.model_dump(mode="json"))
         return json_resp(
@@ -288,7 +291,10 @@ def handle_post_inspect_route(
                     "content": yaml.safe_dump(starter, sort_keys=False, allow_unicode=True),
                 },
             )
-        rep = diagnose_network(net, origin=origin)
+        try:
+            rep = diagnose_network(net, origin=origin)
+        except ValueError as exc:
+            return json_resp(400, {"error": str(exc)})
         html_txt = SingleFileHtmlReporter().render(rep, nominal=net)
         return json_resp(
             200,

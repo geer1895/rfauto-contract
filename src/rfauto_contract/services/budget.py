@@ -2275,11 +2275,22 @@ def evaluate_broadband_for_spec(
                 if not rp.is_absolute() and base_dir is not None:
                     rp = (base_dir / rp).resolve()
                 loaded = load_rfpack(rp)
-                nd = loaded["network"]
-                if nd is None:
+                ts_bytes = loaded.get("touchstone_bytes")
+                ts_name = str(loaded.get("touchstone_name") or "bundle.s2p")
+                if not isinstance(ts_bytes, (bytes, bytearray)) or not ts_bytes:
                     raise LinkBudgetLoadError(
-                        f"Stage {st.name!r} rfpack {rp} contains no S-parameter network."
+                        f"Stage {st.name!r} rfpack {rp} contains no Touchstone S-parameter data."
                     )
+                import tempfile as _tempfile
+
+                suffix = Path(ts_name).suffix or ".s2p"
+                with _tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as _tf:
+                    _tf.write(bytes(ts_bytes))
+                    _tmp_ts = Path(_tf.name)
+                try:
+                    nd = load_touchstone(_tmp_ts)
+                finally:
+                    _tmp_ts.unlink(missing_ok=True)
             else:
                 assert st.sparam_path is not None
                 p = Path(st.sparam_path)

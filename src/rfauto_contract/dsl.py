@@ -235,7 +235,7 @@ class Contract:
     def to_yaml(self) -> str:
         """Serialize the contract into canonical rf-contract.yaml text."""
         data = self.build().model_dump(mode="json", exclude_none=True)
-        return yaml.safe_dump(data, sort_keys=False)
+        return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
 
     def save(self, path: str | Path) -> Path:
         """Write contract YAML to disk and return resolved path."""

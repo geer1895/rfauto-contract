@@ -144,7 +144,7 @@ flowchart TD
 | Fault injector detection (`inject-fault`) | **`9/9`** detected | Includes inter-grid passivity & mixed-mode mismatch |
 | 16-port `.s16p` check time | **`0.0438 s`** (`8.19x` faster) | Batched SVD, TDR, and 2K-port stability |
 | Real-world `.s2p/.s4p` hygiene corpus | **`252/252`** parsed, `0` warnings | Silenced misleading upstream enforcement warning |
-| Tests, types & lint | **`400/400 pytest`**, `mypy 0/130`, `ruff 0` | Plus `19` read-only MCP tools & `29` plugin metrics |
+| Tests, types & lint | **`503+ pytest`**, `mypy 0/116`, `ruff 0` | Plus `25` MCP tools (`24` read-only + `rf_inject_fault`) & `29` plugin metrics |
 | Active vs passive attribution | Cleanly separated | Never labels unconverged passive meshes as active gain |
 
 ---

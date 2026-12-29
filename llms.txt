@@ -32,7 +32,7 @@
 - `rfauto-contract diff <base.sNp> <cand.sNp> [--arbitrate] [--symmetric] [--fail-on-disagreement] [--port-map 1,2] [--auto-align-ports] --markdown`
 - `rfauto-contract feasibility --f-ghz 3.5 --bw-frac 0.06 --out rf_reports/feas.json --html rf_reports/feas.html`
 - `rfauto-contract rfpack-inspect bundle.rfpack.zip --json --html rf_reports/report.html`
-- `rfauto-contract budget examples/link_budget_demo.yaml --json --markdown --html rf_reports/budget.html --emit-contracts-dir rf_reports/stages/`
+- `rfauto-contract budget examples/link_budget_demo.yaml --json --html rf_reports/budget.html --emit-contracts-dir rf_reports/stages/` (or `--markdown` instead of `--json`)
 - `rfauto-contract cam-signoff <cam_manifest.json> [--ipc356 test.d356] [--cad-snp cad.s2p --cam-snp cam.s2p] --json`
 - `rfauto-contract array-scan <array.sNp> --positions <pos.json> [--weights w.json] [--scan-angles-deg a.json] --theta-max-deg 60 --json`
 - `rfauto-contract ndf-stability <ndf.json> --json`
