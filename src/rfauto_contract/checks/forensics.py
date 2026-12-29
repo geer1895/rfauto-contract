@@ -991,42 +991,94 @@ def _hamiltonian_imag_freqs(
     gamma: float,
     *,
     imag_tol: float = 1e-4,
-) -> list[float]:
-    """Return imaginary-axis eigenfrequencies w > 0 of the Boyd-Balakrishnan Hamiltonian matrix.
+    near_imag_tol: float = 5e-3,
+    near_hits_out: list[float] | None = None,
+) -> tuple[list[float], str]:
+    """Return ``(w_hits, status)`` for the Boyd-Balakrishnan Hamiltonian pencil.
 
-    For a strictly stable continuous-time system (A, B, C, D) with sigma_max(D) < gamma,
-    sigma_max(G(jw)) crosses gamma if and only if jw is a purely imaginary eigenvalue of
-    H(gamma) (Boyd, Balakrishnan & Kabamba 1989; Grivet-Talocia & Gustavsen 2016).
+    For a strictly stable continuous-time system (A, B, C, D), sigma_max(G(jw)) crosses
+    gamma iff jw is a purely imaginary eigenvalue of H(gamma) (Boyd, Balakrishnan & Kabamba
+    1989; Grivet-Talocia & Gustavsen 2016). When cond(R) > 1e6 or cond(Q) > 1e6, switches
+    to the inversion-free (2n + n_in + n_out) generalized bounded-real pencil (H_ext, E_ext).
+    ``status`` is one of ``"ok"``, ``"extended_pencil"``, or ``"ill_conditioned"``.
     """
+    n_state = int(a_mat.shape[0])
     n_out, n_in = d_mat.shape
     eye_in = np.eye(n_in, dtype=np.complex128)
     eye_out = np.eye(n_out, dtype=np.complex128)
     r_mat = d_mat.conj().T @ d_mat - (gamma * gamma) * eye_in
     q_mat = d_mat @ d_mat.conj().T - (gamma * gamma) * eye_out
-    if float(np.linalg.cond(r_mat)) > 1e10 or float(np.linalg.cond(q_mat)) > 1e10:
-        return []
-    r_inv_dh = np.linalg.solve(r_mat, d_mat.conj().T)
-    r_inv_bh = np.linalg.solve(r_mat, b_mat.conj().T)
-    q_inv_c = np.linalg.solve(q_mat, c_mat)
+    cond_r = float(np.linalg.cond(r_mat))
+    cond_q = float(np.linalg.cond(q_mat))
+    r_sv_min = float(np.min(np.linalg.svd(r_mat, compute_uv=False)))
+    q_sv_min = float(np.min(np.linalg.svd(q_mat, compute_uv=False)))
+    sv_floor = 1e-6 * gamma * gamma
+    use_extended = (
+        not (
+            math.isfinite(cond_r)
+            and math.isfinite(cond_q)
+            and math.isfinite(r_sv_min)
+            and math.isfinite(q_sv_min)
+        )
+        or cond_r > 1e6
+        or cond_q > 1e6
+        or r_sv_min < sv_floor
+        or q_sv_min < sv_floor
+    )
 
-    h11 = a_mat - b_mat @ r_inv_dh @ c_mat
-    h12 = -b_mat @ r_inv_bh
-    h21 = (gamma * gamma) * (c_mat.conj().T @ q_inv_c)
-    h22 = -h11.conj().T
-    h_mat = np.block([[h11, h12], [h21, h22]])
-    eigvals = scipy_linalg.eigvals(h_mat)
-    # Match purely imaginary eigenvalues (scaled by norm of eigenvalue to handle high w).
+    try:
+        if use_extended:
+            z_nn = np.zeros((n_state, n_state), dtype=np.complex128)
+            z_no = np.zeros((n_state, n_out), dtype=np.complex128)
+            z_ni = np.zeros((n_state, n_in), dtype=np.complex128)
+            z_on = np.zeros((n_out, n_state), dtype=np.complex128)
+            z_in = np.zeros((n_in, n_state), dtype=np.complex128)
+            h_ext = np.block(
+                [
+                    [a_mat, z_nn, b_mat, z_no],
+                    [z_nn, -a_mat.conj().T, z_ni, -c_mat.conj().T],
+                    [c_mat, z_on, d_mat, -gamma * eye_out],
+                    [z_in, b_mat.conj().T, -gamma * eye_in, d_mat.conj().T],
+                ]
+            )
+            e_ext = np.zeros_like(h_ext)
+            e_ext[: 2 * n_state, : 2 * n_state] = np.eye(2 * n_state, dtype=np.complex128)
+            eigvals = scipy_linalg.eigvals(h_ext, e_ext)
+            status = "extended_pencil"
+        else:
+            r_inv_dh = np.linalg.solve(r_mat, d_mat.conj().T)
+            r_inv_bh = np.linalg.solve(r_mat, b_mat.conj().T)
+            q_inv_c = np.linalg.solve(q_mat, c_mat)
+
+            h11 = a_mat - b_mat @ r_inv_dh @ c_mat
+            h12 = -b_mat @ r_inv_bh
+            h21 = (gamma * gamma) * (c_mat.conj().T @ q_inv_c)
+            h22 = -h11.conj().T
+            h_mat = np.block([[h11, h12], [h21, h22]])
+            eigvals = scipy_linalg.eigvals(h_mat)
+            status = "ok"
+    except (np.linalg.LinAlgError, ValueError):
+        return [], "ill_conditioned"
+
+    a_scale = max(1.0, float(np.linalg.norm(a_mat, ord=np.inf))) if n_state > 0 else 1.0
+    ev_cap = 1e12 * a_scale
     w_hits: list[float] = []
+    near_hits: list[float] = []
     for ev in eigvals:
         if not (math.isfinite(ev.real) and math.isfinite(ev.imag)):
             continue
-        if ev.imag <= 0.0:
+        if ev.imag <= 0.0 or (use_extended and abs(ev.imag) > ev_cap):
             continue
         scale = max(1.0, abs(ev.imag))
-        if abs(ev.real) <= imag_tol * scale:
+        rel_re = abs(ev.real) / scale
+        if rel_re <= imag_tol:
             w_hits.append(float(ev.imag))
+        elif rel_re <= near_imag_tol:
+            near_hits.append(float(ev.imag))
     w_hits.sort()
-    return w_hits
+    if near_hits_out is not None and near_hits:
+        near_hits_out.extend(sorted(near_hits))
+    return w_hits, status
 
 
 def _refine_interval_peak(
@@ -1197,7 +1249,10 @@ def check_intergrid_passivity(
         d_phi = np.angle(sig[1:] * np.conj(sig[:-1]))
         valid_d = (np.abs(sig[1:]) > 1e-6) & (np.abs(sig[:-1]) > 1e-6) & (d_w > 0.0)
         if int(np.sum(valid_d)) >= 3:
-            return max(0.0, -float(np.median(d_phi[valid_d] / d_w[valid_d])))
+            tau = max(0.0, -float(np.median(d_phi[valid_d] / d_w[valid_d])))
+            # Only peel genuine propagation delays (>= 0.1 cycle across the sweep) so a
+            # resonator's local phase slope is not distorted into spurious RHP poles.
+            return tau if tau * f_span >= 0.1 else 0.0
         return 0.0
 
     port_delays = np.zeros(n_ports, dtype=np.float64)
@@ -1248,11 +1303,16 @@ def check_intergrid_passivity(
     # Check active channels directly on the unitary delay-peeled matrix S_peeled(f)
     # and harvest LHP poles for the coupled MIMO state-space Hamiltonian pencil.
     siso_violations: list[dict[str, float | str]] = []
+    siso_ill_conditioned = False
     for _, i, j in pair_energies[:8]:
         env = s_peeled_fit[:, i, j]
         # Check if delay-peeled envelope is essentially constant (pure matched/delay line).
+        # Shrink the flatness tolerance when |env_mean| approaches gamma so a subtle tail of
+        # a narrowband inter-grid pole cannot hide behind the flat-channel fast path (RED-1B).
         env_mean = complex(np.mean(env))
-        if float(np.max(np.abs(env - env_mean))) <= 1e-3 and abs(env_mean) < gamma:
+        env_dev = float(np.max(np.abs(env - env_mean)))
+        flat_tol = min(1e-3, 0.25 * max(gamma - abs(env_mean), 0.0))
+        if env_dev <= max(flat_tol, 1e-12) and abs(env_mean) < gamma:
             flat_channels += 1
             continue
         z_fit = np.asarray(1j * fn_fit, dtype=np.complex128)
@@ -1297,12 +1357,17 @@ def check_intergrid_passivity(
             d_ch = coef[n_p]
             pred_ch = reg_mat @ coef
             ls_rel = float(np.linalg.norm(env - pred_ch)) / max(float(np.linalg.norm(env)), 1e-12)
-            if ls_rel <= fit_rel_tol and abs(d_ch) < gamma - 1e-6:
+            if ls_rel <= fit_rel_tol and abs(d_ch) < gamma:
                 a_siso = np.diag(np.asarray(lhp_ch, dtype=np.complex128))
                 b_siso = np.ones((n_p, 1), dtype=np.complex128)
                 c_siso = res_ch.reshape(1, n_p)
                 d_siso = np.array([[d_ch]], dtype=np.complex128)
-                w_hits = _hamiltonian_imag_freqs(a_siso, b_siso, c_siso, d_siso, gamma)
+                near_siso: list[float] = []
+                w_hits, siso_status = _hamiltonian_imag_freqs(
+                    a_siso, b_siso, c_siso, d_siso, gamma, near_hits_out=near_siso
+                )
+                if siso_status == "ill_conditioned":
+                    siso_ill_conditioned = True
                 p_arr_ch = np.asarray(lhp_ch, dtype=np.complex128)
 
                 def _eval_siso(
@@ -1314,7 +1379,7 @@ def check_intergrid_passivity(
                     return float(abs(complex(_d + np.sum(_r / (1j * w_val - _p)))))
 
                 peak_w, peak_mag = _collect_inter_crossing_probes(
-                    _eval_siso, w_hits, [float(p.imag) for p in lhp_ch]
+                    _eval_siso, w_hits, [float(p.imag) for p in lhp_ch] + near_siso
                 )
                 if peak_w is not None and peak_mag > gamma + max(2e-3, 1.5 * ls_rel):
                     f_viol = f_lo + peak_w * f_span
@@ -1332,6 +1397,10 @@ def check_intergrid_passivity(
                                 "fit_rel_err": round(ls_rel, 6),
                             }
                         )
+            elif ls_rel <= fit_rel_tol and abs(d_ch) >= gamma:
+                # Non-bounded direct feedthrough (|d_ch| >= gamma): do not let spurious
+                # out-of-band poles emit a false hard FAIL on a grid-passive channel.
+                siso_ill_conditioned = True
 
     # Deduplicate shared poles (cluster within 1e-3) for coupled MIMO Hamiltonian pencil.
     unique_poles: list[complex] = []
@@ -1344,6 +1413,8 @@ def check_intergrid_passivity(
     mimo_peak_freq: float | None = None
     mimo_fit_rel: float | None = None
     mimo_w_hits: list[float] = []
+    mimo_ham_status: str | None = None
+    abstain_reason: str | None = None
     if unique_poles:
         # For 17 <= N <= 128, project S_peeled onto deterministic top-k=8 SVD subspace
         # S_sub = U_k^H S_peeled V_k (unitary => sigma_max(S_sub) <= sigma_max(S)).
@@ -1364,8 +1435,13 @@ def check_intergrid_passivity(
         n_m = p_arr.size
         cauchy_m = 1.0 / (s_laplace[:, None] - p_arr[None, :])
         phi = np.hstack([cauchy_m, np.ones((s_laplace.size, 1), dtype=np.complex128)])
-        # Check conditioning honestly before trusting the coupled fit.
-        if float(np.linalg.cond(phi)) < 1e9:
+        cond_phi = float(np.linalg.cond(phi))
+        # Check conditioning honestly before trusting the fit (1-port & multi-port alike).
+        if not math.isfinite(cond_phi) or cond_phi >= 1e9:
+            abstain_reason = (
+                f"MIMO Cauchy regressor ill-conditioned (cond={cond_phi:.2e} >= 1e9)"
+            )
+        else:
             # Fit MIMO state-space on the SAME delay-peeled unitary matrix (or k=8 projection)!
             y_flat = s_mimo_full.reshape(s_laplace.size, n_mimo_ports * n_mimo_ports)
             coef_m, _, _, _ = np.linalg.lstsq(phi, y_flat, rcond=None)
@@ -1374,39 +1450,50 @@ def check_intergrid_passivity(
                 float(np.linalg.norm(y_flat)), 1e-12
             )
             mimo_fit_rel = rel_m
-            if rel_m <= min(fit_rel_tol, 0.015):
+            rel_gate = min(fit_rel_tol, 0.015)
+            if rel_m > rel_gate:
+                abstain_reason = (
+                    f"MIMO rational fit error exceeds threshold "
+                    f"(rel_err={rel_m:.4f} > {rel_gate:.4f})"
+                )
+            else:
                 r_mats = coef_m[:n_m, :].reshape(n_m, n_mimo_ports, n_mimo_ports)
                 d_mat = coef_m[n_m, :].reshape(n_mimo_ports, n_mimo_ports)
-                d_sv = float(np.max(np.linalg.svd(d_mat, compute_uv=False)))
-                if d_sv < gamma - 1e-6:
-                    # Build complex state-space realization (A, B, C, D) of size n_m * n_mimo_ports.
-                    eye_p = np.eye(n_mimo_ports, dtype=np.complex128)
-                    a_m = np.kron(np.diag(p_arr), eye_p)
-                    b_m = np.vstack([eye_p for _ in range(n_m)])
-                    c_m = np.hstack([r_mats[k] for k in range(n_m)])
-                    mimo_w_hits = [
-                        w
-                        for w in _hamiltonian_imag_freqs(a_m, b_m, c_m, d_mat, gamma)
-                        if 0.0 < w < 1.0
-                    ]
+                # Build complex state-space realization (A, B, C, D) of size n_m * n_mimo_ports;
+                # never skip gamma - 1e-6 <= d_sv < gamma (extended pencil handles near-singular D).
+                eye_p = np.eye(n_mimo_ports, dtype=np.complex128)
+                a_m = np.kron(np.diag(p_arr), eye_p)
+                b_m = np.vstack([eye_p for _ in range(n_m)])
+                c_m = np.hstack([r_mats[k] for k in range(n_m)])
+                mimo_near_hits: list[float] = []
+                raw_hits, mimo_ham_status = _hamiltonian_imag_freqs(
+                    a_m, b_m, c_m, d_mat, gamma, near_hits_out=mimo_near_hits
+                )
+                mimo_w_hits = [w for w in raw_hits if 0.0 < w < 1.0]
+                if mimo_ham_status == "ill_conditioned":
+                    abstain_reason = "MIMO Hamiltonian generalized pencil ill-conditioned"
 
-                    def _eval_mimo(
-                        w_val: float,
-                        _dm: np.ndarray = d_mat,
-                        _rm: np.ndarray = r_mats,
-                        _pa: np.ndarray = p_arr,
-                    ) -> float:
-                        g_val = _dm + np.sum(
-                            _rm / (1j * w_val - _pa)[:, None, None], axis=0
-                        )
-                        return float(np.max(np.linalg.svd(g_val, compute_uv=False)))
-
-                    m_peak_w, m_peak_sig = _collect_inter_crossing_probes(
-                        _eval_mimo, mimo_w_hits, [float(p.imag) for p in unique_poles]
+                def _eval_mimo(
+                    w_val: float,
+                    _dm: np.ndarray = d_mat,
+                    _rm: np.ndarray = r_mats,
+                    _pa: np.ndarray = p_arr,
+                ) -> float:
+                    g_val = _dm + np.sum(
+                        _rm / (1j * w_val - _pa)[:, None, None], axis=0
                     )
-                    if m_peak_w is not None and m_peak_sig > mimo_peak_sigma:
-                        mimo_peak_sigma = m_peak_sig
-                        mimo_peak_freq = float(f_lo + m_peak_w * f_span)
+                    return float(np.max(np.linalg.svd(g_val, compute_uv=False)))
+
+                m_peak_w, m_peak_sig = _collect_inter_crossing_probes(
+                    _eval_mimo,
+                    mimo_w_hits,
+                    [float(p.imag) for p in unique_poles] + mimo_near_hits,
+                )
+                if m_peak_w is not None and m_peak_sig > mimo_peak_sigma:
+                    mimo_peak_sigma = m_peak_sig
+                    mimo_peak_freq = float(f_lo + m_peak_w * f_span)
+    if siso_ill_conditioned and abstain_reason is None and worst_grid_sigma <= gamma:
+        abstain_reason = "SISO Hamiltonian pencil ill-conditioned or |d_ch| >= gamma"
 
     if siso_violations:
         siso_violations.sort(key=lambda d: float(d["sigma_lower_bound"]), reverse=True)
@@ -1539,7 +1626,105 @@ def check_intergrid_passivity(
             },
         )
 
+    if abstain_reason is not None:
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message=f"Abstained: {abstain_reason}.",
+            details={
+                "method": "hamiltonian_aaa_rational",
+                "evidence_scope": evidence_scope,
+                "evidence_complete": False,
+                "signoff_eligible": False,
+                "abstain_reason": abstain_reason,
+                "grid_max_sigma": round(worst_grid_sigma, 6),
+                "mimo_fit_rel_err": round(mimo_fit_rel, 6) if mimo_fit_rel is not None else None,
+                "hamiltonian_hits_count": len(mimo_w_hits),
+                "hamiltonian_status": mimo_ham_status,
+                "poles_used": len(unique_poles),
+                "mimo_delay_peeled_ps": mimo_delay_peeled_ps,
+            },
+        )
+
     eff_measured = max(worst_grid_sigma, mimo_peak_sigma)
+    if eff_measured > gamma:
+        if worst_grid_sigma <= gamma:
+            # Discrete grid is passive and the rational peak lies inside fit error
+            # (<= mimo_margin_gate): abstain rather than false-FAIL or negative-margin PASS.
+            reason = (
+                f"rational inter-grid overshoot ({mimo_peak_sigma:.5f} > {gamma:.5f}) "
+                f"falls within fit uncertainty gate ({mimo_margin_gate:.5f})"
+            )
+            return CheckResult(
+                rule_id=rule_id,
+                category="forensics",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.OUT_OF_SCOPE,
+                measured=round(eff_measured, 6),
+                limit=gamma,
+                margin=round(gamma - eff_measured, 6),
+                units="sigma_max",
+                worst_freq_hz=mimo_peak_freq,
+                message=f"Abstained: {reason}.",
+                details={
+                    "method": "hamiltonian_aaa_rational",
+                    "evidence_scope": evidence_scope,
+                    "evidence_complete": False,
+                    "signoff_eligible": False,
+                    "abstain_reason": reason,
+                    "grid_max_sigma": round(worst_grid_sigma, 6),
+                    "mimo_fit_rel_err": (
+                        round(mimo_fit_rel, 6) if mimo_fit_rel is not None else None
+                    ),
+                    "hamiltonian_hits_count": len(mimo_w_hits),
+                    "hamiltonian_status": mimo_ham_status,
+                    "poles_used": len(unique_poles),
+                    "mimo_delay_peeled_ps": mimo_delay_peeled_ps,
+                },
+            )
+        worst_f = mimo_peak_freq
+        if worst_f is None:
+            grid_svs = np.max(np.linalg.svd(renorm.s, compute_uv=False), axis=1)
+            worst_f = float(freqs[int(np.argmax(grid_svs))])
+        return CheckResult(
+            rule_id=rule_id,
+            category="forensics",
+            tier=VerdictTier.HARD_VIOLATION,
+            status=CheckStatus.FAIL,
+            measured=round(eff_measured, 6),
+            limit=gamma,
+            margin=round(gamma - eff_measured, 6),
+            units="sigma_max",
+            worst_freq_hz=worst_f,
+            assumptions_checked=[
+                "device.passive == True",
+                f"artifact_origin == {artifact_origin}",
+            ],
+            provenance=(
+                "Boyd-Balakrishnan-Kabamba (1989) Hamiltonian pencil imaginary-axis test "
+                "on AAA/Loewner rational fit (read-only)."
+            ),
+            message=(
+                f"Inter-grid passivity FAIL: max sigma={eff_measured:.5f} exceeds "
+                f"limit={gamma:.5f} (margin={gamma - eff_measured:.5f})."
+            ),
+            remediation_hint=(
+                "Inspect the passivity violation around worst_freq_hz and refine the sweep. "
+                "Never silently apply passivity enforcement."
+            ),
+            details={
+                "method": "hamiltonian_aaa_rational",
+                "evidence_scope": evidence_scope,
+                "grid_max_sigma": round(worst_grid_sigma, 6),
+                "mimo_fit_rel_err": round(mimo_fit_rel, 6) if mimo_fit_rel is not None else None,
+                "hamiltonian_hits_count": len(mimo_w_hits),
+                "hamiltonian_status": mimo_ham_status,
+                "poles_used": len(unique_poles),
+                "mimo_delay_peeled_ps": mimo_delay_peeled_ps,
+            },
+        )
     return CheckResult(
         rule_id=rule_id,
         category="forensics",
@@ -1563,6 +1748,7 @@ def check_intergrid_passivity(
             "grid_max_sigma": round(worst_grid_sigma, 6),
             "mimo_fit_rel_err": round(mimo_fit_rel, 6) if mimo_fit_rel is not None else None,
             "hamiltonian_hits_count": len(mimo_w_hits),
+            "hamiltonian_status": mimo_ham_status,
             "poles_used": len(unique_poles),
             "mimo_delay_peeled_ps": mimo_delay_peeled_ps,
         },

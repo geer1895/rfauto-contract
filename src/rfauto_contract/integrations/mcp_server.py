@@ -128,13 +128,72 @@ def rf_audit_sparam(
         if (passive or r.rule_id != "checks.forensics.passivity")
         and (reciprocal or r.rule_id != "checks.forensics.reciprocity")
     ]
+    mask_ignored = any(r.details.get("measured_mask_ignored") for r in filtered)
+    partial_incomplete = any(
+        r.details.get("partial_necessary_condition_only")
+        or r.details.get("full_passivity_proven") is False
+        for r in filtered
+    )
+    core_forensics_oos = any(
+        r.rule_id in ("checks.forensics.passivity", "checks.forensics.reciprocity")
+        and r.status == CheckStatus.OUT_OF_SCOPE
+        for r in filtered
+    )
+    evidence_incomplete = bool(mask_ignored or partial_incomplete or core_forensics_oos)
     hard_fail = any(
         r.status == CheckStatus.FAIL and r.tier.value == "HARD_VIOLATION" for r in filtered
     )
     any_fail = any(r.status == CheckStatus.FAIL for r in filtered)
     any_warn = any(r.status == CheckStatus.WARN for r in filtered)
     forensics_clean = not any_fail
-    exit_code = 2 if hard_fail else (1 if (any_fail or (strict and any_warn)) else 0)
+    execution_success = not any(r.status == CheckStatus.ERROR for r in filtered)
+    if hard_fail:
+        overall_status = CheckStatus.FAIL.value
+        exit_code = 2
+    elif any_fail:
+        overall_status = CheckStatus.FAIL.value
+        exit_code = 1
+    elif evidence_incomplete:
+        overall_status = CheckStatus.OUT_OF_SCOPE.value
+        exit_code = 1
+    elif any_warn:
+        overall_status = CheckStatus.WARN.value
+        exit_code = 1 if strict else 0
+    else:
+        overall_status = CheckStatus.PASS.value
+        exit_code = 0
+
+    blocking_reasons: list[str] = []
+    if mask_ignored:
+        blocking_reasons.append("measured_mask_ignored")
+    if partial_incomplete:
+        blocking_reasons.append("partial_measured_mask:passivity_necessary_only")
+    if core_forensics_oos:
+        for r in filtered:
+            if (
+                r.rule_id in ("checks.forensics.passivity", "checks.forensics.reciprocity")
+                and r.status == CheckStatus.OUT_OF_SCOPE
+            ):
+                blocking_reasons.append(f"core_forensics_out_of_scope:{r.rule_id}")
+    if not forensics_clean:
+        blocking_reasons.append("forensics_not_clean")
+    if hard_fail:
+        blocking_reasons.append("hard_violation")
+    evidence_complete = bool(not evidence_incomplete)
+    physics_verified = bool(forensics_clean and not hard_fail and evidence_complete)
+    cred_states: dict[str, Any] = {
+        "schema_version": "1.0",
+        "execution_success": execution_success,
+        "numerically_converged": None,
+        "evidence_complete": evidence_complete,
+        "physics_verified": physics_verified,
+        "spec_satisfied": None,
+        "eligible_for_ranking": bool(
+            execution_success and evidence_complete and physics_verified
+        ),
+        "signoff_eligible": False,
+        "blocking_reasons": blocking_reasons,
+    }
     out: dict[str, Any] = {
         "source_path": str(net.source_path) if net.source_path else touchstone_path,
         "touchstone_sha256": ts_sha,
@@ -146,7 +205,9 @@ def rf_audit_sparam(
         "active_summary": report.metadata.get("active_summary"),
         "z_ref_ohm": float(z_ref_ohm) if z_ref_ohm is not None else None,
         "artifact_origin": artifact_origin,
+        "overall_status": overall_status,
         "forensics_clean": forensics_clean,
+        "credibility_states": cred_states,
         "exit_code": exit_code,
         "is_error": exit_code != 0,
         "root_causes": report.metadata.get("root_causes", []),

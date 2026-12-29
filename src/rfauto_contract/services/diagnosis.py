@@ -297,15 +297,66 @@ def diagnose_network(
         and r.rule_id in ("checks.forensics.integrity", "checks.forensics.noise_integrity")
         for r in results
     )
+    mask_ignored = any(r.details.get("measured_mask_ignored") for r in results)
+    partial_incomplete = any(
+        r.details.get("partial_necessary_condition_only")
+        or r.details.get("full_passivity_proven") is False
+        for r in results
+    )
+    core_forensics_oos = any(
+        r.rule_id in ("checks.forensics.passivity", "checks.forensics.reciprocity")
+        and r.status == CheckStatus.OUT_OF_SCOPE
+        for r in results
+    )
+    evidence_incomplete = bool(mask_ignored or partial_incomplete or core_forensics_oos)
     if corrupt_fail:
         overall = CheckStatus.FAIL
         exit_code = 2
-    elif any(r.status in (CheckStatus.WARN, CheckStatus.FAIL) for r in results):
+    elif any(r.status == CheckStatus.FAIL for r in results):
+        overall = CheckStatus.WARN
+        exit_code = 1 if evidence_incomplete else 0
+    elif evidence_incomplete:
+        overall = CheckStatus.OUT_OF_SCOPE
+        exit_code = 1
+    elif any(r.status == CheckStatus.WARN for r in results):
         overall = CheckStatus.WARN
         exit_code = 0
     else:
         overall = CheckStatus.PASS
         exit_code = 0
+
+    execution_success = not any(r.status == CheckStatus.ERROR for r in results)
+    forensics_clean = all(r.status != CheckStatus.FAIL for r in results)
+    blocking_reasons: list[str] = []
+    if mask_ignored:
+        blocking_reasons.append("measured_mask_ignored")
+    if partial_incomplete:
+        blocking_reasons.append("partial_measured_mask:passivity_necessary_only")
+    if core_forensics_oos:
+        for r in results:
+            if (
+                r.rule_id in ("checks.forensics.passivity", "checks.forensics.reciprocity")
+                and r.status == CheckStatus.OUT_OF_SCOPE
+            ):
+                blocking_reasons.append(f"core_forensics_out_of_scope:{r.rule_id}")
+    if not forensics_clean:
+        blocking_reasons.append("forensics_not_clean")
+    if corrupt_fail:
+        blocking_reasons.append("hard_violation")
+    evidence_complete = bool(not evidence_incomplete)
+    physics_verified = bool(forensics_clean and not corrupt_fail and evidence_complete)
+    eligible_for_ranking = bool(execution_success and evidence_complete and physics_verified)
+    cred_states: dict[str, Any] = {
+        "schema_version": "1.0",
+        "execution_success": execution_success,
+        "numerically_converged": None,
+        "evidence_complete": evidence_complete,
+        "physics_verified": physics_verified,
+        "spec_satisfied": None,
+        "eligible_for_ranking": eligible_for_ranking,
+        "signoff_eligible": False,
+        "blocking_reasons": blocking_reasons,
+    }
     finite_f = net.freq_hz[np.isfinite(net.freq_hz)]
     f_min = float(np.min(finite_f) / 1e9) if finite_f.size else 0.0
     f_max = float(np.max(finite_f) / 1e9) if finite_f.size else 0.0
@@ -340,6 +391,7 @@ def diagnose_network(
         "detected_active": is_active,
         "artifact_origin": origin,
         "active_summary": active_summary,
+        "credibility_states": cred_states,
     }
     if net.port_names:
         metadata["port_names"] = list(net.port_names)

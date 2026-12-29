@@ -68,7 +68,8 @@ def test_p0_hamiltonian_h21_gamma_squared_exact_crossing() -> None:
     d_mat = np.array([[0.0]], dtype=np.complex128)
     # Exact analytical crossing: 1 / sqrt(w^2 + p^2) = gamma => w = sqrt(1/gamma^2 - p^2)
     w_exact = math.sqrt(1.0 / (gamma * gamma) - p * p)
-    w_hits = _hamiltonian_imag_freqs(a_mat, b_mat, c_mat, d_mat, gamma)
+    w_hits, ham_status = _hamiltonian_imag_freqs(a_mat, b_mat, c_mat, d_mat, gamma)
+    assert ham_status == "ok"
     assert len(w_hits) == 1
     assert w_hits[0] == pytest.approx(w_exact, rel=1e-9, abs=1e-9)
     # Verify exact gain at crossing equals gamma (NOT gamma^2).

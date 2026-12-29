@@ -511,7 +511,10 @@ def diagnose(
     strict_escalated = (
         strict
         and report.exit_code == 0
-        and (not report.forensics_clean or report.overall_status.value in ("WARN", "FAIL"))
+        and (
+            not report.forensics_clean
+            or report.overall_status.value in ("WARN", "FAIL", "OUT_OF_SCOPE")
+        )
     )
     if strict_escalated:
         report.exit_code = 1

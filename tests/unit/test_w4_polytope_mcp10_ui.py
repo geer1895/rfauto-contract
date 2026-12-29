@@ -108,7 +108,13 @@ def test_w4_mcp_10_tools_and_audit_options(tmp_path: Path) -> None:
         z_ref_ohm=50.0,
         measured_mask=[[True, False], [True, True]],
     )
-    assert aud["is_error"] is False
+    # Wave 4B Finding B: partial measured_mask + core reciprocity OUT_OF_SCOPE is never clean/PASS.
+    assert aud["overall_status"] == "OUT_OF_SCOPE"
+    assert aud["exit_code"] == 1
+    assert aud["is_error"] is True
+    assert aud["credibility_states"]["evidence_complete"] is False
+    assert aud["credibility_states"]["physics_verified"] is False
+    assert aud["credibility_states"]["signoff_eligible"] is False
     assert aud["z_ref_ohm"] == 50.0
     rec = next(r for r in aud["results"] if r["rule_id"] == "checks.forensics.reciprocity")
     assert rec["status"] == "OUT_OF_SCOPE"

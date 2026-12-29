@@ -109,7 +109,7 @@ def verify_single_network(
         "n_freqs": net.n_freqs,
         "ok": (
             rep.exit_code == 0
-            and rep.overall_status != CheckStatus.FAIL
+            and rep.overall_status not in (CheckStatus.FAIL, CheckStatus.OUT_OF_SCOPE)
             and bool(rep.forensics_clean)
         ),
         "status": rep.overall_status.value,
