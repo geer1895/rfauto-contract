@@ -74,13 +74,17 @@ python -c "from rfauto_contract.integrations.mcp_server import run_stdio_server;
 Tools (`rf_inject_fault` is the sole file-generating fixture tool; all others are read-only): `rf_check_bounds`, `rf_check_contract`, `rf_audit_sparam`, `rf_diff_sparams`, `rf_calc_link_budget`, `rf_check_feasibility`, `rf_inspect_rfpack`, `rf_batch_diagnose`, `rf_check_corners`, `rf_synthesize_l_match`, `rf_audit_si_pi_channel`, `rf_audit_pdn_signoff`, `rf_audit_fixture`, `rf_inject_fault`, `rf_analyze_stability`, `rf_verify_batch`, `rf_audit_filter`, `rf_plan_spurious`, `rf_audit_cam_signoff`, `rf_analyze_tdr`, `rf_audit_vna_12term`, `rf_audit_trl_kit`, `rf_audit_array_scan`, `rf_audit_ndf_stability`, `rf_audit_large_signal`.
 Resources: `rfauto-contract://catalog/bounds`, `rfauto-contract://catalog/metrics`.
 
-## 5 Non-Negotiable Rules
+## 9 Non-Negotiable Rules
 
 1. **Never mutate source `.sNp`/`.cti`/`.mdf` files** and never silently apply "passivity enforcement" to hide bad simulations or calibration errors.
 2. **Never invent missing preconditions** when a rule returns `OUT_OF_SCOPE` — report the abstention honestly or ask the user for the physical assumption (e.g., `ground_plane_mode`, `mu_static`, `passive_lti_matching`).
 3. **Never name output or cache folders `contract/`** — shell cleanups like `rm -rf contract` can delete them. Use `rf_reports/` and `.rfauto_contract_cache/`.
 4. **Never add `import rfauto`** inside `src/rfauto_contract/` (zero-coupling boundary) and **never add external CDN URLs** to `src/rfauto_contract/web/static/` or `reporters/html_singlefile.py`.
 5. **Verify before finishing any code edit**: run `rfauto-contract self-test`, `ruff check src tests datasets/build_physics_corpus.py`, `mypy src`, and `pytest -q`.
+6. **Missing evidence is never a zero violation**: never return full-signoff `PASS` (`signoff_eligible=True`) when `nominal` is missing (for non-`bounds_only` specs), ports are unmeasured (`measured_mask`), band coverage is inadequate, or non-finite singularities (e.g. PDN anti-resonance poles) are filtered out; keep `execution_success`, `evidence_complete`, `physics_verified`, `spec_satisfied`, and `signoff_eligible` distinct.
+7. **Enforce consistent reference frames, units, and mathematical domains**: evaluate specs, GUM uncertainty, and exported masks under explicit units and unified power-wave reference impedance; probe interior extrema between Hamiltonian crossings; never round open NDF contours into hard RHP-pole violations; validate domain preconditions (e.g. MIMO singular value count, multi-band Bode-Fano integrals).
+8. **Counterexample-first and metamorphic regressions**: every bug fix or new rule requires an independent failing counterexample with frozen physical ground truth before coding, plus metamorphic tests (spec reordering, reference-impedance invariance, unmeasured placeholder perturbation, strictness monotonicity) and negative controls preventing false rejections.
+9. **No self-confirming validation & honest capability tiers**: never hand-stamp `contract_verified=True` or `physics_verified=True` on synthetic placeholders to claim end-to-end verification; freeze low-ROI rule sprawl while P0 correctness issues exist, keeping specialized domain tools progressively discoverable with explicit scope boundaries.
 
 ## Progressive Reference Map
 
