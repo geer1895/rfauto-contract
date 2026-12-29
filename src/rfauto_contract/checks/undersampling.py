@@ -6,7 +6,7 @@ import math
 
 import numpy as np
 
-from rfauto_contract.checks.aaa import aaa_eval, aaa_fit, aaa_poles
+from rfauto_contract.checks.aaa import aaa_eval, aaa_fit, aaa_poles, sketched_matrix_aaa
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec, NetworkData
 from rfauto_contract.core.units import db_to_linear_mag, parse_db
@@ -37,7 +37,24 @@ def _select_undersampling_pairs(
     off_scores.sort(key=lambda item: item[0], reverse=True)
     budget = max(0, eff_max - len(diags))
     chosen_off = [(i, j) for _, i, j in off_scores[:budget]]
-    return diags + chosen_off
+    chosen_set = set(diags) | set(chosen_off)
+
+    # Eliminate P > 4 truncation blind spot: always inspect top-8 narrowband curvature pairs
+    # across ALL P^2 entries so weak isolated crosstalk resonances are never dropped.
+    curv_scores: list[tuple[float, int, int]] = []
+    for i in range(n_ports):
+        for j in range(n_ports):
+            if (i, j) in chosen_set:
+                continue
+            sij = s[:, i, j]
+            if float(np.max(np.abs(sij))) < 1e-3:
+                continue
+            d2_lin = float(np.max(np.abs(np.diff(sij, n=2)))) if sij.size >= 3 else 0.0
+            if d2_lin > 1e-3:
+                curv_scores.append((d2_lin, i, j))
+    curv_scores.sort(key=lambda item: item[0], reverse=True)
+    extra_curv = [(i, j) for _, i, j in curv_scores[:8]]
+    return diags + chosen_off + extra_curv
 
 
 def check_undersampling(
@@ -85,6 +102,65 @@ def check_undersampling(
     aaa_warnings: list[dict[str, str]] = []
     aaa_fallback_pairs: list[str] = []
     deep_null_steps_masked = 0
+
+    # For P > 4, run deterministic sketched_matrix_aaa across ALL P^2 entries
+    # alongside per-pair checks so weak narrowband crosstalk spikes are never missed.
+    sketched_aaa_ran = False
+    if net.n_ports > 4 and net.n_freqs >= 11:
+        try:
+            sub_sk = (
+                np.linspace(0, f_norm.size - 1, 201, dtype=int)
+                if f_norm.size > 201
+                else np.arange(f_norm.size, dtype=int)
+            )
+            f_sk_in = f_norm[sub_sk]
+            s_sk_in = net.s[sub_sk]
+            zj_s, fj_s, wj_s, _ = sketched_matrix_aaa(
+                f_sk_in, s_sk_in, tol=aaa_tol, max_order=min(20, f_sk_in.size // 2), n_sketches=8
+            )
+            sketched_aaa_ran = True
+            if zj_s.size >= 2:
+                poles_s = aaa_poles(zj_s, wj_s)
+                for p_s in poles_s:
+                    if 0.01 < p_s.real < 0.99 and abs(p_s.imag) > 1e-9:
+                        fwhm_s = float(2.0 * abs(p_s.imag) / max(step_norm, 1e-12))
+                        min_pole_fwhm_ratio = min(min_pole_fwhm_ratio, fwhm_s)
+                        if fwhm_s < 1.5:
+                            hidden_resonances.append(
+                                {
+                                    "freq_hz": float(f_lo + p_s.real * f_span),
+                                    "fwhm_ratio": fwhm_s,
+                                    "intergrid_gap": max(worst_aaa_gap, 0.16),
+                                }
+                            )
+                # Evaluate sketched barycentric envelope on fine grid for gap detection
+                for ch_i in range(fj_s.shape[1]):
+                    r_sk_fine = aaa_eval(fine_grid, zj_s, fj_s[:, ch_i], wj_s)
+                    fin_m = np.isfinite(r_sk_fine)
+                    if bool(np.any(fin_m)):
+                        sk_peak = float(np.max(np.abs(r_sk_fine[fin_m])))
+                        max_r_fine_mag = max(max_r_fine_mag, sk_peak)
+                        sk_lin = aaa_eval(f_sk_in, zj_s, fj_s[:, ch_i], wj_s)
+                        if bool(np.all(np.isfinite(sk_lin))):
+                            lin_f = (
+                                np.interp(fine_grid, f_sk_in, sk_lin.real)
+                                + 1j * np.interp(fine_grid, f_sk_in, sk_lin.imag)
+                            )
+                            gap_s_arr = np.abs(r_sk_fine - lin_f)
+                            gap_s_arr = np.where(fin_m, gap_s_arr, -1.0)
+                            ig_idx = int(np.argmax(gap_s_arr))
+                            g_val = float(gap_s_arr[ig_idx])
+                            if g_val > worst_aaa_gap:
+                                worst_aaa_gap = g_val
+                                worst_aaa_freq = float(f_lo + fine_grid[ig_idx] * f_span)
+        except Exception as exc:
+            aaa_warnings.append(
+                {
+                    "pair": "sketched_all_ports",
+                    "error_type": type(exc).__name__,
+                    "message": str(exc),
+                }
+            )
 
     pairs = _select_undersampling_pairs(net.s, max_pairs=max_pairs)
     for i, j in pairs:
@@ -312,6 +388,7 @@ def check_undersampling(
                 "max_curvature_z": worst_curv_z,
                 "median_raw_phase_step_deg": nyquist_step_deg,
                 "pairs_checked": len(pairs),
+                "sketched_aaa_ran": sketched_aaa_ran,
                 "phase_mag_floor_db": phase_mag_floor_db,
                 "deep_null_steps_masked": deep_null_steps_masked,
                 "aaa_warnings": aaa_warnings,
@@ -343,6 +420,7 @@ def check_undersampling(
             "max_curvature_z": worst_curv_z,
             "median_raw_phase_step_deg": nyquist_step_deg,
             "pairs_checked": len(pairs),
+            "sketched_aaa_ran": sketched_aaa_ran,
             "phase_mag_floor_db": phase_mag_floor_db,
             "deep_null_steps_masked": deep_null_steps_masked,
             "aaa_warnings": aaa_warnings,

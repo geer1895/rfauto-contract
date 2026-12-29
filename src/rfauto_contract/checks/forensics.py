@@ -1138,17 +1138,20 @@ def check_intergrid_passivity(
             status=CheckStatus.OUT_OF_SCOPE,
             message="Abstained: requires >= 11 finite strictly ascending frequency points.",
         )
-    if net.n_ports > 16:
+    if net.n_ports > 128:
         return CheckResult(
             rule_id=rule_id,
             category="forensics",
             tier=VerdictTier.CONDITIONAL_BOUND,
             status=CheckStatus.OUT_OF_SCOPE,
             message=(
-                f"Abstained: full-matrix Hamiltonian check supports N <= 16 ports "
-                f"(got {net.n_ports})."
+                f"Abstained: Hamiltonian inter-grid passivity supports N <= 128 ports "
+                f"(exact full-matrix for N <= 16, subspace k=8 lower bound for 17 <= N <= 128; "
+                f"got {net.n_ports})."
             ),
         )
+    use_subspace_k8 = net.n_ports > 16
+    evidence_scope = "subspace_lower_bound_k8" if use_subspace_k8 else "full_matrix_exact"
 
     eff_tol = _DEFAULT_PASSIVITY_TOL.get(artifact_origin, 1e-3) if tol is None else tol
     gamma = 1.0 + max(eff_tol, 1e-4)
@@ -1229,12 +1232,17 @@ def check_intergrid_passivity(
     worst_grid_sigma = float(
         np.max(np.linalg.svd(renorm.s, compute_uv=False))
     )
+    # Sort by energy PLUS high-curvature score so weak narrowband spikes on N > 16
+    # networks are still inspected in the SISO Hamiltonian loop.
     pair_energies: list[tuple[float, int, int]] = []
     for i in range(n_ports):
         for j in range(n_ports):
-            e_ij = float(np.mean(np.abs(s_peeled_fit[:, i, j]) ** 2))
-            if e_ij > 1e-6:
-                pair_energies.append((e_ij, i, j))
+            ch_ij = s_peeled_fit[:, i, j]
+            e_ij = float(np.mean(np.abs(ch_ij) ** 2))
+            curv_ij = float(np.max(np.abs(np.diff(ch_ij, n=2)))) if ch_ij.size >= 3 else 0.0
+            score_ij = e_ij + (4.0 * curv_ij * curv_ij if use_subspace_k8 else 0.0)
+            if e_ij > 1e-6 or (use_subspace_k8 and curv_ij > 1e-3):
+                pair_energies.append((score_ij, i, j))
     pair_energies.sort(reverse=True)
 
     # Check active channels directly on the unitary delay-peeled matrix S_peeled(f)
@@ -1337,14 +1345,29 @@ def check_intergrid_passivity(
     mimo_fit_rel: float | None = None
     mimo_w_hits: list[float] = []
     if unique_poles:
+        # For 17 <= N <= 128, project S_peeled onto deterministic top-k=8 SVD subspace
+        # S_sub = U_k^H S_peeled V_k (unitary => sigma_max(S_sub) <= sigma_max(S)).
+        if use_subspace_k8:
+            k_sub = min(8, n_ports)
+            s_stack_r = s_peeled_full.transpose(1, 0, 2).reshape(n_ports, -1)
+            u_all, _, _ = np.linalg.svd(s_stack_r, full_matrices=False)
+            u_k = u_all[:, :k_sub]
+            s_stack_c = s_peeled_full.reshape(-1, n_ports)
+            _, _, vh_all = np.linalg.svd(s_stack_c, full_matrices=False)
+            v_k = vh_all[:k_sub, :].conj().T
+            s_mimo_full = np.einsum("ai,fab,bj->fij", u_k.conj(), s_peeled_full, v_k)
+            n_mimo_ports = k_sub
+        else:
+            s_mimo_full = s_peeled_full
+            n_mimo_ports = n_ports
         p_arr = np.asarray(unique_poles, dtype=np.complex128)
         n_m = p_arr.size
         cauchy_m = 1.0 / (s_laplace[:, None] - p_arr[None, :])
         phi = np.hstack([cauchy_m, np.ones((s_laplace.size, 1), dtype=np.complex128)])
         # Check conditioning honestly before trusting the coupled fit.
         if float(np.linalg.cond(phi)) < 1e9:
-            # Fit MIMO state-space on the SAME delay-peeled unitary matrix s_peeled_full!
-            y_flat = s_peeled_full.reshape(s_laplace.size, n_ports * n_ports)
+            # Fit MIMO state-space on the SAME delay-peeled unitary matrix (or k=8 projection)!
+            y_flat = s_mimo_full.reshape(s_laplace.size, n_mimo_ports * n_mimo_ports)
             coef_m, _, _, _ = np.linalg.lstsq(phi, y_flat, rcond=None)
             pred_m = phi @ coef_m
             rel_m = float(np.linalg.norm(y_flat - pred_m)) / max(
@@ -1352,12 +1375,12 @@ def check_intergrid_passivity(
             )
             mimo_fit_rel = rel_m
             if rel_m <= min(fit_rel_tol, 0.015):
-                r_mats = coef_m[:n_m, :].reshape(n_m, n_ports, n_ports)
-                d_mat = coef_m[n_m, :].reshape(n_ports, n_ports)
+                r_mats = coef_m[:n_m, :].reshape(n_m, n_mimo_ports, n_mimo_ports)
+                d_mat = coef_m[n_m, :].reshape(n_mimo_ports, n_mimo_ports)
                 d_sv = float(np.max(np.linalg.svd(d_mat, compute_uv=False)))
                 if d_sv < gamma - 1e-6:
-                    # Build complex state-space realization (A, B, C, D) of size n_m * n_ports.
-                    eye_p = np.eye(n_ports, dtype=np.complex128)
+                    # Build complex state-space realization (A, B, C, D) of size n_m * n_mimo_ports.
+                    eye_p = np.eye(n_mimo_ports, dtype=np.complex128)
                     a_m = np.kron(np.diag(p_arr), eye_p)
                     b_m = np.vstack([eye_p for _ in range(n_m)])
                     c_m = np.hstack([r_mats[k] for k in range(n_m)])
@@ -1420,6 +1443,7 @@ def check_intergrid_passivity(
             ),
             details={
                 "method": "hamiltonian_aaa_rational",
+                "evidence_scope": evidence_scope,
                 "grid_max_sigma": round(worst_grid_sigma, 6),
                 "siso_violations": siso_violations,
                 "mimo_fit_rel_err": round(mimo_fit_rel, 6) if mimo_fit_rel is not None else None,
@@ -1461,6 +1485,7 @@ def check_intergrid_passivity(
             ),
             details={
                 "method": "hamiltonian_mimo_shared_pole",
+                "evidence_scope": evidence_scope,
                 "grid_max_sigma": round(worst_grid_sigma, 6),
                 "mimo_fit_rel_err": round(mimo_fit_rel, 6) if mimo_fit_rel is not None else None,
                 "hamiltonian_hits_count": len(mimo_w_hits),
@@ -1491,6 +1516,7 @@ def check_intergrid_passivity(
                 ),
                 details={
                     "method": "hamiltonian_constant_envelope",
+                    "evidence_scope": evidence_scope,
                     "grid_max_sigma": round(worst_grid_sigma, 6),
                     "flat_channels": flat_channels,
                     "poles_used": 0,
@@ -1507,6 +1533,7 @@ def check_intergrid_passivity(
             ),
             details={
                 "method": "hamiltonian_aaa_rational",
+                "evidence_scope": evidence_scope,
                 "grid_max_sigma": round(worst_grid_sigma, 6),
                 "poles_used": 0,
             },
@@ -1532,6 +1559,7 @@ def check_intergrid_passivity(
         ),
         details={
             "method": "hamiltonian_aaa_rational",
+            "evidence_scope": evidence_scope,
             "grid_max_sigma": round(worst_grid_sigma, 6),
             "mimo_fit_rel_err": round(mimo_fit_rel, 6) if mimo_fit_rel is not None else None,
             "hamiltonian_hits_count": len(mimo_w_hits),
