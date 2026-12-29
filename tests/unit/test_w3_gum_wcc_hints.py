@@ -209,7 +209,7 @@ def test_adaptive_feedback_export_from_undersampling_and_arbitration(tmp_path: P
     )
     mask_doc = json.loads(paths["contract_mask"].read_text(encoding="utf-8"))
     hints_doc = json.loads(paths["solver_hints"].read_text(encoding="utf-8"))
-    assert mask_doc["schema_version"] == "1.0"
+    assert mask_doc["schema_version"] == "1.1"
     assert len(mask_doc["refine_windows_hz"]) >= 1
     assert hints_doc["schema_version"] == "1.0"
     assert hints_doc["source"] == "rfauto-contract"

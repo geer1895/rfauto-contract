@@ -731,13 +731,16 @@ def compute_ndf_loop_stability(
     # Estimate RHP closed-loop poles (assuming open-loop stable internal stages: Z = N_cw).
     # Also detect negative CCW encirclements (which indicate open-loop RHP poles or inverted
     # loop sign convention rather than a harmless zero).
+    # NEVER round a fractional winding number on an open contour into a HARD_VIOLATION (RF-009).
     ccw_encirclements = 0
-    if not open_contour or (abs(cw_float - round(cw_float)) <= 0.35 and abs(cw_float) >= 0.8):
+    winding_abstained = False
+    if not open_contour:
         n_round = int(round(cw_float))
         rhp_poles_est = max(0, n_round)
         ccw_encirclements = max(0, -n_round)
     else:
         rhp_poles_est = 0
+        winding_abstained = True
 
     hard_violations: list[str] = []
     tier2_failures: list[str] = []
@@ -812,10 +815,161 @@ def compute_ndf_loop_stability(
         "ccw_encirclements_estimated": ccw_encirclements,
         "rhp_poles_estimated": rhp_poles_est,
         "open_contour": open_contour,
+        "winding_abstained": winding_abstained,
         "asymptote_high_dist": _finite_float(asymptote_high_dist, 6),
         "gain_margin_db": _finite_float(gain_margin_db, 4),
         "phase_margin_deg": _finite_float(phase_margin_deg, 4),
         "hard_violations": hard_violations,
         "tier2_failures": tier2_failures,
         "passivity_enforced_silently": False,
+    }
+
+
+def compute_load_mismatch_mobius_envelope(
+    s_matrix: npt.NDArray[np.complex128],
+    rho_load: float,
+    *,
+    freqs_hz: npt.NDArray[np.float64] | Sequence[float] | None = None,
+) -> dict[str, Any]:
+    """Exact 2-port Möbius worst-case |Gamma_in|_max = |C| + R over |Gamma_L| <= rho_load.
+
+    For each frequency point, Gamma_in(Gamma_L) = S11 + S12*S21*Gamma_L / (1 - S22*Gamma_L)
+    maps the closed disk |Gamma_L| <= rho onto a disk with center C and radius R provided
+    D = 1 - rho^2 |S22|^2 > 0. Points where D <= 0 are flagged unstable without faking bounds.
+    """
+    if isinstance(rho_load, bool) or not math.isfinite(float(rho_load)):
+        raise ValueError(f"rho_load must be finite in [0, 1), got {rho_load!r}")
+    rho = float(rho_load)
+    if rho < 0.0 or rho >= 1.0:
+        raise ValueError(f"rho_load must be in [0, 1), got {rho!r}")
+
+    s_arr = np.asarray(s_matrix, dtype=np.complex128)
+    if s_arr.ndim == 2 and s_arr.shape == (2, 2):
+        s_arr = s_arr[None, :, :]
+    if s_arr.ndim != 3 or s_arr.shape[1:] != (2, 2):
+        raise ValueError(f"Expected 2-port s_matrix shape (2, 2) or (F, 2, 2), got {s_arr.shape}")
+    if not np.all(np.isfinite(s_arr)):
+        raise ValueError("s_matrix contains non-finite values.")
+
+    n_f = int(s_arr.shape[0])
+    s11 = s_arr[:, 0, 0]
+    s12 = s_arr[:, 0, 1]
+    s21 = s_arr[:, 1, 0]
+    s22 = s_arr[:, 1, 1]
+    denom = 1.0 - (rho * rho) * (np.abs(s22) ** 2)
+    prod = s12 * s21
+    unstable_mask = denom <= 0.0
+
+    gamma_in_max: list[float | None] = []
+    s11_max_db: list[float | None] = []
+    centers: list[list[float] | None] = []
+    radii: list[float | None] = []
+    worst_gamma: float | None = None
+    worst_idx: int | None = None
+
+    for k in range(n_f):
+        if bool(unstable_mask[k]):
+            gamma_in_max.append(None)
+            s11_max_db.append(None)
+            centers.append(None)
+            radii.append(None)
+            continue
+        dk = float(denom[k])
+        ck = complex(s11[k] + (rho * rho * prod[k] * np.conj(s22[k])) / dk)
+        rk = float(rho * abs(prod[k]) / dk)
+        gmax = float(abs(ck) + rk)
+        gamma_in_max.append(gmax)
+        s11_max_db.append(float(20.0 * math.log10(max(gmax, 1e-30))))
+        centers.append([float(ck.real), float(ck.imag)])
+        radii.append(rk)
+        if worst_gamma is None or gmax > worst_gamma:
+            worst_gamma = gmax
+            worst_idx = k
+
+    any_unstable = bool(np.any(unstable_mask))
+    worst_freq_hz: float | None = None
+    if freqs_hz is not None and worst_idx is not None:
+        f_arr = np.asarray(freqs_hz, dtype=np.float64)
+        if f_arr.size == n_f:
+            worst_freq_hz = float(f_arr[worst_idx])
+
+    return {
+        "status": "OUT_OF_SCOPE" if any_unstable else "PASS",
+        "unstable": any_unstable,
+        "rho_load": rho,
+        "n_freqs": n_f,
+        "denominator_min": float(np.min(denom)),
+        "worst_gamma_in_max": None if any_unstable else worst_gamma,
+        "worst_s11_max_db": (
+            None
+            if (any_unstable or worst_gamma is None)
+            else float(20.0 * math.log10(max(worst_gamma, 1e-30)))
+        ),
+        "worst_freq_hz": worst_freq_hz,
+        "gamma_in_max": gamma_in_max,
+        "s11_max_db": s11_max_db,
+        "centers": centers,
+        "radii": radii,
+        "derived": True,
+    }
+
+
+def max_load_vswr_for_s11_limit(
+    s_matrix: npt.NDArray[np.complex128],
+    s11_limit_db: float,
+    *,
+    n_iter: int = 60,
+) -> dict[str, Any]:
+    """Invert the 2-port Möbius envelope to find the maximum allowable load VSWR."""
+    if isinstance(s11_limit_db, bool) or not math.isfinite(float(s11_limit_db)):
+        raise ValueError(f"s11_limit_db must be finite, got {s11_limit_db!r}")
+    gamma_lim = float(10.0 ** (float(s11_limit_db) / 20.0))
+
+    env0 = compute_load_mismatch_mobius_envelope(s_matrix, 0.0)
+    g0 = env0["worst_gamma_in_max"]
+    if env0["unstable"] or g0 is None or float(g0) > gamma_lim:
+        return {
+            "feasible": False,
+            "s11_limit_db": float(s11_limit_db),
+            "gamma_limit": gamma_lim,
+            "max_rho_load": 0.0,
+            "max_vswr_l": 1.0,
+            "nominal_worst_s11_db": env0["worst_s11_max_db"],
+            "derived": True,
+        }
+
+    # Check if even the boundary rho -> 1 stays within limit and stable.
+    s_arr = np.asarray(s_matrix, dtype=np.complex128)
+    if s_arr.ndim == 2:
+        s_arr = s_arr[None, :, :]
+    max_s22 = float(np.max(np.abs(s_arr[:, 1, 1])))
+    rho_hi = min(1.0 - 1e-9, (1.0 / max(max_s22, 1e-12)) * (1.0 - 1e-9))
+    rho_lo = 0.0
+    env_hi = compute_load_mismatch_mobius_envelope(s_arr, rho_hi)
+    if (
+        (not env_hi["unstable"])
+        and env_hi["worst_gamma_in_max"] is not None
+        and float(env_hi["worst_gamma_in_max"]) <= gamma_lim
+    ):
+        max_rho = rho_hi
+    else:
+        for _ in range(max(1, int(n_iter))):
+            mid = 0.5 * (rho_lo + rho_hi)
+            env_m = compute_load_mismatch_mobius_envelope(s_arr, mid)
+            gm = env_m["worst_gamma_in_max"]
+            if (not env_m["unstable"]) and gm is not None and float(gm) <= gamma_lim:
+                rho_lo = mid
+            else:
+                rho_hi = mid
+        max_rho = rho_lo
+
+    vswr_max = float((1.0 + max_rho) / max(1.0 - max_rho, 1e-15))
+    return {
+        "feasible": True,
+        "s11_limit_db": float(s11_limit_db),
+        "gamma_limit": gamma_lim,
+        "max_rho_load": round(max_rho, 8),
+        "max_vswr_l": round(vswr_max, 6),
+        "nominal_worst_s11_db": env0["worst_s11_max_db"],
+        "derived": True,
     }

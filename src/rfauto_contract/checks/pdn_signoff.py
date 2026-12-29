@@ -190,6 +190,7 @@ def evaluate_pdn_signoff(
         )
     use_shunt = cfg.mode == "shunt_thru_z21" or (cfg.mode == "auto" and net.n_ports >= 2)
     shunt_consistency_err: float | None = None
+    singular_mask = np.zeros(net.n_freqs, dtype=bool)
     if use_shunt and net.n_ports >= 2:
         s11 = s_eval[:, 0, 0]
         s21 = s_eval[:, 1, 0]
@@ -224,8 +225,9 @@ def evaluate_pdn_signoff(
                 },
             )
         den = 1.0 - s21
-        safe_den = np.where(np.abs(den) > 1e-12, den, 1e-12 + 0j)
-        z_complex = 0.5 * z0_val * (s21 / safe_den)
+        singular_mask = np.abs(den) <= 1e-12
+        safe_den = np.where(~singular_mask, den, 1.0 + 0j)
+        z_complex = np.where(~singular_mask, 0.5 * z0_val * (s21 / safe_den), np.inf + 0j)
         mode_used = "shunt_thru_z21"
     elif net.n_ports >= 2:
         # True open-circuit Z11 from Z = Z0 * (I + S) * (I - S)^(-1), NOT 50-Ohm terminated Zin.
@@ -234,21 +236,100 @@ def evaluate_pdn_signoff(
         i_plus_s = eye + s_eval
         z_mat = np.empty_like(s_eval)
         for k in range(net.n_freqs):
+            mat_k = i_minus_s[k]
             try:
-                z_mat[k] = z0_val * np.linalg.solve(i_minus_s[k], i_plus_s[k])
+                sv_k = np.linalg.svd(mat_k, compute_uv=False)
+                if float(sv_k[-1]) <= 1e-12 * max(float(sv_k[0]), 1.0):
+                    singular_mask[k] = True
+                    z_mat[k] = np.full((net.n_ports, net.n_ports), np.inf + 0j)
+                else:
+                    sol = z0_val * np.linalg.solve(mat_k, i_plus_s[k])
+                    if not np.isfinite(sol[0, 0]):
+                        singular_mask[k] = True
+                    z_mat[k] = sol
             except np.linalg.LinAlgError:
-                z_mat[k] = np.full((net.n_ports, net.n_ports), np.nan + 0j)
+                singular_mask[k] = True
+                z_mat[k] = np.full((net.n_ports, net.n_ports), np.inf + 0j)
         z_complex = z_mat[:, 0, 0]
         mode_used = "z11"
     else:
         s11 = s_eval[:, 0, 0]
         den = 1.0 - s11
-        safe_den = np.where(np.abs(den) > 1e-12, den, 1e-12 + 0j)
-        z_complex = z0_val * ((1.0 + s11) / safe_den)
+        singular_mask = np.abs(den) <= 1e-12
+        safe_den = np.where(~singular_mask, den, 1.0 + 0j)
+        z_complex = np.where(~singular_mask, z0_val * ((1.0 + s11) / safe_den), np.inf + 0j)
         mode_used = "z11"
 
     z_mag = np.abs(z_complex)
-    finite_mask = np.isfinite(z_tgt) & np.isfinite(z_mag)
+    finite_mask = np.isfinite(z_tgt) & np.isfinite(z_mag) & (~singular_mask)
+    singular_in_target = singular_mask & np.isfinite(z_tgt)
+    if bool(np.any(singular_in_target)):
+        sing_indices = [int(i) for i in np.flatnonzero(singular_in_target)]
+        s_idx = sing_indices[0]
+        s_freq_hz = float(net.freq_hz[s_idx])
+        s_tgt_ohm = float(z_tgt[s_idx])
+        anti_resonances_s: list[dict[str, Any]] = [
+            {
+                "freq_hz": round(float(net.freq_hz[i]), 2),
+                "z_peak_ohm": None,
+                "z_target_ohm": round(float(z_tgt[i]), 6),
+                "q_est": None,
+                "singular": True,
+                "exceeds_target": True,
+            }
+            for i in sing_indices
+        ]
+        remediation_s = (
+            f"Singular anti-resonance pole (|Z| -> inf, I - S singular) detected at "
+            f"{s_freq_hz / 1e6:.2f} MHz exceeding target {s_tgt_ohm:.4g} Ohm. "
+            "Add damping ESR or staggered decoupling capacitance to suppress the open-circuit pole."
+        )
+        payload_s: dict[str, Any] = {
+            "schema_version": "1.0",
+            "status": CheckStatus.FAIL.value,
+            "mode_used": mode_used,
+            "z0_ohm": round(z0_val, 4),
+            "shunt_consistency_err": (
+                round(shunt_consistency_err, 6) if shunt_consistency_err is not None else None
+            ),
+            "shunt_relation_ok": (
+                bool(shunt_consistency_err <= 0.15) if shunt_consistency_err is not None else None
+            ),
+            "z_target_base_ohm": round(base_target, 6) if base_target is not None else None,
+            "z_max_ohm": None,
+            "z_worst_ohm": None,
+            "z_target_at_worst_ohm": round(s_tgt_ohm, 6),
+            "margin_ohm": None,
+            "worst_freq_hz": round(s_freq_hz, 2),
+            "singular_pole_detected": True,
+            "singular_freqs_hz": [round(float(net.freq_hz[i]), 2) for i in sing_indices],
+            "anti_resonance_count": len(anti_resonances_s),
+            "anti_resonances_exceeded": len(anti_resonances_s),
+            "anti_resonances": anti_resonances_s,
+            "remediation_hint": remediation_s,
+            "derived": True,
+        }
+        json.dumps(payload_s, allow_nan=False)
+        return CheckResult(
+            rule_id="checks.pdn.signoff",
+            category="pdn",
+            tier=VerdictTier.SPEC_ASSERTION,
+            status=CheckStatus.FAIL,
+            measured=None,
+            limit=round(s_tgt_ohm, 6),
+            margin=None,
+            units="Ohm",
+            worst_freq_hz=s_freq_hz,
+            provenance=f"PDN {mode_used} impedance & anti-resonance singularity check (RF-008).",
+            message=(
+                f"PDN ({mode_used}) FAIL: singular anti-resonance pole "
+                f"(I - S singular, |Z| -> inf) at {s_freq_hz / 1e6:.2f} MHz "
+                f"exceeds target {s_tgt_ohm:.4g} Ohm."
+            ),
+            remediation_hint=remediation_s,
+            details=payload_s,
+        )
+
     if not np.any(finite_mask):
         return CheckResult(
             rule_id="checks.pdn.signoff",

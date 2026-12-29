@@ -570,7 +570,7 @@ def test_partial_mask_reciprocity_passivity_integrity_native_frame() -> None:
     r_pas = check_passivity(net, measured_mask=mask)
     assert r_pas.status == CheckStatus.PASS, r_pas.message
     assert r_pas.details["renorm_applied"] is False
-    assert r_pas.details["passivity_bound"] == "measured_subcolumn_subrow_norm_lower_bound"
+    assert r_pas.details["passivity_bound"] == "fully_measured_submatrix_svd_lower_bound"
 
     rep = diagnose_network(net, measured_mask=mask)
     by_id = {r.rule_id: r for r in rep.results}

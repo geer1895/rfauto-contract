@@ -627,6 +627,12 @@ class MimoCapacitySvdRule:
                     _parse_finite_float(x, "singular_value", non_negative=True)
                     for x in config["singular_values"]
                 ]
+                rank_cap = min(n_tx, n_rx)
+                if len(sv) > rank_cap:
+                    raise ValueError(
+                        f"len(singular_values)={len(sv)} exceeds min(n_tx, n_rx)={rank_cap} "
+                        f"for a {n_tx}x{n_rx} MIMO channel."
+                    )
                 cap_bps = compute_mimo_svd_capacity_bps(bw_hz, snr_db, sv, n_tx)
                 frob_sq = float(np.sum(np.square(sv)))
             else:

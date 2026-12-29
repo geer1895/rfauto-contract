@@ -17,7 +17,7 @@ from rfauto_contract.checks.arbitration import (
     arbitrate_solvers,
 )
 from rfauto_contract.checks.forensics import ForensicsCheck
-from rfauto_contract.checks.mask_assertions import evaluate_spec_rule
+from rfauto_contract.checks.mask_assertions import MaskAssertionsCheck, evaluate_spec_rule
 from rfauto_contract.checks.metrics import create_default_metric_registry
 from rfauto_contract.checks.registry import CheckRegistry, create_default_check_registry
 from rfauto_contract.core.enums import CheckStatus, ComparisonOp, VerdictTier
@@ -28,7 +28,7 @@ from rfauto_contract.core.models import (
     NetworkData,
 )
 from rfauto_contract.core.ports import infer_port_alignment, permute_network
-from rfauto_contract.core.renorm import renormalize_network
+from rfauto_contract.core.renorm import needs_renormalization, renormalize_network
 from rfauto_contract.io.contract_loader import (
     LoadedContract,
     compute_contract_sha256,
@@ -38,11 +38,118 @@ from rfauto_contract.io.contract_loader import (
 from rfauto_contract.io.touchstone import TouchstoneLoadError, load_touchstone
 
 
+def _compute_credibility_states(
+    spec: ContractSpec,
+    results: list[CheckResult],
+    *,
+    has_hard: bool,
+    has_fail: bool,
+    forensics_clean: bool,
+    bounds_only: bool = False,
+    nominal_present: bool = True,
+) -> dict[str, Any]:
+    """Compute §65.1 seven-state credibility dictionary (missing evidence != zero violation)."""
+    execution_success = not any(r.status == CheckStatus.ERROR for r in results)
+    numerically_converged: bool | None = None
+    blocking_reasons: list[str] = []
+
+    evidence_complete = True
+    if bounds_only:
+        if spec.specs:
+            evidence_complete = False
+            blocking_reasons.append("bounds_only_preflight")
+    else:
+        if spec.specs and not nominal_present:
+            evidence_complete = False
+            blocking_reasons.append("missing_nominal_artifact")
+        for r in results:
+            if r.category == "spec" and r.status == CheckStatus.OUT_OF_SCOPE:
+                evidence_complete = False
+                ev_code = str((r.details or {}).get("evidence_missing") or "out_of_scope")
+                blocking_reasons.append(f"spec:{r.rule_id}:{ev_code}")
+            elif (
+                r.category == "spec"
+                and r.status == CheckStatus.FAIL
+                and r.details.get("evidence_missing")
+            ):
+                evidence_complete = False
+                blocking_reasons.append(f"spec:{r.rule_id}:{r.details['evidence_missing']}")
+            elif r.rule_id == "checks.forensics.passivity" and r.details.get(
+                "partial_necessary_condition_only"
+            ):
+                evidence_complete = False
+                blocking_reasons.append("partial_measured_mask:passivity_necessary_only")
+            elif r.rule_id == "checks.pdn.signoff" and r.details.get("singular_pole_detected"):
+                blocking_reasons.append("pdn:singular_anti_resonance_pole")
+
+    if bounds_only:
+        physics_verified = False
+        if has_hard:
+            blocking_reasons.append("hard_violation_in_bounds")
+    else:
+        passivity_oos = any(
+            r.rule_id == "checks.forensics.passivity"
+            and r.status == CheckStatus.OUT_OF_SCOPE
+            and spec.device.passive
+            for r in results
+        )
+        physics_verified = bool(forensics_clean and not has_hard and not passivity_oos)
+        if not forensics_clean:
+            blocking_reasons.append("forensics_not_clean")
+        if has_hard:
+            blocking_reasons.append("hard_violation")
+        if passivity_oos:
+            blocking_reasons.append("passivity_out_of_scope")
+
+    spec_results = [r for r in results if r.category == "spec"]
+    if spec.specs:
+        spec_satisfied = bool(
+            evidence_complete
+            and spec_results
+            and all(r.status == CheckStatus.PASS for r in spec_results)
+        )
+    else:
+        spec_satisfied = bool(evidence_complete and not has_fail and not has_hard)
+    if (
+        not spec_satisfied
+        and spec.specs
+        and not any("spec:" in b for b in blocking_reasons)
+        and any(r.status == CheckStatus.FAIL for r in spec_results)
+    ):
+        blocking_reasons.append("spec_failed")
+
+    eligible_for_ranking = bool(
+        execution_success
+        and evidence_complete
+        and (numerically_converged is not False)
+        and physics_verified
+    )
+    signoff_eligible = bool(
+        eligible_for_ranking
+        and spec_satisfied
+        and not has_fail
+        and not has_hard
+    )
+    return {
+        "schema_version": "1.0",
+        "execution_success": execution_success,
+        "numerically_converged": numerically_converged,
+        "evidence_complete": evidence_complete,
+        "physics_verified": physics_verified,
+        "spec_satisfied": spec_satisfied,
+        "eligible_for_ranking": eligible_for_ranking,
+        "signoff_eligible": signoff_eligible,
+        "blocking_reasons": blocking_reasons,
+    }
+
+
 def _summarize_report(
     spec: ContractSpec,
     results: list[CheckResult],
     *,
     contract_sha256: str | None = None,
+    bounds_only: bool = False,
+    nominal_present: bool = True,
 ) -> ContractReport:
     from rfauto_contract.benchmark.scoring import compute_rlvr_reward
 
@@ -52,6 +159,10 @@ def _summarize_report(
     )
     has_fail = any(r.status in (CheckStatus.FAIL, CheckStatus.ERROR) for r in results)
     has_warn = any(r.status == CheckStatus.WARN for r in results)
+    spec_oos = (not bounds_only) and any(
+        r.category == "spec" and r.status == CheckStatus.OUT_OF_SCOPE for r in results
+    )
+    missing_nom_for_specs = (not bounds_only) and bool(spec.specs) and (not nominal_present)
 
     if has_hard:
         overall = CheckStatus.FAIL
@@ -59,6 +170,9 @@ def _summarize_report(
     elif has_fail:
         overall = CheckStatus.FAIL
         exit_code = 1
+    elif spec_oos or missing_nom_for_specs:
+        overall = CheckStatus.OUT_OF_SCOPE
+        exit_code = 0
     elif has_warn:
         overall = CheckStatus.WARN
         exit_code = 0
@@ -79,6 +193,15 @@ def _summarize_report(
         for r in results
         if r.category == "forensics"
     )
+    cred_states = _compute_credibility_states(
+        spec,
+        results,
+        has_hard=has_hard,
+        has_fail=has_fail,
+        forensics_clean=forensics_clean,
+        bounds_only=bounds_only,
+        nominal_present=nominal_present,
+    )
 
     draft = ContractReport(
         schema_version=spec.schema_version,
@@ -92,6 +215,7 @@ def _summarize_report(
         corner_yield=corner_yield,
         forensics_clean=forensics_clean,
         results=results,
+        metadata={"credibility_states": cred_states},
     )
     reward = compute_rlvr_reward(draft)
     return draft.model_copy(update={"rlvr_reward": reward})
@@ -472,9 +596,10 @@ class ContractRunner:
         """Run contract verification on already-loaded NetworkData objects."""
         anchor = (base_dir if base_dir is not None else Path.cwd()).resolve()
         results: list[CheckResult] = self.bound_registry.evaluate_all(spec, anchor)
+        nom_present = nominal is not None
         if not bounds_only:
             for check in self.check_registry.list_rules():
-                if isinstance(check, ForensicsCheck):
+                if isinstance(check, (ForensicsCheck, MaskAssertionsCheck)):
                     results.extend(
                         check.evaluate(
                             spec,
@@ -488,11 +613,37 @@ class ContractRunner:
                     results.extend(
                         check.evaluate(spec, nominal, secondary=secondary, corners=corners)
                     )
-        report = _summarize_report(spec, results, contract_sha256=contract_sha256)
+        report = _summarize_report(
+            spec,
+            results,
+            contract_sha256=contract_sha256,
+            bounds_only=bounds_only,
+            nominal_present=nom_present,
+        )
         if spec.uncertainty is not None and not bounds_only:
             u_raw = spec.uncertainty
             if any(k in u_raw for k in ("u_mag", "u_phase_deg", "cov_ri")) and nominal is not None:
                 from rfauto_contract.checks.uncertainty import propagate_sparam_uncertainty_margin
+
+                # C5 (RF-006): Propagate GUM uncertainty on the SAME renormalized network
+                # (z_ref_ohm = 50 Ohm) used by MaskAssertionsCheck.
+                is_partial_mask = False
+                if measured_mask is not None:
+                    m_arr = np.asarray(measured_mask, dtype=bool)
+                    if m_arr.shape == (nominal.n_ports, nominal.n_ports):
+                        is_partial_mask = not bool(np.all(m_arr))
+                eff_gum_net = nominal
+                gum_renorm_applied = False
+                if (
+                    not is_partial_mask
+                    and nominal.is_finite
+                    and needs_renormalization(nominal.z0_matrix(), 50.0)
+                ):
+                    try:
+                        eff_gum_net = renormalize_network(nominal, z_ref=50.0)
+                        gum_renorm_applied = True
+                    except (ValueError, np.linalg.LinAlgError):
+                        eff_gum_net = nominal
 
                 spec_res_u = [
                     r
@@ -511,9 +662,9 @@ class ContractRunner:
                     ):
                         continue
                     f_idx = int(
-                        np.argmin(np.abs(nominal.freq_hz - float(sr_item.worst_freq_hz or 0.0)))
+                        np.argmin(np.abs(eff_gum_net.freq_hz - float(sr_item.worst_freq_hz or 0.0)))
                     )
-                    s_val = complex(nominal.s[f_idx, sr_cfg.port_out - 1, sr_cfg.port_in - 1])
+                    s_val = complex(eff_gum_net.s[f_idx, sr_cfg.port_out - 1, sr_cfg.port_in - 1])
                     gum_out = propagate_sparam_uncertainty_margin(
                         s_val,
                         float(sr_item.limit or 0.0),
@@ -541,17 +692,28 @@ class ContractRunner:
                             limit=float(gum_out["limit"]),
                             margin=float(gum_out["margin"]),
                             units=str(gum_out["units"]),
-                            worst_freq_hz=float(nominal.freq_hz[f_idx]),
+                            worst_freq_hz=float(eff_gum_net.freq_hz[f_idx]),
                             provenance="GUM JCGM 100:2008 VNA S-parameter propagation",
                             message=(
                                 f"VNA GUM [{cls_name}]: {sr_item.rule_id} "
                                 f"y={gum_out['measured']:.4g} ± {gum_out['u_expanded']:.4g} "
                                 f"{gum_out['units']} (margin={gum_out['margin']:+.4g})."
                             ),
-                            details={**gum_out, "gum_classification": cls_name},
+                            details={
+                                **gum_out,
+                                "gum_classification": cls_name,
+                                "renorm_applied": gum_renorm_applied,
+                                "renorm_z_ref_ohm": 50.0,
+                            },
                         )
                     )
-                report = _summarize_report(spec, results, contract_sha256=contract_sha256)
+                report = _summarize_report(
+                    spec,
+                    results,
+                    contract_sha256=contract_sha256,
+                    bounds_only=bounds_only,
+                    nominal_present=nom_present,
+                )
             else:
                 from rfauto_contract.checks.uncertainty import (
                     UncertaintyBudget,
@@ -570,7 +732,13 @@ class ContractRunner:
                             message=f"Invalid uncertainty budget: {exc}",
                         )
                     )
-                    report = _summarize_report(spec, results, contract_sha256=contract_sha256)
+                    report = _summarize_report(
+                        spec,
+                        results,
+                        contract_sha256=contract_sha256,
+                        bounds_only=bounds_only,
+                        nominal_present=nom_present,
+                    )
                 else:
                     spec_res = [
                         r for r in results if r.category == "spec" and r.measured is not None
@@ -593,7 +761,13 @@ class ContractRunner:
                                 units=worst_r.units,
                             )
                         )
-                        report = _summarize_report(spec, results, contract_sha256=contract_sha256)
+                        report = _summarize_report(
+                            spec,
+                            results,
+                            contract_sha256=contract_sha256,
+                            bounds_only=bounds_only,
+                            nominal_present=nom_present,
+                        )
         if spec.si_pi is not None and not bounds_only and nominal is not None:
             from rfauto_contract.checks.si_pi_channel import (
                 SiPiChannelSpec,
@@ -614,7 +788,13 @@ class ContractRunner:
                 )
             else:
                 results.append(evaluate_si_pi_channel(nominal, si_spec))
-            report = _summarize_report(spec, results, contract_sha256=contract_sha256)
+            report = _summarize_report(
+                spec,
+                results,
+                contract_sha256=contract_sha256,
+                bounds_only=bounds_only,
+                nominal_present=nom_present,
+            )
         if spec.pdn is not None and not bounds_only and nominal is not None:
             from rfauto_contract.checks.pdn_signoff import (
                 PdnSignoffSpec,
@@ -635,7 +815,13 @@ class ContractRunner:
                 )
             else:
                 results.append(evaluate_pdn_signoff(nominal, pdn_spec))
-            report = _summarize_report(spec, results, contract_sha256=contract_sha256)
+            report = _summarize_report(
+                spec,
+                results,
+                contract_sha256=contract_sha256,
+                bounds_only=bounds_only,
+                nominal_present=nom_present,
+            )
         from rfauto_contract.services.root_cause import summarize_root_causes
 
         report.metadata["root_causes"] = summarize_root_causes(report)

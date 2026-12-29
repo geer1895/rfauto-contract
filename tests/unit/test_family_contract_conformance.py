@@ -143,8 +143,9 @@ def test_neutral_mask_corner_manifest_and_prior_bootstrap(tmp_path: Path) -> Non
 
     mask_path = export_contract_mask(out_yaml, tmp_path / "contract_mask.json")
     mask = json.loads(mask_path.read_text(encoding="utf-8"))
-    assert mask["schema_version"] == "1.0"
+    assert mask["schema_version"] == "1.1"
     assert mask["source"] == "rfauto-contract"
+    assert mask["reference_impedance_ohm"] == 50.0
     assert mask["fsi_window_hz"] is None
     assert len(mask["bands"]) == 2
     assert set(mask["bands"][0].keys()) == {
@@ -155,7 +156,13 @@ def test_neutral_mask_corner_manifest_and_prior_bootstrap(tmp_path: Path) -> Non
         "port_out",
         "port_in",
         "op",
+        "limit",
+        "unit",
         "limit_db",
+        "reference_impedance_ohm",
+        "aggregation",
+        "required",
+        "evidence_kind",
         "weight",
     }
 

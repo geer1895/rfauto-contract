@@ -143,8 +143,8 @@ def test_w21_fullstack_ci_templates_wasm_and_invariants() -> None:
     # 3. Version & catalog invariants
     assert __version__ == "1.9.1"
     cat = RuleCatalogService().summary()
-    assert cat["bounds_count"] == 40
-    assert cat["core_rf_count"] == 30
+    assert cat["bounds_count"] == 41
+    assert cat["core_rf_count"] == 31
     assert cat["rf_system_count"] == 10
     assert cat["metrics_count"] == 29
     assert cat["pareto_count"] == 27

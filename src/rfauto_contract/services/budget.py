@@ -32,6 +32,12 @@ from rfauto_contract.bounds.analytical_bounds import (
     compute_sfdr_db,
     compute_shannon_capacity_bps,
 )
+from rfauto_contract.bounds.stability_circles import (
+    compute_load_mismatch_mobius_envelope as compute_load_mismatch_mobius_envelope,
+)
+from rfauto_contract.bounds.stability_circles import (
+    max_load_vswr_for_s11_limit as max_load_vswr_for_s11_limit,
+)
 from rfauto_contract.core.enums import CheckStatus, DeviceTopology, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec
 from rfauto_contract.core.renorm import renormalize_network

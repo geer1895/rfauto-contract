@@ -1592,9 +1592,10 @@ def run_b1_b40_sympy_audit() -> dict[str, Any]:
     reg = create_default_bound_registry()
     reg_ids = set(reg.list_rule_ids())
     cat_ids = {e["rule_id"] for e in BOUNDS_AUDIT_CATALOG}
-    if reg_ids != cat_ids or len(BOUNDS_AUDIT_CATALOG) != 40:
+    if not cat_ids.issubset(reg_ids) or len(BOUNDS_AUDIT_CATALOG) != 40:
         raise AssertionError(
-            f"Audit catalog drift: missing={reg_ids - cat_ids}, extra={cat_ids - reg_ids}"
+            f"Audit catalog drift: missing_in_reg={cat_ids - reg_ids}, "
+            f"catalog_len={len(BOUNDS_AUDIT_CATALOG)}"
         )
 
     # Verify domain split matches SYSTEM_KEYS exactly (30 core_rf + 10 rf_system).

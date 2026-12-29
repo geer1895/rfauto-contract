@@ -60,7 +60,7 @@ def test_glossary_and_rule_labels_cover_all_28_bounds() -> None:
             assert entry[field].strip()
 
     bounds = RuleCatalogService().list_bounds()
-    assert len(bounds) == 40
+    assert len(bounds) == 41
     short_keys = {b["short_key"] for b in bounds}
     assert set(RULE_LABELS.keys()) == short_keys
     for key in short_keys:
@@ -87,7 +87,7 @@ def test_family_themes_strictly_two_canonical_styles() -> None:
 
 def test_all_40_bounds_presets_evaluate_live_without_accidental_oos() -> None:
     bounds = RuleCatalogService().list_bounds()
-    assert len(bounds) == 40
+    assert len(bounds) == 41
     for b in bounds:
         key = b["short_key"]
         code, _, body = handle_api_request(

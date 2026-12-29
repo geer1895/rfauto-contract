@@ -366,4 +366,26 @@ BOUND_PRESETS: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
             "tol_db": 1.5,
         },
     ),
+    "multiport_power_feasibility": (
+        {"passive": True, "reciprocal": True, "num_ports": 3},
+        {
+            "tol": 1e-4,
+            "lower_bounds": [
+                {
+                    "id": "s21",
+                    "port_out": 2,
+                    "port_in": 1,
+                    "limit_db": -3.2,
+                    "band": [2.0e9, 3.0e9],
+                },
+                {
+                    "id": "s31",
+                    "port_out": 3,
+                    "port_in": 1,
+                    "limit_db": -3.2,
+                    "band": [2.0e9, 3.0e9],
+                },
+            ],
+        },
+    ),
 }

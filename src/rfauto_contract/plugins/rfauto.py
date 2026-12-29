@@ -165,14 +165,23 @@ class RfAutoContractHook:
                     return {"event": ev, "ok": True, "skipped": True, "reason": "no_sparam"}
                 origin = str(payload.get("artifact_origin") or "em_simulation")
                 rep = diagnose_network(net, origin=origin, measured_mask=mask)
+            cred = rep.metadata.get("credibility_states") or {}
+            ev_complete = cred.get("evidence_complete", True)
+            passed_post = bool(
+                rep.exit_code == 0
+                and rep.forensics_clean
+                and rep.overall_status != CheckStatus.OUT_OF_SCOPE
+                and ev_complete is not False
+            )
             return {
                 "event": ev,
-                "ok": rep.exit_code == 0 and rep.forensics_clean,
-                "passed": bool(rep.exit_code == 0 and rep.forensics_clean),
+                "ok": passed_post,
+                "passed": passed_post,
                 "verdict": rep.overall_status.value,
                 "exit_code": rep.exit_code,
                 "overall_status": rep.overall_status.value,
                 "forensics_clean": rep.forensics_clean,
+                "credibility_states": cred,
                 "worst_spec_margin": rep.worst_spec_margin,
                 "rlvr_reward": (
                     rep.rlvr_reward.model_dump(mode="json")

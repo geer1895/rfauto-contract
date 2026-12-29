@@ -171,8 +171,8 @@ def test_w9_batch_process_pool_matches_serial(tmp_path: Path) -> None:
 def test_w9_ui_polish_version_and_hygiene() -> None:
     assert __version__ == "1.9.1"
     cat = RuleCatalogService().summary()
-    assert cat["bounds_count"] == 40
-    assert cat["core_rf_count"] == 30
+    assert cat["bounds_count"] == 41
+    assert cat["core_rf_count"] == 31
     assert cat["rf_system_count"] == 10
     assert cat["metrics_count"] == 29
 

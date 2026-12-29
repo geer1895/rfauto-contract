@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import numpy as np
 from scipy import linalg as scipy_linalg
@@ -582,6 +583,65 @@ def check_passivity(
     )
 
 
+def _maximal_measured_blocks(
+    m: np.ndarray, *, max_blocks: int = 128
+) -> list[tuple[list[int], list[int]]]:
+    """Enumerate all fully-measured input cols, output rows, and maximal bicliques.
+
+    Uses formal-concept closure over row support masks (no zero-padding of unmeasured
+    entries). Caps generated concepts at ``max_blocks`` to avoid exponential blowup
+    on pathological random partial masks while always including all 1-col / 1-row blocks.
+    """
+    n = int(m.shape[0])
+    blocks: list[tuple[list[int], list[int]]] = []
+    seen: set[tuple[tuple[int, ...], tuple[int, ...]]] = set()
+
+    def _add(rows: list[int], cols: list[int]) -> None:
+        if not rows or not cols:
+            return
+        key = (tuple(rows), tuple(cols))
+        if key not in seen:
+            seen.add(key)
+            blocks.append((rows, cols))
+
+    row_masks: list[int] = []
+    for i in range(n):
+        rm = 0
+        for j in range(n):
+            if bool(m[i, j]):
+                rm |= 1 << j
+        row_masks.append(rm)
+
+    # Always include every non-empty single input column and single output row.
+    for j in range(n):
+        rows_j = [i for i in range(n) if bool(m[i, j])]
+        _add(rows_j, [j])
+    for i in range(n):
+        cols_i = [j for j in range(n) if bool(m[i, j])]
+        _add([i], cols_i)
+
+    # Formal concept closure: start from unique non-empty row bitmasks and close by intersection.
+    col_sets: set[int] = {rm for rm in row_masks if rm != 0}
+    frontier = list(col_sets)
+    while frontier and len(col_sets) < max_blocks:
+        cur = frontier.pop()
+        for rm in row_masks:
+            if rm == 0:
+                continue
+            inter = cur & rm
+            if inter != 0 and inter not in col_sets:
+                col_sets.add(inter)
+                frontier.append(inter)
+                if len(col_sets) >= max_blocks:
+                    break
+
+    for c_mask in sorted(col_sets, key=lambda x: x.bit_count(), reverse=True):
+        cols = [j for j in range(n) if (c_mask >> j) & 1]
+        rows = [i for i in range(n) if (row_masks[i] & c_mask) == c_mask]
+        _add(rows, cols)
+    return blocks
+
+
 def _check_passivity_partial_mask(
     net: NetworkData,
     m: np.ndarray,
@@ -590,7 +650,7 @@ def _check_passivity_partial_mask(
     artifact_origin: str,
     z_ref_ohm: float,
 ) -> CheckResult:
-    """Necessary-condition passivity on measured entries only (no renormalization)."""
+    """Necessary-condition passivity on fully-measured submatrices (no renormalization)."""
     rule_id = "checks.forensics.passivity"
     base_details: dict[str, object] = {
         "measured_mask_applied": True,
@@ -600,8 +660,10 @@ def _check_passivity_partial_mask(
             "partial measured_mask: power-wave renormalization would mix zero-filled "
             "unmeasured entries into measured ones"
         ),
-        "passivity_bound": "measured_subcolumn_subrow_norm_lower_bound",
+        "passivity_bound": "fully_measured_submatrix_svd_lower_bound",
         "renorm_z_ref_ohm": z_ref_ohm,
+        "partial_necessary_condition_only": True,
+        "full_passivity_proven": False,
     }
     finite = bool(
         np.all(np.isfinite(net.freq_hz))
@@ -636,16 +698,68 @@ def _check_passivity_partial_mask(
             details=base_details,
         )
     eff_tol = _DEFAULT_PASSIVITY_TOL.get(artifact_origin, 1e-3) if tol is None else tol
-    p2 = np.where(m[np.newaxis, :, :], np.abs(net.s) ** 2, 0.0)
-    col_norm = np.sqrt(np.sum(p2, axis=1))  # (F, N): measured part of each column
-    row_norm = np.sqrt(np.sum(p2, axis=2))  # (F, N): measured part of each row
-    sigma_lb = np.maximum(np.max(col_norm, axis=1), np.max(row_norm, axis=1))
-    worst_idx = int(np.argmax(sigma_lb))
-    worst_sigma = float(sigma_lb[worst_idx])
+
+    blocks = _maximal_measured_blocks(m)
+    worst_sigma = -1.0
+    worst_idx = 0
+    worst_rows: list[int] = []
+    worst_cols: list[int] = []
+    worst_vh0: np.ndarray | None = None
+
+    for rows, cols in blocks:
+        sub_s = net.s[:, rows, :][:, :, cols]  # (F, |rows|, |cols|) — zero unmeasured entries!
+        if len(rows) == 1 or len(cols) == 1:
+            norms = np.sqrt(np.sum(np.abs(sub_s) ** 2, axis=(1, 2)))
+            fi = int(np.argmax(norms))
+            sig = float(norms[fi])
+            if sig > worst_sigma:
+                worst_sigma = sig
+                worst_idx = fi
+                worst_rows = rows
+                worst_cols = cols
+                # Right singular vector along cols
+                row_vec = sub_s[fi, 0, :] if len(rows) == 1 else np.array([1.0 + 0.0j])
+                nrm = float(np.linalg.norm(row_vec))
+                worst_vh0 = (
+                    (row_vec.conj() / nrm)
+                    if (len(rows) == 1 and nrm > 0.0)
+                    else np.array([1.0 + 0.0j])
+                )
+        else:
+            sv = np.linalg.svd(sub_s, compute_uv=False)
+            sig_per_f = sv[:, 0]
+            fi = int(np.argmax(sig_per_f))
+            sig = float(sig_per_f[fi])
+            if sig > worst_sigma:
+                worst_sigma = sig
+                worst_idx = fi
+                worst_rows = rows
+                worst_cols = cols
+                _, _, vh = np.linalg.svd(sub_s[fi], full_matrices=False)
+                worst_vh0 = vh[0, :]
+
     worst_freq = float(net.freq_hz[worst_idx])
     limit = 1.0 + eff_tol
     margin = limit - worst_sigma
     passed = margin >= 0.0
+
+    # Construct coherent incident-wave witness on the winning submatrix.
+    v_inc = worst_vh0.conj() if worst_vh0 is not None else np.array([1.0 + 0.0j])
+    incident_wave: dict[str, list[float]] = {
+        "amplitudes": [round(float(abs(z)), 6) for z in v_inc],
+        "phases_deg": [round(float(math.degrees(math.atan2(z.imag, z.real))), 4) for z in v_inc],
+    }
+    details_out: dict[str, object] = {
+        **base_details,
+        "evidence": "fully_measured_submatrix",
+        "excited_ports": [c + 1 for c in worst_cols],
+        "observed_ports": [r + 1 for r in worst_rows],
+        "sigma_lower_bound": round(worst_sigma, 6),
+        "minimum_power_gain": round(worst_sigma * worst_sigma, 6),
+        "incident_wave": incident_wave,
+        "subblocks_checked": len(blocks),
+    }
+
     return CheckResult(
         rule_id=rule_id,
         category="forensics",
@@ -664,23 +778,28 @@ def _check_passivity_partial_mask(
         ],
         provenance=(
             "Conservation of energy: ||S(jw)||_2 <= 1 in any power-wave reference with "
-            "Re(z0) > 0; any sub-column/sub-row 2-norm lower-bounds ||S||_2."
+            "Re(z0) > 0; every fully-measured submatrix S_{I,J} satisfies "
+            "sigma_max(S_{I,J}) <= ||S||_2."
         ),
         message=(
-            f"Passivity necessary-condition check on measured entries ({artifact_origin}): "
-            f"max sub-column/sub-row norm = {worst_sigma:.6f} at {worst_freq/1e9:.4g} GHz "
-            f"(limit <= {limit:.6f}; unmeasured entries excluded, so PASS is necessary-only)."
+            f"Passivity necessary-condition check on fully-measured submatrix ({artifact_origin}): "
+            f"max sigma_lb = {worst_sigma:.6f} at {worst_freq/1e9:.4g} GHz "
+            f"(ports {details_out['excited_ports']} -> {details_out['observed_ports']}, "
+            f"limit <= {limit:.6f}; partial_necessary_condition_only=True, "
+            "full_passivity_proven=False)."
         ),
         remediation_hint=(
             None
             if passed
             else (
-                f"Measured entries alone already carry artificial gain (>= {worst_sigma:.5f}) "
-                f"at {worst_freq/1e9:.4g} GHz. Check calibration/port setup. Do NOT silently "
+                f"Coherent excitation on fully-measured ports {details_out['excited_ports']} -> "
+                f"{details_out['observed_ports']} yields artificial power gain "
+                f"sigma_lb={worst_sigma:.5f} (gain={worst_sigma*worst_sigma:.4f}) at "
+                f"{worst_freq/1e9:.4g} GHz. Check calibration/port setup. Do NOT silently "
                 "enforce passivity to hide bugs."
             )
         ),
-        details=base_details,
+        details=details_out,
     )
 
 
@@ -910,6 +1029,89 @@ def _hamiltonian_imag_freqs(
     return w_hits
 
 
+def _refine_interval_peak(
+    eval_fn: Any,
+    w_a: float,
+    w_b: float,
+    *,
+    n_sub: int = 17,
+    n_gs: int = 18,
+) -> tuple[float, float]:
+    """Find maximum of scalar eval_fn(w) on (w_a, w_b) via midpoint/sub-grid + golden-section."""
+    if w_b <= w_a:
+        return w_a, float(eval_fn(w_a))
+    # Always include exact midpoint plus a dense interior sub-grid.
+    grid = np.linspace(w_a, w_b, max(3, int(n_sub)))
+    best_i = 0
+    best_v = -1.0
+    vals = [float(eval_fn(float(w))) for w in grid]
+    for idx, v in enumerate(vals):
+        if v > best_v:
+            best_v = v
+            best_i = idx
+    # Local golden-section maximization around the best sub-grid point.
+    lo = float(grid[max(0, best_i - 1)])
+    hi = float(grid[min(len(grid) - 1, best_i + 1)])
+    inv_phi = (math.sqrt(5.0) - 1.0) * 0.5
+    c = hi - inv_phi * (hi - lo)
+    d = lo + inv_phi * (hi - lo)
+    fc = float(eval_fn(c))
+    fd = float(eval_fn(d))
+    for _ in range(max(0, int(n_gs))):
+        if fc < fd:
+            lo = c
+            c = d
+            fc = fd
+            d = lo + inv_phi * (hi - lo)
+            fd = float(eval_fn(d))
+        else:
+            hi = d
+            d = c
+            fd = fc
+            c = hi - inv_phi * (hi - lo)
+            fc = float(eval_fn(c))
+    w_opt = 0.5 * (lo + hi)
+    v_opt = float(eval_fn(w_opt))
+    if v_opt >= best_v:
+        return w_opt, v_opt
+    return float(grid[best_i]), best_v
+
+
+def _collect_inter_crossing_probes(
+    eval_fn: Any,
+    w_hits: list[float],
+    pole_imags: list[float],
+) -> tuple[float | None, float]:
+    """Probe Hamiltonian crossings, every interior inter-crossing interval, and LHP poles."""
+    peak_w: float | None = None
+    peak_val = 0.0
+
+    def _consider(w_cand: float, val: float) -> None:
+        nonlocal peak_w, peak_val
+        if 0.005 < w_cand < 0.995 and math.isfinite(val) and val > peak_val:
+            peak_val = val
+            peak_w = float(w_cand)
+
+    hits_in = sorted({float(w) for w in w_hits if 0.0 < w < 1.0})
+    for wh in hits_in:
+        _consider(wh, float(eval_fn(wh)))
+
+    # Key RF-007 fix: between every consecutive Hamiltonian crossing (w_k, w_{k+1}),
+    # probe midpoint (w_k + w_{k+1}) / 2 + sub-grid + golden-section peak refinement.
+    for idx in range(len(hits_in) - 1):
+        wa, wb = hits_in[idx], hits_in[idx + 1]
+        if wb - wa > 1e-9:
+            _consider(0.5 * (wa + wb), float(eval_fn(0.5 * (wa + wb))))
+            wp, vp = _refine_interval_peak(eval_fn, wa, wb)
+            _consider(wp, vp)
+
+    # Probe LHP pole imaginary parts in case eigenvalue tolerance clipped a sharp spike.
+    for pim in pole_imags:
+        if 0.005 < pim < 0.995:
+            _consider(pim, float(eval_fn(pim)))
+    return peak_w, peak_val
+
+
 def check_intergrid_passivity(
     net: NetworkData,
     *,
@@ -1093,24 +1295,19 @@ def check_intergrid_passivity(
                 c_siso = res_ch.reshape(1, n_p)
                 d_siso = np.array([[d_ch]], dtype=np.complex128)
                 w_hits = _hamiltonian_imag_freqs(a_siso, b_siso, c_siso, d_siso, gamma)
-                # Confirm actual peak strictly inside interior (0, 1).
-                peak_w = None
-                peak_mag = 0.0
-                for wh in w_hits:
-                    if 0.005 < wh < 0.995:
-                        val_c = complex(d_ch + np.sum(res_ch / (1j * wh - np.asarray(lhp_ch))))
-                        mag = float(abs(val_c))
-                        if mag > peak_mag:
-                            peak_mag = mag
-                            peak_w = wh
-                # Also probe midpoints near sharp LHP poles in case eigenvalue sat just above tol.
-                for p in lhp_ch:
-                    if 0.005 < p.imag < 0.995:
-                        val_c = complex(d_ch + np.sum(res_ch / (1j * p.imag - np.asarray(lhp_ch))))
-                        mag = float(abs(val_c))
-                        if mag > peak_mag:
-                            peak_mag = mag
-                            peak_w = float(p.imag)
+                p_arr_ch = np.asarray(lhp_ch, dtype=np.complex128)
+
+                def _eval_siso(
+                    w_val: float,
+                    _d: complex = complex(d_ch),
+                    _r: np.ndarray = res_ch,
+                    _p: np.ndarray = p_arr_ch,
+                ) -> float:
+                    return float(abs(complex(_d + np.sum(_r / (1j * w_val - _p)))))
+
+                peak_w, peak_mag = _collect_inter_crossing_probes(
+                    _eval_siso, w_hits, [float(p.imag) for p in lhp_ch]
+                )
                 if peak_w is not None and peak_mag > gamma + max(2e-3, 1.5 * ls_rel):
                     f_viol = f_lo + peak_w * f_span
                     # Reject false positives sitting on a grid point if discrete grid passed.
@@ -1167,19 +1364,26 @@ def check_intergrid_passivity(
                     mimo_w_hits = [
                         w
                         for w in _hamiltonian_imag_freqs(a_m, b_m, c_m, d_mat, gamma)
-                        if 0.005 < w < 0.995
+                        if 0.0 < w < 1.0
                     ]
-                    probe_ws = list(mimo_w_hits) + [
-                        float(p.imag) for p in unique_poles if 0.005 < p.imag < 0.995
-                    ]
-                    for w_cand in probe_ws:
-                        g_val = d_mat + np.sum(
-                            r_mats / (1j * w_cand - p_arr)[:, None, None], axis=0
+
+                    def _eval_mimo(
+                        w_val: float,
+                        _dm: np.ndarray = d_mat,
+                        _rm: np.ndarray = r_mats,
+                        _pa: np.ndarray = p_arr,
+                    ) -> float:
+                        g_val = _dm + np.sum(
+                            _rm / (1j * w_val - _pa)[:, None, None], axis=0
                         )
-                        sig = float(np.max(np.linalg.svd(g_val, compute_uv=False)))
-                        if sig > mimo_peak_sigma:
-                            mimo_peak_sigma = sig
-                            mimo_peak_freq = float(f_lo + w_cand * f_span)
+                        return float(np.max(np.linalg.svd(g_val, compute_uv=False)))
+
+                    m_peak_w, m_peak_sig = _collect_inter_crossing_probes(
+                        _eval_mimo, mimo_w_hits, [float(p.imag) for p in unique_poles]
+                    )
+                    if m_peak_w is not None and m_peak_sig > mimo_peak_sigma:
+                        mimo_peak_sigma = m_peak_sig
+                        mimo_peak_freq = float(f_lo + m_peak_w * f_span)
 
     if siso_violations:
         siso_violations.sort(key=lambda d: float(d["sigma_lower_bound"]), reverse=True)

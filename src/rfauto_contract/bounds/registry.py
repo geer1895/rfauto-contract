@@ -1,4 +1,4 @@
-"""Lazy entry-point-backed registry and dispatcher for all 40 RF-Bounds rules."""
+"""Lazy entry-point-backed registry and dispatcher for all 41 RF-Bounds rules."""
 
 from __future__ import annotations
 
@@ -256,6 +256,12 @@ _BUILTIN_RULE_SPECS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
         "P1dbIip3CubicRule",
         ("p1db_iip3", "cubic_ip3"),
     ),
+    (
+        "bounds.multiport_power_feasibility",
+        "rfauto_contract.bounds.power_feasibility",
+        "MultiportPowerFeasibilityRule",
+        ("multiport_power", "power_feasibility"),
+    ),
 )
 
 _BUILTIN_PACK_EP_NAMES: frozenset[str] = frozenset({"passive", "active", "antenna", "system"})
@@ -486,11 +492,30 @@ class BoundRegistry:
                         message=f"Invalid bound parameters: {exc}",
                     )
                 )
+
+        # Auto-run Gold-1 passive power-conservation pre-flight when spec.specs has rules
+        # unless the caller already configured or explicitly disabled it in spec.bounds.
+        pf_id = "bounds.multiport_power_feasibility"
+        already_handled = any(
+            k in spec.bounds
+            for k in (
+                pf_id,
+                "multiport_power_feasibility",
+                "multiport_power",
+                "power_feasibility",
+            )
+        )
+        if not already_handled and spec.device.passive and spec.specs:
+            pf_rule = self.get(pf_id)
+            if pf_rule is not None:
+                pf_res = pf_rule.evaluate(spec, {}, base_dir)
+                if pf_res.status != CheckStatus.OUT_OF_SCOPE:
+                    results.append(pf_res)
         return results
 
 
 def create_default_bound_registry(*, load_entry_points: bool = True) -> BoundRegistry:
-    """Create a lazy BoundRegistry with all 40 built-in RF-Bounds rules (+ entry_points)."""
+    """Create a lazy BoundRegistry with all 41 built-in RF-Bounds rules (+ entry_points)."""
     registry = BoundRegistry()
     for rule_id, module_name, class_name, aliases in _BUILTIN_RULE_SPECS:
         registry.register_lazy(

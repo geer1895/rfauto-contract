@@ -23,7 +23,7 @@ import yaml
 from rfauto_contract.core.enums import DeviceTopology
 from rfauto_contract.core.models import ContractSpec
 from rfauto_contract.core.text_io import decode_text_bytes, read_text_auto
-from rfauto_contract.core.units import parse_db, parse_frequency_hz
+from rfauto_contract.core.units import parse_angle_deg, parse_db, parse_frequency_hz
 from rfauto_contract.io.contract_loader import load_contract
 
 RFPACK_SCHEMA_VERSION = "1.0"
@@ -296,44 +296,88 @@ def load_rfpack(zip_path: str | Path) -> dict[str, Any]:
     }
 
 
+def _spec_rule_to_mask_band(
+    rule: Any, *, reference_impedance_ohm: float = 50.0
+) -> dict[str, Any]:
+    """Serialize a SpecRuleConfig into contract_mask.json v1.1 band format (§65.2).
+
+    Strictly never stuffs non-dB values (e.g. linear ``s_mag=0.1``) into ``limit_db``.
+    """
+    f_min_hz, f_max_hz = rule.band_hz
+    metric = str(rule.metric).strip()
+    m_low = metric.lower()
+    raw_lim = rule.limit
+    if isinstance(raw_lim, bool):
+        raise ValueError(f"Spec rule {rule.id!r}: boolean limit {raw_lim!r} is forbidden.")
+
+    if m_low in ("s_db", "return_loss_db", "insertion_loss_db") or m_low.endswith("_db"):
+        unit = "dB"
+        limit_val = float(parse_db(raw_lim))
+        limit_db: float | None = limit_val
+    elif m_low in ("s_mag", "vswr"):
+        unit = "linear"
+        limit_val = float(raw_lim)
+        limit_db = None
+    elif m_low in ("s_phase_deg", "phase_deg", "phase_balance_deg") or m_low.endswith("_deg"):
+        unit = "deg"
+        limit_val = float(parse_angle_deg(raw_lim))
+        limit_db = None
+    elif m_low.endswith("_ohm"):
+        unit = "Ohm"
+        limit_val = float(raw_lim)
+        limit_db = None
+    elif m_low.endswith("_ns"):
+        unit = "ns"
+        limit_val = float(raw_lim)
+        limit_db = None
+    else:
+        unit = "linear"
+        limit_val = float(raw_lim)
+        limit_db = None
+
+    op_val = str(rule.op.value)
+    aggregation = "min" if op_val in (">=", ">") else "max"
+
+    return {
+        "id": str(rule.id),
+        "f_min_hz": float(f_min_hz),
+        "f_max_hz": float(f_max_hz),
+        "metric": metric,
+        "port_out": rule.port_out,
+        "port_in": rule.port_in,
+        "op": op_val,
+        "limit": limit_val,
+        "unit": unit,
+        "limit_db": limit_db,
+        "reference_impedance_ohm": float(reference_impedance_ohm),
+        "aggregation": aggregation,
+        "required": True,
+        "evidence_kind": "directly_solved",
+        "weight": 1.0,
+    }
+
+
 def export_contract_mask(
     spec_or_path: ContractSpec | str | Path,
     out_path: str | Path,
+    *,
+    reference_impedance_ohm: float = 50.0,
 ) -> Path:
-    """Export declarative spec masks as neutral ``contract_mask.json`` (schema 1.0)."""
+    """Export declarative spec masks as neutral ``contract_mask.json`` (schema 1.1, §65.2)."""
     spec = (
         spec_or_path
         if isinstance(spec_or_path, ContractSpec)
         else load_contract(spec_or_path).spec
     )
-    bands: list[dict[str, Any]] = []
-    for rule in spec.specs:
-        f_min_hz, f_max_hz = rule.band_hz
-        limit_db: float | None
-        try:
-            limit_db = float(parse_db(rule.limit))
-        except ValueError:
-            try:
-                limit_db = float(rule.limit)
-            except (TypeError, ValueError):
-                limit_db = None
-        bands.append(
-            {
-                "id": rule.id,
-                "f_min_hz": float(f_min_hz),
-                "f_max_hz": float(f_max_hz),
-                "metric": rule.metric,
-                "port_out": rule.port_out,
-                "port_in": rule.port_in,
-                "op": rule.op.value,
-                "limit_db": limit_db,
-                "weight": 1.0,
-            }
-        )
+    bands = [
+        _spec_rule_to_mask_band(rule, reference_impedance_ohm=reference_impedance_ohm)
+        for rule in spec.specs
+    ]
 
     doc: dict[str, Any] = {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "source": "rfauto-contract",
+        "reference_impedance_ohm": float(reference_impedance_ohm),
         "bands": bands,
         "fsi_window_hz": None,
     }
@@ -581,26 +625,7 @@ def build_adaptive_feedback(
     unique_anchors = sorted(set(anchors))
 
     if isinstance(base_spec_or_mask, ContractSpec):
-        base_bands: list[dict[str, Any]] = []
-        for rule in base_spec_or_mask.specs:
-            f_min_hz, f_max_hz = rule.band_hz
-            try:
-                limit_db: float | None = float(parse_db(rule.limit))
-            except ValueError:
-                limit_db = None
-            base_bands.append(
-                {
-                    "id": rule.id,
-                    "f_min_hz": float(f_min_hz),
-                    "f_max_hz": float(f_max_hz),
-                    "metric": rule.metric,
-                    "port_out": rule.port_out,
-                    "port_in": rule.port_in,
-                    "op": rule.op.value,
-                    "limit_db": limit_db,
-                    "weight": 1.0,
-                }
-            )
+        base_bands = [_spec_rule_to_mask_band(rule) for rule in base_spec_or_mask.specs]
         fsi_window = None
     elif isinstance(base_spec_or_mask, Mapping):
         base_bands = list(base_spec_or_mask.get("bands") or [])
@@ -610,8 +635,9 @@ def build_adaptive_feedback(
         fsi_window = None
 
     contract_mask: dict[str, Any] = {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "source": "rfauto-contract",
+        "reference_impedance_ohm": 50.0,
         "bands": base_bands,
         "refine_windows_hz": refine_windows,
         "fsi_window_hz": fsi_window,

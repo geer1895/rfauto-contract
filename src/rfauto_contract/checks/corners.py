@@ -24,6 +24,89 @@ def clopper_pearson_lower_95(passed: int, total: int, alpha: float = 0.05) -> fl
     return float(beta_dist.ppf(alpha, passed, total - passed + 1))
 
 
+def plan_yield_budget(target_yield: float, alpha: float = 0.05) -> dict[str, Any]:
+    """Return the minimum zero-failure sample count required to certify target_yield."""
+    if isinstance(target_yield, bool) or not math.isfinite(float(target_yield)):
+        raise ValueError(f"target_yield must be finite in (0, 1), got {target_yield!r}")
+    if isinstance(alpha, bool) or not math.isfinite(float(alpha)):
+        raise ValueError(f"alpha must be finite in (0, 1), got {alpha!r}")
+    y = float(target_yield)
+    a = float(alpha)
+    if not (0.0 < y < 1.0):
+        raise ValueError(f"target_yield must satisfy 0 < target_yield < 1, got {y!r}")
+    if not (0.0 < a < 1.0):
+        raise ValueError(f"alpha must satisfy 0 < alpha < 1, got {a!r}")
+    n_min = int(math.ceil(math.log(a) / math.log(y)))
+    return {
+        "target_yield": y,
+        "alpha": a,
+        "n_min_zero_fail": n_min,
+        "lcb_at_n_min": round(clopper_pearson_lower_95(n_min, n_min, alpha=a), 8),
+    }
+
+
+def evaluate_yield_early_stop(
+    n_total_budget: int,
+    n_completed: int,
+    n_failed: int,
+    *,
+    target_yield: float = 0.99,
+    alpha: float = 0.05,
+) -> dict[str, Any]:
+    """Exact Clopper-Pearson fixed-budget early-stop test (RF-018 / Gold-3).
+
+    Checks whether the best achievable one-sided ``(1 - alpha)`` lower confidence
+    bound — assuming every remaining sample passes — already falls below ``target_yield``.
+    """
+    for label, val in (
+        ("n_total_budget", n_total_budget),
+        ("n_completed", n_completed),
+        ("n_failed", n_failed),
+    ):
+        if isinstance(val, bool) or not isinstance(val, int):
+            raise ValueError(f"{label} must be a non-bool integer, got {val!r}")
+    if n_total_budget < 1:
+        raise ValueError(f"n_total_budget must be >= 1, got {n_total_budget!r}")
+    if n_completed < 0 or n_completed > n_total_budget:
+        raise ValueError(
+            f"n_completed ({n_completed}) must satisfy 0 <= n_completed <= "
+            f"n_total_budget ({n_total_budget})."
+        )
+    if n_failed < 0 or n_failed > n_completed:
+        raise ValueError(
+            f"n_failed ({n_failed}) must satisfy 0 <= n_failed <= n_completed ({n_completed})."
+        )
+    plan = plan_yield_budget(target_yield=target_yield, alpha=alpha)
+    n_min = int(plan["n_min_zero_fail"])
+    best_possible_passed = n_total_budget - n_failed
+    best_possible_lcb = clopper_pearson_lower_95(
+        best_possible_passed, n_total_budget, alpha=float(alpha)
+    )
+    should_stop = bool(best_possible_lcb < float(target_yield))
+    if should_stop:
+        reason = (
+            f"Even if all {n_total_budget - n_completed} remaining sample(s) pass, "
+            f"Clopper-Pearson LCB={best_possible_lcb:.6f} < target_yield={target_yield:.6f}."
+        )
+    else:
+        reason = (
+            f"Target yield {target_yield:.6f} remains achievable: "
+            f"best_possible_lcb={best_possible_lcb:.6f} >= target_yield."
+        )
+    return {
+        "should_stop": should_stop,
+        "best_possible_lcb": best_possible_lcb,
+        "achievable_max_lcb": best_possible_lcb,
+        "n_min_zero_fail": n_min,
+        "n_total_budget": n_total_budget,
+        "n_completed": n_completed,
+        "n_failed": n_failed,
+        "target_yield": float(target_yield),
+        "alpha": float(alpha),
+        "reason": reason,
+    }
+
+
 def evaluate_corners(
     spec: ContractSpec,
     corners: list[NetworkData],

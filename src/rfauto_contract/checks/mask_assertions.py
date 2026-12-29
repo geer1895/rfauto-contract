@@ -96,19 +96,75 @@ def evaluate_spec_rule(
     *,
     differential_pairs: list[tuple[int, int]] | None = None,
     z_ref_ohm: float = 50.0,
+    measured_mask: npt.NDArray[np.bool_] | None = None,
+    min_band_coverage: float = 0.90,
 ) -> CheckResult:
     """Evaluate a single declarative spec rule against NetworkData.
 
     Networks with port reference impedances deviating from ``z_ref_ohm`` (default
     50 Ohm) are renormalized with the same Kurokawa/Frickey power-wave helper used
-    by ``forensics.py`` and ``arbitration.py``.
+    by ``forensics.py`` and ``arbitration.py``. When ``measured_mask`` is partial,
+    unmeasured required entries abstain as ``OUT_OF_SCOPE`` and renormalization is
+    skipped so zero-filled placeholders never contaminate measured ports.
     """
+    is_partial_mask = False
+    if measured_mask is not None:
+        m_arr = np.asarray(measured_mask, dtype=bool)
+        if m_arr.shape != (net.n_ports, net.n_ports):
+            return CheckResult(
+                rule_id=rule.id,
+                category="spec",
+                tier=VerdictTier.SPEC_ASSERTION,
+                status=CheckStatus.OUT_OF_SCOPE,
+                message=(
+                    f"Abstained: measured_mask shape {m_arr.shape} does not match "
+                    f"({net.n_ports}, {net.n_ports})."
+                ),
+                details={"evidence_missing": "invalid_measured_mask"},
+            )
+        is_partial_mask = not bool(np.all(m_arr))
+        missing_pairs: list[str] = []
+        if (
+            rule.port_out is not None
+            and rule.port_in is not None
+            and not bool(m_arr[rule.port_out - 1, rule.port_in - 1])
+        ):
+            missing_pairs.append(f"S{rule.port_out}{rule.port_in}")
+        if (
+            rule.port_out_2 is not None
+            and rule.port_in is not None
+            and not bool(m_arr[rule.port_out_2 - 1, rule.port_in - 1])
+        ):
+            missing_pairs.append(f"S{rule.port_out_2}{rule.port_in}")
+        if missing_pairs:
+            return CheckResult(
+                rule_id=rule.id,
+                category="spec",
+                tier=VerdictTier.SPEC_ASSERTION,
+                status=CheckStatus.OUT_OF_SCOPE,
+                message=(
+                    f"Abstained: required port pair(s) {', '.join(missing_pairs)} are unmeasured "
+                    "per measured_mask (missing evidence != pass)."
+                ),
+                remediation_hint=(
+                    f"Simulate or measure {', '.join(missing_pairs)} before signing off "
+                    f"rule '{rule.id}'."
+                ),
+                details={
+                    "evidence_missing": "unmeasured_port_pair",
+                    "missing_pairs": missing_pairs,
+                    "measured_mask_applied": True,
+                },
+            )
+
     eff_net = net
     renorm_details: dict[str, object] = {
         "renorm_applied": False,
         "renorm_z_ref_ohm": float(z_ref_ohm),
     }
-    if net.is_finite and needs_renormalization(net.z0_matrix(), z_ref_ohm):
+    if is_partial_mask:
+        renorm_details["renorm_skipped_reason"] = "partial_measured_mask"
+    elif net.is_finite and needs_renormalization(net.z0_matrix(), z_ref_ohm):
         try:
             eff_net = renormalize_network(net, z_ref=z_ref_ohm)
         except (ValueError, np.linalg.LinAlgError) as exc:
@@ -141,8 +197,59 @@ def evaluate_spec_rule(
                 f"[{f_low/1e9:.4g}, {f_high/1e9:.4g}] GHz."
             ),
             remediation_hint="Expand the Touchstone sweep to cover the contract band.",
-            details=renorm_details,
+            details={
+                **renorm_details,
+                "evidence_missing": "no_band_samples",
+                "coverage_ratio": 0.0,
+            },
         )
+
+    sub_f_cov = eff_net.freq_hz[mask]
+    band_span = float(f_high - f_low)
+    if band_span > 0.0:
+        f_cov_lo = float(np.min(sub_f_cov))
+        f_cov_hi = float(np.max(sub_f_cov))
+        covered_span = (f_cov_hi - f_cov_lo) if sub_f_cov.size >= 2 else 0.0
+        coverage_ratio = covered_span / band_span
+        renorm_details["coverage_ratio"] = round(coverage_ratio, 6)
+        renorm_details["min_band_coverage"] = float(min_band_coverage)
+        # Allow discrete sweeps that bracket both band edges within one local grid step
+        # (e.g. 20 MHz-step sweep spanning 3.0-4.0 GHz checked on [3.45, 3.55] GHz).
+        freq_all = eff_net.freq_hz
+        idx_all = np.flatnonzero(mask)
+        i_first = int(idx_all[0])
+        i_last = int(idx_all[-1])
+        left_ok = (f_cov_lo <= f_low + 1e-9) or (
+            i_first > 0
+            and (f_cov_lo - f_low)
+            <= float(f_cov_lo - freq_all[i_first - 1]) * (1.0 + 1e-9)
+        )
+        right_ok = (f_cov_hi >= f_high - 1e-9) or (
+            i_last < freq_all.size - 1
+            and (f_high - f_cov_hi) <= float(freq_all[i_last + 1] - f_cov_hi) * (1.0 + 1e-9)
+        )
+        endpoints_covered = bool(left_ok and right_ok)
+        renorm_details["endpoints_covered"] = endpoints_covered
+        if not endpoints_covered and (
+            sub_f_cov.size < 2 or coverage_ratio < float(min_band_coverage)
+        ):
+            return CheckResult(
+                rule_id=rule.id,
+                category="spec",
+                tier=VerdictTier.SPEC_ASSERTION,
+                status=CheckStatus.OUT_OF_SCOPE,
+                message=(
+                    f"Abstained: inadequate band coverage {coverage_ratio * 100.0:.2f}% "
+                    f"(< {min_band_coverage * 100.0:.1f}%) for "
+                    f"[{f_low/1e9:.4g}, {f_high/1e9:.4g}] GHz "
+                    f"(samples cover [{f_cov_lo/1e9:.4g}, {f_cov_hi/1e9:.4g}] GHz)."
+                ),
+                remediation_hint=(
+                    f"Extend the frequency sweep to cover at least "
+                    f"{min_band_coverage * 100.0:.0f}% of [{f_low/1e9:.4g}, {f_high/1e9:.4g}] GHz."
+                ),
+                details={**renorm_details, "evidence_missing": "insufficient_band_coverage"},
+            )
 
     try:
         values, limit, units = _evaluate_metric(
@@ -222,17 +329,44 @@ class MaskAssertionsCheck:
         secondary: NetworkData | None = None,
         corners: list[NetworkData] | None = None,
         z_ref_ohm: float = 50.0,
+        measured_mask: npt.NDArray[np.bool_] | None = None,
     ) -> list[CheckResult]:
         _ = (secondary, corners)
-        if nominal is None or not spec.specs:
+        if not spec.specs:
             return []
+        if nominal is None:
+            return [
+                CheckResult(
+                    rule_id=rule.id,
+                    category="spec",
+                    tier=VerdictTier.SPEC_ASSERTION,
+                    status=CheckStatus.OUT_OF_SCOPE,
+                    message=(
+                        f"Abstained: no nominal S-parameter artifact provided for required "
+                        f"spec '{rule.id}' (missing evidence != pass)."
+                    ),
+                    remediation_hint="Provide a nominal Touchstone/NetworkData artifact.",
+                    details={"evidence_missing": "missing_nominal"},
+                )
+                for rule in spec.specs
+            ]
+        # Skip contract-wide renormalization when measured_mask is partial so zero-filled
+        # unmeasured entries never contaminate measured entries.
+        is_partial_mask = False
+        if measured_mask is not None:
+            m_arr = np.asarray(measured_mask, dtype=bool)
+            if m_arr.shape == (nominal.n_ports, nominal.n_ports):
+                is_partial_mask = not bool(np.all(m_arr))
+
         # Renormalize ONCE across the entire contract instead of once per spec rule.
         eff_net = nominal
         renorm_note: dict[str, object] = {
             "renorm_applied": False,
             "renorm_z_ref_ohm": float(z_ref_ohm),
         }
-        if nominal.is_finite and needs_renormalization(nominal.z0_matrix(), z_ref_ohm):
+        if is_partial_mask:
+            renorm_note["renorm_skipped_reason"] = "partial_measured_mask"
+        elif nominal.is_finite and needs_renormalization(nominal.z0_matrix(), z_ref_ohm):
             try:
                 eff_net = renormalize_network(nominal, z_ref=z_ref_ohm)
                 renorm_note = {
@@ -262,6 +396,7 @@ class MaskAssertionsCheck:
                 rule,
                 differential_pairs=spec.device.differential_pairs,
                 z_ref_ohm=z_ref_ohm,
+                measured_mask=measured_mask,
             )
             if renorm_note["renorm_applied"] and not res.details.get("renorm_applied"):
                 merged = dict(res.details)

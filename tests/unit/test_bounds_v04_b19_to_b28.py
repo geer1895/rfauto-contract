@@ -57,7 +57,7 @@ def test_sympy_coax_optimal_ratio_and_radar_scaling() -> None:
 
 def test_b19_to_b28_numeric_identities_and_corpus(tmp_path: Path) -> None:
     reg = create_default_bound_registry()
-    assert len(reg.list_rule_ids()) == 40
+    assert len(reg.list_rule_ids()) == 41
 
     # B19: zero imbalance => inf CMRR; imbalance lowers CMRR cleanly.
     assert math.isinf(compute_balun_cmrr_db(0.0, 0.0))

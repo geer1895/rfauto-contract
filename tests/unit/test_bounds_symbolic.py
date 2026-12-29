@@ -238,8 +238,8 @@ def test_all_40_rule_presets_and_27_pareto_curves() -> None:
     from rfauto_contract.services.catalog import RuleCatalogService, compute_pareto_curve
 
     summary = RuleCatalogService().summary()
-    assert summary["bounds_count"] == 40
-    assert summary["core_rf_count"] == 30
+    assert summary["bounds_count"] == 41
+    assert summary["core_rf_count"] == 31
     assert summary["rf_system_count"] == 10
     assert summary["metrics_count"] == 29
 

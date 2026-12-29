@@ -166,6 +166,10 @@ RULE_LABELS: dict[str, dict[str, str]] = {
         "zh": "三次非线性 IIP3–IP1dB 关系",
         "en": "Cubic IIP3–IP1dB (9.636 dB)",
     },
+    "multiport_power_feasibility": {
+        "zh": "多端口无源功率守恒可行性（Gold-1）",
+        "en": "Multi-Port Passive Power Feasibility",
+    },
 }
 
 RULE_FORMS: dict[str, list[dict[str, Any]]] = {
@@ -598,5 +602,9 @@ RULE_FORMS: dict[str, list[dict[str, Any]]] = {
             "zh": "要求无条件稳定",
             "en": "Require Unconditional",
         },
+    ],
+    "multiport_power_feasibility": [
+        {"key": "tol", "type": "number", "zh": "功率容差", "en": "Power Tolerance"},
+        {"key": "lower_bounds", "type": "text", "zh": "下界规格列表", "en": "Lower Bounds List"},
     ],
 }

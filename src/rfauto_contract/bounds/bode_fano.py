@@ -19,7 +19,7 @@ from rfauto_contract.core.units import (
 _CANONICAL_LOADS = frozenset({"parallel_rc", "series_rl", "series_rc", "parallel_rl"})
 
 
-def compute_bode_fano_min_gamma(
+def _bode_fano_exponent(
     load_type: str,
     *,
     r_ohm: float,
@@ -28,7 +28,7 @@ def compute_bode_fano_min_gamma(
     c_f: float | None = None,
     l_h: float | None = None,
 ) -> float:
-    """Return the minimum achievable in-band maximum reflection coefficient |Gamma_m|."""
+    """Compute the exact Bode-Fano ln(|Gamma_m|) exponent (negative float)."""
     if load_type not in _CANONICAL_LOADS:
         raise ValueError(f"Unsupported canonical load type: {load_type!r}")
     if r_ohm <= 0.0 or not math.isfinite(r_ohm):
@@ -45,21 +45,101 @@ def compute_bode_fano_min_gamma(
     if load_type == "parallel_rc":
         if c_f is None or c_f <= 0.0 or not math.isfinite(c_f):
             raise ValueError("parallel_rc requires positive finite capacitance c_f.")
-        exponent = -math.pi / (delta_w * r_ohm * c_f)
-    elif load_type == "series_rl":
+        return -math.pi / (delta_w * r_ohm * c_f)
+    if load_type == "series_rl":
         if l_h is None or l_h <= 0.0 or not math.isfinite(l_h):
             raise ValueError("series_rl requires positive finite inductance l_h.")
-        exponent = -(math.pi * r_ohm) / (delta_w * l_h)
-    elif load_type == "series_rc":
+        return -(math.pi * r_ohm) / (delta_w * l_h)
+    if load_type == "series_rc":
         if c_f is None or c_f <= 0.0 or not math.isfinite(c_f):
             raise ValueError("series_rc requires positive finite capacitance c_f.")
-        exponent = -(math.pi * r_ohm * c_f) / (1.0 / w_low - 1.0 / w_high)
-    else:  # parallel_rl
-        if l_h is None or l_h <= 0.0 or not math.isfinite(l_h):
-            raise ValueError("parallel_rl requires positive finite inductance l_h.")
-        exponent = -(math.pi * l_h / r_ohm) / (1.0 / w_low - 1.0 / w_high)
+        return -(math.pi * r_ohm * c_f) / (1.0 / w_low - 1.0 / w_high)
+    # parallel_rl
+    if l_h is None or l_h <= 0.0 or not math.isfinite(l_h):
+        raise ValueError("parallel_rl requires positive finite inductance l_h.")
+    return -(math.pi * l_h / r_ohm) / (1.0 / w_low - 1.0 / w_high)
 
-    return float(math.exp(exponent))
+
+def compute_bode_fano_min_gamma(
+    load_type: str,
+    *,
+    r_ohm: float,
+    f_low_hz: float,
+    f_high_hz: float,
+    c_f: float | None = None,
+    l_h: float | None = None,
+) -> float:
+    """Return the minimum achievable in-band maximum reflection coefficient |Gamma_m|."""
+    exponent = _bode_fano_exponent(
+        load_type, r_ohm=r_ohm, f_low_hz=f_low_hz, f_high_hz=f_high_hz, c_f=c_f, l_h=l_h
+    )
+    return float(math.exp(max(exponent, -745.0)))
+
+
+def _bode_fano_integral_pair(
+    load_type: str,
+    *,
+    r_ohm: float,
+    bands_db: list[tuple[float, float, float]],
+    c_f: float | None = None,
+    l_h: float | None = None,
+) -> tuple[float, float]:
+    """Return (required_integral, theoretical_limit) over disjoint S11 sub-bands.
+
+    Overlapping rules are merged by taking the strictest (lowest) dB limit per slice.
+    """
+    if load_type == "parallel_rc":
+        assert c_f is not None
+        limit_val = math.pi / (r_ohm * c_f)
+        inv_omega = False
+    elif load_type == "series_rl":
+        assert l_h is not None
+        limit_val = (math.pi * r_ohm) / l_h
+        inv_omega = False
+    elif load_type == "series_rc":
+        assert c_f is not None
+        limit_val = math.pi * r_ohm * c_f
+        inv_omega = True
+    else:  # parallel_rl
+        assert l_h is not None
+        limit_val = (math.pi * l_h) / r_ohm
+        inv_omega = True
+
+    pts = sorted({f for fl, fh, _ in bands_db for f in (fl, fh)})
+    req_total = 0.0
+    for i in range(len(pts) - 1):
+        a, b = pts[i], pts[i + 1]
+        if b <= a:
+            continue
+        covering = [lim for fl, fh, lim in bands_db if fl <= a and b <= fh]
+        if not covering:
+            continue
+        strictest_db = min(covering)
+        ln_inv_gamma = max(0.0, -strictest_db * math.log(10.0) / 20.0)
+        w_a = 2.0 * math.pi * a
+        w_b = 2.0 * math.pi * b
+        span = (1.0 / w_a - 1.0 / w_b) if inv_omega else (w_b - w_a)
+        req_total += span * ln_inv_gamma
+    return req_total, limit_val
+
+
+def _collect_s11_bands_db(spec: ContractSpec) -> list[tuple[float, float, float]]:
+    out: list[tuple[float, float, float]] = []
+    for rule in spec.specs:
+        if (
+            rule.metric == "s_db"
+            and rule.port_in == 1
+            and rule.port_out == 1
+            and rule.op in (ComparisonOp.LE, ComparisonOp.LT)
+        ):
+            try:
+                f_lo, f_hi = rule.band_hz
+                lim = parse_db(rule.limit)
+            except ValueError:
+                continue
+            if f_lo > 0.0 and f_hi > f_lo and math.isfinite(lim):
+                out.append((float(f_lo), float(f_hi), float(lim)))
+    return out
 
 
 def _resolve_target_s11_db(spec: ContractSpec, config: dict[str, Any]) -> float | None:
@@ -210,7 +290,56 @@ class BodeFanoCanonicalRule:
         target_db = _resolve_target_s11_db(spec, config)
         assert target_db is not None
 
-        gamma_min = compute_bode_fano_min_gamma(
+        # Multi-band exact integral sum when target_s11_db is inferred from >= 2 S11 specs.
+        s11_bands = _collect_s11_bands_db(spec)
+        if config.get("target_s11_db") is None and len(s11_bands) >= 2:
+            req_int, lim_int = _bode_fano_integral_pair(
+                load_type, r_ohm=r_ohm, bands_db=s11_bands, c_f=c_f, l_h=l_h
+            )
+            passed = req_int <= lim_int * (1.0 + 1e-12)
+            # Express equivalent worst-band ceiling in dB using the requested [f_low, f_high] span.
+            exp_main = _bode_fano_exponent(
+                load_type, r_ohm=r_ohm, f_low_hz=f_low, f_high_hz=f_high, c_f=c_f, l_h=l_h
+            )
+            rl_best_db = exp_main * (20.0 / math.log(10.0))
+            gamma_min = float(math.exp(max(exp_main, -745.0)))
+            ratio = req_int / max(lim_int, 1e-30)
+            margin_rel = 1.0 - ratio
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.PASS if passed else CheckStatus.FAIL,
+                measured=req_int,
+                limit=lim_int,
+                margin=margin_rel,
+                units="integral_ratio",
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=(
+                    f"Bode-Fano ({load_type}, {len(s11_bands)} bands): "
+                    f"sum integral={req_int:.4e} vs ceiling {lim_int:.4e} "
+                    f"(ratio={ratio:.4f})."
+                ),
+                remediation_hint=(
+                    None
+                    if passed
+                    else (
+                        "Combined multi-band S11 integral exceeds the lossless Bode-Fano ceiling "
+                        f"by {(ratio - 1.0) * 100.0:.1f}%. Narrow band(s) or relax return loss."
+                    )
+                ),
+                details={
+                    "gamma_min": gamma_min,
+                    "load_type": load_type,
+                    "multi_band_count": len(s11_bands),
+                    "integral_required": req_int,
+                    "integral_limit": lim_int,
+                    "single_band_rl_best_db": rl_best_db,
+                },
+            )
+
+        exp_val = _bode_fano_exponent(
             load_type,
             r_ohm=r_ohm,
             f_low_hz=f_low,
@@ -218,7 +347,8 @@ class BodeFanoCanonicalRule:
             c_f=c_f,
             l_h=l_h,
         )
-        rl_best_db = 20.0 * math.log10(gamma_min)
+        gamma_min = float(math.exp(max(exp_val, -745.0)))
+        rl_best_db = exp_val * (20.0 / math.log(10.0))
         margin_db = target_db - rl_best_db
         passed = margin_db >= 0.0
 

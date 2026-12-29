@@ -405,6 +405,123 @@ def _calibrate_port_offsets_and_polarity(
     return best_s, best_delays, best_pol, best_rms
 
 
+def compute_phase_closure_diff(
+    base_net: NetworkData,
+    cand_net: NetworkData,
+    *,
+    min_trans_mag: float = 1e-3,
+    max_quads: int = 8,
+) -> dict[str, Any]:
+    """Reference-plane- and polarity-invariant 4-port closure phase comparison (Gold-6).
+
+    Computes Phi = arg(S31 * S42 * conj(S32) * conj(S41)) on valid 4-port quads. Under
+    any diagonal unitary port phase/delay/polarity transform S' = D S D, Phi is exact-
+    invariant. Abstains honestly (OUT_OF_SCOPE) when n_ports < 4 or magnitudes fall
+    below ``min_trans_mag``.
+    """
+    if base_net.n_ports < 4 or cand_net.n_ports < 4 or base_net.n_ports != cand_net.n_ports:
+        return {
+            "status": "OUT_OF_SCOPE",
+            "reason": (
+                f"requires matching networks with >= 4 ports "
+                f"(got {base_net.n_ports}, {cand_net.n_ports})"
+            ),
+            "min_trans_mag": float(min_trans_mag),
+            "quads": [],
+            "max_abs_diff_deg": None,
+        }
+    if not (
+        base_net.is_finite
+        and cand_net.is_finite
+        and base_net.is_freq_strictly_ascending
+        and cand_net.is_freq_strictly_ascending
+    ):
+        return {
+            "status": "OUT_OF_SCOPE",
+            "reason": "requires finite, strictly ascending frequencies",
+            "min_trans_mag": float(min_trans_mag),
+            "quads": [],
+            "max_abs_diff_deg": None,
+        }
+
+    b_ren = renormalize_network(base_net, z_ref=50.0)
+    c_ren = renormalize_network(cand_net, z_ref=50.0)
+    f_lo = max(float(b_ren.freq_hz[0]), float(c_ren.freq_hz[0]))
+    f_hi = min(float(b_ren.freq_hz[-1]), float(c_ren.freq_hz[-1]))
+    if f_lo >= f_hi:
+        return {
+            "status": "OUT_OF_SCOPE",
+            "reason": "no overlapping frequency band",
+            "min_trans_mag": float(min_trans_mag),
+            "quads": [],
+            "max_abs_diff_deg": None,
+        }
+    grid, _, _ = _build_symmetric_overlap_grid(b_ren.freq_hz, c_ren.freq_hz, f_lo, f_hi)
+    n = b_ren.n_ports
+    sb = np.empty((grid.size, n, n), dtype=np.complex128)
+    sc = np.empty((grid.size, n, n), dtype=np.complex128)
+    for i in range(n):
+        for j in range(n):
+            sb[:, i, j] = _resample_mag_phase(b_ren.freq_hz, b_ren.s[:, i, j], grid)
+            sc[:, i, j] = _resample_mag_phase(c_ren.freq_hz, c_ren.s[:, i, j], grid)
+
+    quad_results: list[dict[str, Any]] = []
+    worst_abs_deg: float | None = None
+    for idx_q, (p1, p2, p3, p4) in enumerate(itertools.combinations(range(n), 4)):
+        if idx_q >= max_quads:
+            break
+        # Canonical (p1, p2) -> (p3, p4) quad transmission closure phase.
+        b31, b42, b32, b41 = sb[:, p3, p1], sb[:, p4, p2], sb[:, p3, p2], sb[:, p4, p1]
+        c31, c42, c32, c41 = sc[:, p3, p1], sc[:, p4, p2], sc[:, p3, p2], sc[:, p4, p1]
+        valid = (
+            (np.abs(b31) >= min_trans_mag)
+            & (np.abs(b42) >= min_trans_mag)
+            & (np.abs(b32) >= min_trans_mag)
+            & (np.abs(b41) >= min_trans_mag)
+            & (np.abs(c31) >= min_trans_mag)
+            & (np.abs(c42) >= min_trans_mag)
+            & (np.abs(c32) >= min_trans_mag)
+            & (np.abs(c41) >= min_trans_mag)
+        )
+        if not bool(np.any(valid)):
+            continue
+        zb = b31[valid] * b42[valid] * np.conj(b32[valid]) * np.conj(b41[valid])
+        zc = c31[valid] * c42[valid] * np.conj(c32[valid]) * np.conj(c41[valid])
+        diff_deg = np.degrees(np.angle(zc * np.conj(zb)))
+        max_d = float(np.max(np.abs(diff_deg)))
+        rms_d = float(np.sqrt(np.mean(diff_deg * diff_deg)))
+        w_idx = int(np.argmax(np.abs(diff_deg)))
+        f_valid = grid[valid]
+        quad_results.append(
+            {
+                "ports": [p1 + 1, p2 + 1, p3 + 1, p4 + 1],
+                "valid_points": int(np.sum(valid)),
+                "max_abs_diff_deg": round(max_d, 6),
+                "rms_diff_deg": round(rms_d, 6),
+                "worst_freq_hz": float(f_valid[w_idx]),
+            }
+        )
+        if worst_abs_deg is None or max_d > worst_abs_deg:
+            worst_abs_deg = max_d
+
+    if not quad_results:
+        return {
+            "status": "OUT_OF_SCOPE",
+            "reason": (
+                f"all 4-port transmission magnitudes fell below min_trans_mag={min_trans_mag}"
+            ),
+            "min_trans_mag": float(min_trans_mag),
+            "quads": [],
+            "max_abs_diff_deg": None,
+        }
+    return {
+        "status": "OK",
+        "min_trans_mag": float(min_trans_mag),
+        "quads": quad_results,
+        "max_abs_diff_deg": round(float(worst_abs_deg or 0.0), 6),
+    }
+
+
 def arbitrate_solvers(
     primary: NetworkData,
     secondary: NetworkData,
@@ -711,6 +828,11 @@ def arbitrate_solvers(
             "suggested_port_map": align_order if port_perm_suspected else None,
             "port_permutation_warning": perm_warning,
             "fsv": fsv_summary,
+            **(
+                {"phase_closure": compute_phase_closure_diff(pri_ren, sec_ren)}
+                if n >= 4
+                else {}
+            ),
         },
     )
 

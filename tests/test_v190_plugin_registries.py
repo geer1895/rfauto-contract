@@ -123,7 +123,7 @@ def test_bound_registry_lazy_in_fresh_subprocess() -> None:
         "from rfauto_contract.bounds.registry import create_default_bound_registry; "
         "reg = create_default_bound_registry(load_entry_points=False); "
         "ids = reg.list_rule_ids(); "
-        "assert len(ids) == 40, len(ids); "
+        "assert len(ids) == 41, len(ids); "
         "assert reg.loaded_rule_ids() == []; "
         "loaded_packs = [m for m in sys.modules if m.startswith('rfauto_contract.bounds.packs.')]; "
         "assert loaded_packs == [], loaded_packs; "
@@ -227,7 +227,7 @@ def test_all_four_registries_entry_point_discovery(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(importlib.metadata, "entry_points", _fake_entry_points)
 
     breg = create_default_bound_registry()
-    assert len(breg.list_rule_ids()) == 41
+    assert len(breg.list_rule_ids()) == 42
     assert breg.get("bounds.custom_plugin_test") is not None
     assert any(p.status == "loaded" and p.name == "custom_bound" for p in breg.discovered_plugins())
 
@@ -365,7 +365,7 @@ def test_cli_plugins_json_and_facade_commands() -> None:
     res = runner.invoke(app, ["plugins", "--json"])
     assert res.exit_code == 0, res.stdout
     payload = json.loads(res.stdout)
-    assert payload["bounds"]["count"] == 40
+    assert payload["bounds"]["count"] == 41
     assert payload["bounds"]["loaded_count"] == 0
     assert payload["bounds"]["entry_point_group"] == BOUNDS_EP_GROUP
     assert payload["metrics"]["count"] == 29
