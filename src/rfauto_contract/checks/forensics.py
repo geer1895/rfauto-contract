@@ -717,11 +717,11 @@ def _check_passivity_partial_mask(
                 worst_idx = fi
                 worst_rows = rows
                 worst_cols = cols
-                # Right singular vector along cols
+                # Store V^H row (row_vec / nrm) so v_inc = worst_vh0.conj() matches SVD.
                 row_vec = sub_s[fi, 0, :] if len(rows) == 1 else np.array([1.0 + 0.0j])
                 nrm = float(np.linalg.norm(row_vec))
                 worst_vh0 = (
-                    (row_vec.conj() / nrm)
+                    (row_vec / nrm)
                     if (len(rows) == 1 and nrm > 0.0)
                     else np.array([1.0 + 0.0j])
                 )

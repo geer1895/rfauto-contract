@@ -467,42 +467,51 @@ def compute_phase_closure_diff(
 
     quad_results: list[dict[str, Any]] = []
     worst_abs_deg: float | None = None
-    for idx_q, (p1, p2, p3, p4) in enumerate(itertools.combinations(range(n), 4)):
+    for idx_q, (q0, q1, q2, q3) in enumerate(itertools.combinations(range(n), 4)):
         if idx_q >= max_quads:
             break
-        # Canonical (p1, p2) -> (p3, p4) quad transmission closure phase.
-        b31, b42, b32, b41 = sb[:, p3, p1], sb[:, p4, p2], sb[:, p3, p2], sb[:, p4, p1]
-        c31, c42, c32, c41 = sc[:, p3, p1], sc[:, p4, p2], sc[:, p3, p2], sc[:, p4, p1]
-        valid = (
-            (np.abs(b31) >= min_trans_mag)
-            & (np.abs(b42) >= min_trans_mag)
-            & (np.abs(b32) >= min_trans_mag)
-            & (np.abs(b41) >= min_trans_mag)
-            & (np.abs(c31) >= min_trans_mag)
-            & (np.abs(c42) >= min_trans_mag)
-            & (np.abs(c32) >= min_trans_mag)
-            & (np.abs(c41) >= min_trans_mag)
+        # Test all 3 distinct 2-vs-2 quad pairings (covers IEEE coupler numbering too).
+        pairings = (
+            ((q0, q1), (q2, q3)),
+            ((q0, q3), (q1, q2)),
+            ((q0, q2), (q1, q3)),
         )
-        if not bool(np.any(valid)):
-            continue
-        zb = b31[valid] * b42[valid] * np.conj(b32[valid]) * np.conj(b41[valid])
-        zc = c31[valid] * c42[valid] * np.conj(c32[valid]) * np.conj(c41[valid])
-        diff_deg = np.degrees(np.angle(zc * np.conj(zb)))
-        max_d = float(np.max(np.abs(diff_deg)))
-        rms_d = float(np.sqrt(np.mean(diff_deg * diff_deg)))
-        w_idx = int(np.argmax(np.abs(diff_deg)))
-        f_valid = grid[valid]
-        quad_results.append(
-            {
-                "ports": [p1 + 1, p2 + 1, p3 + 1, p4 + 1],
-                "valid_points": int(np.sum(valid)),
-                "max_abs_diff_deg": round(max_d, 6),
-                "rms_diff_deg": round(rms_d, 6),
-                "worst_freq_hz": float(f_valid[w_idx]),
-            }
-        )
-        if worst_abs_deg is None or max_d > worst_abs_deg:
-            worst_abs_deg = max_d
+        for (a1, a2), (b1, b2) in pairings:
+            b_31, b_42 = sb[:, b1, a1], sb[:, b2, a2]
+            b_32, b_41 = sb[:, b1, a2], sb[:, b2, a1]
+            c_31, c_42 = sc[:, b1, a1], sc[:, b2, a2]
+            c_32, c_41 = sc[:, b1, a2], sc[:, b2, a1]
+            valid = (
+                (np.abs(b_31) >= min_trans_mag)
+                & (np.abs(b_42) >= min_trans_mag)
+                & (np.abs(b_32) >= min_trans_mag)
+                & (np.abs(b_41) >= min_trans_mag)
+                & (np.abs(c_31) >= min_trans_mag)
+                & (np.abs(c_42) >= min_trans_mag)
+                & (np.abs(c_32) >= min_trans_mag)
+                & (np.abs(c_41) >= min_trans_mag)
+            )
+            if not bool(np.any(valid)):
+                continue
+            zb = b_31[valid] * b_42[valid] * np.conj(b_32[valid]) * np.conj(b_41[valid])
+            zc = c_31[valid] * c_42[valid] * np.conj(c_32[valid]) * np.conj(c_41[valid])
+            diff_deg = np.degrees(np.angle(zc * np.conj(zb)))
+            max_d = float(np.max(np.abs(diff_deg)))
+            rms_d = float(np.sqrt(np.mean(diff_deg * diff_deg)))
+            w_idx = int(np.argmax(np.abs(diff_deg)))
+            f_valid = grid[valid]
+            quad_results.append(
+                {
+                    "ports": [q0 + 1, q1 + 1, q2 + 1, q3 + 1],
+                    "pairing": [[a1 + 1, a2 + 1], [b1 + 1, b2 + 1]],
+                    "valid_points": int(np.sum(valid)),
+                    "max_abs_diff_deg": round(max_d, 6),
+                    "rms_diff_deg": round(rms_d, 6),
+                    "worst_freq_hz": float(f_valid[w_idx]),
+                }
+            )
+            if worst_abs_deg is None or max_d > worst_abs_deg:
+                worst_abs_deg = max_d
 
     if not quad_results:
         return {

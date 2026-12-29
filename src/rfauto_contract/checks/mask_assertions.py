@@ -10,6 +10,7 @@ import numpy.typing as npt
 from rfauto_contract.checks.metrics import MetricRegistry, create_default_metric_registry
 from rfauto_contract.core.enums import CheckStatus, ComparisonOp, VerdictTier
 from rfauto_contract.core.models import CheckResult, ContractSpec, NetworkData, SpecRuleConfig
+from rfauto_contract.core.ports import detect_input_port, detect_output_ports
 from rfauto_contract.core.renorm import needs_renormalization, renormalize_network
 
 
@@ -90,6 +91,70 @@ def _evaluate_metric(
     )
 
 
+def _required_measured_entries(
+    net: NetworkData,
+    rule: SpecRuleConfig,
+    differential_pairs: list[tuple[int, int]] | None,
+) -> list[tuple[int, int]]:
+    """Return 0-based (row, col) single-ended S entries needed to evaluate ``rule``."""
+    m = rule.metric.strip().lower()
+    if m in ("sdd_db", "sdd_mag", "scd_db", "sdc_db", "scc_db"):
+        if not differential_pairs:
+            return []
+        k = len(differential_pairs)
+        po = (rule.port_out - 1) if rule.port_out is not None else min(1, k - 1)
+        pi = (rule.port_in - 1) if rule.port_in is not None else 0
+        if not (0 <= po < k) or not (0 <= pi < k):
+            return []
+        pair_out = differential_pairs[po]
+        pair_in = differential_pairs[pi]
+        return [(r - 1, c - 1) for r in pair_out for c in pair_in]
+
+    if m == "icr_db":
+        if rule.port_out is None or rule.port_in is None:
+            return []
+        c = rule.port_in - 1
+        return [(k, c) for k in range(net.n_ports)]
+
+    if m == "phase_balance_deg":
+        if net.n_ports < 3:
+            return []
+        p_in = (rule.port_in - 1) if rule.port_in is not None else detect_input_port(net)
+        if not (0 <= p_in < net.n_ports):
+            return []
+        default_outs = detect_output_ports(net, p_in)
+        if rule.port_out is not None and rule.port_out_2 is not None:
+            out1, out2 = rule.port_out - 1, rule.port_out_2 - 1
+        elif rule.port_out is not None:
+            out1 = rule.port_out - 1
+            out2 = next((k for k in default_outs if k != out1), -1)
+        else:
+            out1, out2 = default_outs[0], default_outs[1]
+        if not (0 <= out1 < net.n_ports) or not (0 <= out2 < net.n_ports):
+            return []
+        return [(out1, p_in), (out2, p_in)]
+
+    if m in (
+        "stability_k",
+        "stability_b1",
+        "stability_mu",
+        "stability_mu_prime",
+        "mason_u_db",
+        "mag_db",
+        "msg_db",
+    ):
+        if net.n_ports != 2:
+            return []
+        return [(0, 0), (0, 1), (1, 0), (1, 1)]
+
+    entries: list[tuple[int, int]] = []
+    if rule.port_out is not None and rule.port_in is not None:
+        entries.append((rule.port_out - 1, rule.port_in - 1))
+    if rule.port_out_2 is not None and rule.port_in is not None:
+        entries.append((rule.port_out_2 - 1, rule.port_in - 1))
+    return entries
+
+
 def evaluate_spec_rule(
     net: NetworkData,
     rule: SpecRuleConfig,
@@ -123,19 +188,28 @@ def evaluate_spec_rule(
                 details={"evidence_missing": "invalid_measured_mask"},
             )
         is_partial_mask = not bool(np.all(m_arr))
-        missing_pairs: list[str] = []
-        if (
-            rule.port_out is not None
-            and rule.port_in is not None
-            and not bool(m_arr[rule.port_out - 1, rule.port_in - 1])
-        ):
-            missing_pairs.append(f"S{rule.port_out}{rule.port_in}")
-        if (
-            rule.port_out_2 is not None
-            and rule.port_in is not None
-            and not bool(m_arr[rule.port_out_2 - 1, rule.port_in - 1])
-        ):
-            missing_pairs.append(f"S{rule.port_out_2}{rule.port_in}")
+        req_entries = _required_measured_entries(net, rule, differential_pairs)
+        out_of_range = [
+            f"S{r + 1}{c + 1}"
+            for r, c in req_entries
+            if r < 0 or c < 0 or r >= net.n_ports or c >= net.n_ports
+        ]
+        if out_of_range:
+            return CheckResult(
+                rule_id=rule.id,
+                category="spec",
+                tier=VerdictTier.SPEC_ASSERTION,
+                status=CheckStatus.ERROR,
+                message=(
+                    f"Port index out of range for {net.n_ports}-port network: "
+                    f"{', '.join(out_of_range)}."
+                ),
+            )
+        missing_pairs = [
+            f"S{r + 1}{c + 1}"
+            for r, c in dict.fromkeys(req_entries)
+            if not bool(m_arr[r, c])
+        ]
         if missing_pairs:
             return CheckResult(
                 rule_id=rule.id,
@@ -213,25 +287,32 @@ def evaluate_spec_rule(
         coverage_ratio = covered_span / band_span
         renorm_details["coverage_ratio"] = round(coverage_ratio, 6)
         renorm_details["min_band_coverage"] = float(min_band_coverage)
-        # Allow discrete sweeps that bracket both band edges within one local grid step
-        # (e.g. 20 MHz-step sweep spanning 3.0-4.0 GHz checked on [3.45, 3.55] GHz).
+        # Allow discrete sweeps that bracket both band edges within a bounded fraction of
+        # band_span (avoiding the tautology where any coarse step passes): require >= 2
+        # samples inside the band, each edge gap <= (1 - min_band_coverage) * band_span,
+        # and each edge bracket step <= 0.25 * band_span.
         freq_all = eff_net.freq_hz
         idx_all = np.flatnonzero(mask)
         i_first = int(idx_all[0])
         i_last = int(idx_all[-1])
-        left_ok = (f_cov_lo <= f_low + 1e-9) or (
-            i_first > 0
-            and (f_cov_lo - f_low)
-            <= float(f_cov_lo - freq_all[i_first - 1]) * (1.0 + 1e-9)
+        max_edge_gap = (1.0 - float(min_band_coverage)) * band_span * (1.0 + 1e-9)
+        max_edge_step = 0.25 * band_span * (1.0 + 1e-9)
+        left_gap = max(0.0, f_cov_lo - f_low)
+        right_gap = max(0.0, f_high - f_cov_hi)
+        left_step = float(f_cov_lo - freq_all[i_first - 1]) if i_first > 0 else math.inf
+        right_step = (
+            float(freq_all[i_last + 1] - f_cov_hi) if i_last < freq_all.size - 1 else math.inf
         )
-        right_ok = (f_cov_hi >= f_high - 1e-9) or (
-            i_last < freq_all.size - 1
-            and (f_high - f_cov_hi) <= float(freq_all[i_last + 1] - f_cov_hi) * (1.0 + 1e-9)
+        left_ok = (left_gap <= 1e-9) or (
+            i_first > 0 and left_gap <= max_edge_gap and left_step <= max_edge_step
         )
-        endpoints_covered = bool(left_ok and right_ok)
+        right_ok = (right_gap <= 1e-9) or (
+            i_last < freq_all.size - 1 and right_gap <= max_edge_gap and right_step <= max_edge_step
+        )
+        endpoints_covered = bool(sub_f_cov.size >= 2 and left_ok and right_ok)
         renorm_details["endpoints_covered"] = endpoints_covered
-        if not endpoints_covered and (
-            sub_f_cov.size < 2 or coverage_ratio < float(min_band_coverage)
+        if sub_f_cov.size < 2 or (
+            not endpoints_covered and coverage_ratio < float(min_band_coverage)
         ):
             return CheckResult(
                 rule_id=rule.id,

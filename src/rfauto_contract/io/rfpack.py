@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import zipfile
 from collections.abc import Mapping
@@ -23,7 +24,14 @@ import yaml
 from rfauto_contract.core.enums import DeviceTopology
 from rfauto_contract.core.models import ContractSpec
 from rfauto_contract.core.text_io import decode_text_bytes, read_text_auto
-from rfauto_contract.core.units import parse_angle_deg, parse_db, parse_frequency_hz
+from rfauto_contract.core.units import (
+    parse_angle_deg,
+    parse_db,
+    parse_dimensionless,
+    parse_frequency_hz,
+    parse_impedance_ohm,
+    parse_time_s,
+)
 from rfauto_contract.io.contract_loader import load_contract
 
 RFPACK_SCHEMA_VERSION = "1.0"
@@ -316,7 +324,7 @@ def _spec_rule_to_mask_band(
         limit_db: float | None = limit_val
     elif m_low in ("s_mag", "vswr"):
         unit = "linear"
-        limit_val = float(raw_lim)
+        limit_val = float(parse_dimensionless(raw_lim))
         limit_db = None
     elif m_low in ("s_phase_deg", "phase_deg", "phase_balance_deg") or m_low.endswith("_deg"):
         unit = "deg"
@@ -324,16 +332,18 @@ def _spec_rule_to_mask_band(
         limit_db = None
     elif m_low.endswith("_ohm"):
         unit = "Ohm"
-        limit_val = float(raw_lim)
+        limit_val = float(parse_impedance_ohm(raw_lim))
         limit_db = None
     elif m_low.endswith("_ns"):
         unit = "ns"
-        limit_val = float(raw_lim)
+        limit_val = float(parse_time_s(raw_lim) * 1e9)
         limit_db = None
     else:
         unit = "linear"
-        limit_val = float(raw_lim)
+        limit_val = float(parse_dimensionless(raw_lim))
         limit_db = None
+    if not math.isfinite(limit_val):
+        raise ValueError(f"Spec rule {rule.id!r}: non-finite limit {raw_lim!r} is forbidden.")
 
     op_val = str(rule.op.value)
     aggregation = "min" if op_val in (">=", ">") else "max"

@@ -54,11 +54,11 @@ def _build_elementary_intervals(
     """
     pts = sorted({f for r in rules for f in (r[0], r[1])})
     intervals: list[tuple[float, float, bool]] = []
-    for p in pts:
-        intervals.append((p, p, True))
     for i in range(len(pts) - 1):
         if pts[i + 1] > pts[i]:
             intervals.append((pts[i], pts[i + 1], False))
+    for p in pts:
+        intervals.append((p, p, True))
     return intervals
 
 
@@ -164,7 +164,15 @@ def evaluate_multiport_power_feasibility(
                     max_power_port = port_idx
                     max_power_band = (a, b)
                 violated = p_min > 1.0 + tol or (any_strict and p_min >= 1.0 + tol)
-                if violated and (worst is None or p_min > float(worst["minimum_required_power"])):
+                is_wider = False
+                if worst is not None:
+                    wb_lo, wb_hi = worst["overlap_band_ghz"]
+                    is_wider = (b - a) / 1e9 > (float(wb_hi) - float(wb_lo)) + 1e-12
+                if violated and (
+                    worst is None
+                    or p_min > float(worst["minimum_required_power"]) + 1e-12
+                    or (abs(p_min - float(worst["minimum_required_power"])) <= 1e-12 and is_wider)
+                ):
                     rids = sorted(rid for _, _, rid, _ in entries)
                     n_paths = len(rids)
                     relax_db = 10.0 * math.log10(p_min)
@@ -253,10 +261,11 @@ class MultiportPowerFeasibilityRule:
     def check_preconditions(
         self, spec: ContractSpec, config: dict[str, Any], base_dir: Path
     ) -> tuple[bool, list[str], str]:
-        _ = (config, base_dir)
+        _ = base_dir
         if not spec.device.passive:
             return False, [], "device.passive is False."
-        if not spec.specs:
+        has_cfg_lb = isinstance(config.get("lower_bounds"), list) and bool(config["lower_bounds"])
+        if not spec.specs and not has_cfg_lb:
             return False, ["device.passive == True"], "No spec rules declared."
         return True, ["device.passive == True"], ""
 

@@ -658,8 +658,9 @@ def compute_ndf_loop_stability(
     cw_float = -total_phase_rad / math.pi
     asymptote_high_dist = float(abs(ndf_arr[-1] - 1.0))
     low_imag_ratio = float(abs(ndf_arr[0].imag) / max(abs(ndf_arr[0]), 1.0))
-    # Also flag DC-closeness if lowest frequency sample is far from real axis (not closed).
-    dc_not_real = bool(low_imag_ratio > 0.25 or float(ndf_arr[0].real) <= 0.0)
+    # Closed DC check requires real-axis proximity; negative real DC values (e.g. odd
+    # real RHP poles such as NDF(s)=(s-1)/(s+1)) are valid closed contours.
+    dc_not_real = bool(low_imag_ratio > 0.25)
     open_contour = bool(asymptote_high_dist > 0.25 or dc_not_real)
 
     # Single-loop gain & phase margins on RR(f).

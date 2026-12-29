@@ -553,3 +553,245 @@ def test_gold6_phase_closure_invariance_and_abstention() -> None:
         NetworkData(freq_hz=freqs, s=tiny_s, z0=np.full(4, 50.0)),
     )
     assert pc_oos["status"] == "OUT_OF_SCOPE"
+
+
+def test_auditor_regressions_all_8_defects(tmp_path: Path) -> None:
+    runner = ContractRunner()
+
+    # 1. P0 C1 band-coverage tautology: [1, 2.5, 4] and [1, 2.50, 2.51, 4] vs [2, 3] GHz
+    s_spec = ContractSpec(
+        name="aud_cov",
+        device=DeviceCapabilities(passive=True, reciprocal=True, num_ports=1),
+        specs=[
+            SpecRuleConfig(
+                id="s11",
+                metric="s_db",
+                port_out=1,
+                port_in=1,
+                band=(2.0e9, 3.0e9),
+                op="<=",
+                limit=-10.0,
+            )
+        ],
+    )
+    for bad_f in ([1.0e9, 2.5e9, 4.0e9], [1.0e9, 2.50e9, 2.51e9, 4.0e9]):
+        f_arr = np.array(bad_f, dtype=np.float64)
+        s_arr = np.full((f_arr.size, 1, 1), 0.1 + 0.0j, dtype=np.complex128)
+        rep = runner.run_in_memory(
+            s_spec, nominal=NetworkData(freq_hz=f_arr, s=s_arr, z0=np.array([50.0]))
+        )
+        assert rep.overall_status == CheckStatus.OUT_OF_SCOPE
+        assert rep.metadata["credibility_states"]["signoff_eligible"] is False
+
+    # 2. P0 C1 measured_mask bypass on multi-entry metrics (sdd_db, icr_db, phase_balance, b1)
+    f4 = np.linspace(1e9, 2e9, 11)
+    s4 = np.zeros((11, 4, 4), dtype=np.complex128)
+    s4[:, 1, 0] = 0.8
+    m4 = np.zeros((4, 4), dtype=bool)
+    m4[1, 0] = True  # only S21 measured
+    spec_sdd = ContractSpec(
+        name="aud_sdd",
+        device=DeviceCapabilities(
+            passive=True, reciprocal=True, num_ports=4, differential_pairs=[(1, 2), (3, 4)]
+        ),
+        specs=[
+            SpecRuleConfig(
+                id="sdd21",
+                metric="sdd_db",
+                port_out=2,
+                port_in=1,
+                band=(1e9, 2e9),
+                op="<=",
+                limit=-10.0,
+            )
+        ],
+    )
+    rep_sdd = runner.run_in_memory(
+        spec_sdd, nominal=NetworkData(freq_hz=f4, s=s4, z0=np.full(4, 50.0)), measured_mask=m4
+    )
+    assert rep_sdd.overall_status == CheckStatus.OUT_OF_SCOPE
+    assert rep_sdd.metadata["credibility_states"]["evidence_complete"] is False
+
+    spec_icr = ContractSpec(
+        name="aud_icr",
+        device=DeviceCapabilities(passive=True, reciprocal=True, num_ports=4),
+        specs=[
+            SpecRuleConfig(
+                id="icr",
+                metric="icr_db",
+                port_out=2,
+                port_in=1,
+                band=(1e9, 2e9),
+                op=">=",
+                limit=10.0,
+            )
+        ],
+    )
+    rep_icr = runner.run_in_memory(
+        spec_icr, nominal=NetworkData(freq_hz=f4, s=s4, z0=np.full(4, 50.0)), measured_mask=m4
+    )
+    assert rep_icr.overall_status == CheckStatus.OUT_OF_SCOPE
+
+    spec_pb = ContractSpec(
+        name="aud_pb",
+        device=DeviceCapabilities(passive=True, reciprocal=True, num_ports=4),
+        specs=[
+            SpecRuleConfig(
+                id="pb", metric="phase_balance_deg", band=(1e9, 2e9), op="<=", limit=5.0
+            )
+        ],
+    )
+    rep_pb = runner.run_in_memory(
+        spec_pb, nominal=NetworkData(freq_hz=f4, s=s4, z0=np.full(4, 50.0)), measured_mask=m4
+    )
+    assert rep_pb.overall_status == CheckStatus.OUT_OF_SCOPE
+
+    s2 = np.zeros((11, 2, 2), dtype=np.complex128)
+    s2[:, 1, 0] = 0.9
+    m2 = np.array([[True, False], [True, False]], dtype=bool)
+    spec_b1 = ContractSpec(
+        name="aud_b1",
+        device=DeviceCapabilities(passive=False, reciprocal=False, num_ports=2),
+        specs=[
+            SpecRuleConfig(id="b1", metric="stability_b1", band=(1e9, 2e9), op=">=", limit=0.0)
+        ],
+    )
+    rep_b1 = runner.run_in_memory(
+        spec_b1, nominal=NetworkData(freq_hz=f4, s=s2, z0=np.full(2, 50.0)), measured_mask=m2
+    )
+    assert rep_b1.overall_status == CheckStatus.OUT_OF_SCOPE
+
+    # 3. P0 C1 physics_verified must be False for missing nominal and partial mask
+    rep_no_nom = runner.run_in_memory(s_spec, nominal=None, bounds_only=False)
+    assert rep_no_nom.metadata["credibility_states"]["physics_verified"] is False
+    rep_part = runner.run_in_memory(
+        ContractSpec(
+            name="aud_part",
+            device=DeviceCapabilities(passive=True, reciprocal=True, num_ports=4),
+        ),
+        nominal=NetworkData(freq_hz=f4, s=s4, z0=np.full(4, 50.0)),
+        measured_mask=m4,
+    )
+    assert rep_part.metadata["credibility_states"]["physics_verified"] is False
+
+    # 4. P0 C4 closed-contour odd RHP pole NDF(s)=(s-1)/(s+1) -> HARD_VIOLATION/2
+    f_ndf = np.logspace(3, 10, 800)
+    s_norm = 1j * (f_ndf / 1.0e6)
+    ndf_rhp1 = (s_norm - 1.0) / (s_norm + 1.0)
+    res_rhp1 = compute_ndf_loop_stability(f_ndf, ndf=ndf_rhp1)
+    assert res_rhp1["open_contour"] is False
+    assert res_rhp1["status"] == "HARD_VIOLATION"
+    assert res_rhp1["exit_code"] == 2
+    assert res_rhp1["rhp_poles_estimated"] == 1
+
+    # 5. P0 Gold-2 1-row complex incident_wave witness achieves ||M @ a|| == sigma_lb
+    m_1row = np.array(
+        [[0.8 * np.exp(1j * math.pi / 4.0), 0.8 * np.exp(-1j * math.pi / 4.0)]],
+        dtype=np.complex128,
+    )
+    s_1r = np.zeros((2, 2, 2), dtype=np.complex128)
+    s_1r[:, 0, 0:2] = m_1row
+    mask_1r = np.array([[True, True], [False, False]], dtype=bool)
+    rep_1r = runner.run_in_memory(
+        ContractSpec(
+            name="aud_1row",
+            device=DeviceCapabilities(passive=True, reciprocal=False, num_ports=2),
+        ),
+        nominal=NetworkData(freq_hz=np.array([1e9, 2e9]), s=s_1r, z0=np.full(2, 50.0)),
+        measured_mask=mask_1r,
+    )
+    pas_1r = next(r for r in rep_1r.results if r.rule_id == "checks.forensics.passivity")
+    assert pas_1r.status == CheckStatus.FAIL
+    amps = np.asarray(pas_1r.details["incident_wave"]["amplitudes"], dtype=np.float64)
+    phs = np.radians(np.asarray(pas_1r.details["incident_wave"]["phases_deg"], dtype=np.float64))
+    a_vec = amps * np.exp(1j * phs)
+    assert float(np.linalg.norm(m_1row @ a_vec)) == pytest.approx(
+        float(pas_1r.measured or 0.0), abs=1e-4
+    )
+
+    # 6. P1 Gold-1 non-degenerate overlap_band_ghz & check_preconditions for lower_bounds preset
+    spec_ol = ContractSpec(
+        name="aud_ol",
+        device=DeviceCapabilities(passive=True, reciprocal=True, num_ports=3),
+        specs=[
+            SpecRuleConfig(
+                id="s21",
+                metric="s_db",
+                port_out=2,
+                port_in=1,
+                band=(1e9, 2.5e9),
+                op=">=",
+                limit=-2.8,
+            ),
+            SpecRuleConfig(
+                id="s31", metric="s_db", port_out=3, port_in=1, band=(2e9, 3e9), op=">=", limit=-2.8
+            ),
+        ],
+    )
+    rep_ol = runner.run_in_memory(spec_ol, bounds_only=True)
+    assert rep_ol.results[0].details["overlap_band_ghz"] == [2.0, 2.5]
+
+    ok_pre, _, _ = MultiportPowerFeasibilityRule().check_preconditions(
+        ContractSpec(
+            name="aud_pre",
+            device=DeviceCapabilities(passive=True, reciprocal=True, num_ports=3),
+        ),
+        {"lower_bounds": [{"port_out": 2, "port_in": 1, "limit_db": -3.2}]},
+        Path("."),
+    )
+    assert ok_pre is True
+
+    # 7. P1 X1 unit-string limit export ("2.5 ns", "50 Ohm", "0.2")
+    spec_u = ContractSpec(
+        name="aud_units",
+        device=DeviceCapabilities(passive=True, reciprocal=True, num_ports=2),
+        specs=[
+            SpecRuleConfig(
+                id="gd",
+                metric="group_delay_ns",
+                port_out=2,
+                port_in=1,
+                band=(1e9, 2e9),
+                op="<=",
+                limit="2.5 ns",
+            ),
+            SpecRuleConfig(
+                id="z_load",
+                metric="z_ohm",
+                port_out=1,
+                port_in=1,
+                band=(1e9, 2e9),
+                op="<=",
+                limit="75 Ohm",
+            ),
+        ],
+    )
+    doc_u = json.loads(export_contract_mask(spec_u, tmp_path / "mask_u.json").read_text("utf-8"))
+    assert doc_u["bands"][0]["unit"] == "ns" and doc_u["bands"][0]["limit"] == pytest.approx(2.5)
+    assert doc_u["bands"][0]["limit_db"] is None
+    assert doc_u["bands"][1]["unit"] == "Ohm" and doc_u["bands"][1]["limit"] == pytest.approx(75.0)
+    assert doc_u["bands"][1]["limit_db"] is None
+
+    # 8. P1 Gold-6 IEEE coupler numbering (1=in, 2=thru, 3=coupled, 4=isolated; S41=S32=0)
+    f_c = np.linspace(2e9, 4e9, 11)
+    s_cpl = np.zeros((11, 4, 4), dtype=np.complex128)
+    s_c_mat = np.array(
+        [
+            [0.0, -0.707j, -0.707, 0.0],
+            [-0.707j, 0.0, 0.0, -0.707],
+            [-0.707, 0.0, 0.0, -0.707j],
+            [0.0, -0.707, -0.707j, 0.0],
+        ],
+        dtype=np.complex128,
+    )
+    s_cpl[:] = s_c_mat
+    delays = np.array([2e-12, 3e-12, 6e-12, 4e-12])
+    ph_c = np.exp(-1j * 2.0 * math.pi * f_c[:, None] * delays[None, :])
+    s_cpl_sh = s_cpl * ph_c[:, :, None] * ph_c[:, None, :]
+    n_c0 = NetworkData(freq_hz=f_c, s=s_cpl, z0=np.full(4, 50.0))
+    n_c1 = NetworkData(freq_hz=f_c, s=s_cpl_sh, z0=np.full(4, 50.0))
+    pc_c = compute_phase_closure_diff(n_c0, n_c1)
+    assert pc_c["status"] == "OK"
+    assert pc_c["max_abs_diff_deg"] < 1e-6
+    assert pc_c["quads"][0]["pairing"] == [[1, 4], [2, 3]]
+

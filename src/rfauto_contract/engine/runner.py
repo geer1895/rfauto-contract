@@ -86,6 +86,9 @@ def _compute_credibility_states(
         physics_verified = False
         if has_hard:
             blocking_reasons.append("hard_violation_in_bounds")
+    elif not nominal_present:
+        physics_verified = False
+        blocking_reasons.append("missing_nominal_physics_unverified")
     else:
         passivity_oos = any(
             r.rule_id == "checks.forensics.passivity"
@@ -93,13 +96,23 @@ def _compute_credibility_states(
             and spec.device.passive
             for r in results
         )
-        physics_verified = bool(forensics_clean and not has_hard and not passivity_oos)
+        passivity_partial = any(
+            r.rule_id == "checks.forensics.passivity"
+            and r.details.get("full_passivity_proven") is False
+            and spec.device.passive
+            for r in results
+        )
+        physics_verified = bool(
+            forensics_clean and not has_hard and not passivity_oos and not passivity_partial
+        )
         if not forensics_clean:
             blocking_reasons.append("forensics_not_clean")
         if has_hard:
             blocking_reasons.append("hard_violation")
         if passivity_oos:
             blocking_reasons.append("passivity_out_of_scope")
+        if passivity_partial:
+            blocking_reasons.append("partial_passivity_not_proven")
 
     spec_results = [r for r in results if r.category == "spec"]
     if spec.specs:
