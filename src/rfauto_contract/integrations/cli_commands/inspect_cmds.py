@@ -524,6 +524,15 @@ def diagnose(
         )
         typer.echo(f"Wrote RFPack bundle to {out_bundle}", err=True)
 
+    strict_escalated = (
+        strict
+        and report.exit_code == 0
+        and (not report.forensics_clean or report.overall_status.value in ("WARN", "FAIL"))
+    )
+    if strict_escalated:
+        report.exit_code = 1
+        report.metadata["strict_escalated"] = True
+
     if as_json:
         typer.echo(report.model_dump_json(indent=2))
     else:
@@ -533,8 +542,6 @@ def diagnose(
 
     if report.exit_code != 0:
         raise typer.Exit(code=report.exit_code)
-    if strict and (not report.forensics_clean or report.overall_status.value in ("WARN", "FAIL")):
-        raise typer.Exit(code=1)
 
 
 def batch_diagnose_cmd(

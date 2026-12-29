@@ -132,6 +132,8 @@ rfauto-contract diff \
 
 # 6. 跑一遍工具自检（6 个已知合格/不合格的物理样例）
 rfauto-contract self-test
+# 检查中性 .rfpack.zip 交换包（SHA-256 完整性与内置 S 参数体检）
+rfauto-contract rfpack-inspect bundle.rfpack.zip --json
 
 # 7. 相控阵盲点、内部环路稳定、大信号（.xnp/.lp/.csv）与投板前核对
 rfauto-contract array-scan <array.sNp> --positions <pos.json> --theta-max-deg 60 --json

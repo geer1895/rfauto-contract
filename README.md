@@ -132,6 +132,8 @@ rfauto-contract diff \
 
 # 6. Run the built-in self-test (6 known pass/fail physics controls)
 rfauto-contract self-test
+# Inspect a neutral .rfpack.zip bundle (SHA-256 + embedded S-parameter checks)
+rfauto-contract rfpack-inspect bundle.rfpack.zip --json
 
 # 7. Phased-array scan blindness, NDF loop stability, large-signal & pre-fab checks
 rfauto-contract array-scan <array.sNp> --positions <pos.json> --theta-max-deg 60 --json
