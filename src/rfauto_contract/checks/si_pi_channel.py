@@ -384,7 +384,7 @@ def parse_spice_subckt_to_network(
 class SiPiChannelSpec(BaseModel):
     """Strict configuration for SI/PI transient eye-diagram & PAM4 COM/ERL signoff."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     bit_rate_gbps: float = Field(default=10.0, gt=0.0)
     modulation: Literal["nrz", "pam4"] = "nrz"
@@ -598,8 +598,16 @@ def _extract_channel_transfer(
         )
     if net.n_ports < 2:
         raise ValueError("SI/PI channel evaluation requires at least 2 ports.")
-    h_f = net.s[:, 1, 0]
-    s_refl = net.s[:, 0, 0]
+    from rfauto_contract.core.renorm import needs_renormalization, renormalize_network
+
+    eff_2p = net
+    if net.is_finite and needs_renormalization(net.z0_matrix(), 50.0):
+        try:
+            eff_2p = renormalize_network(net, z_ref=50.0)
+        except np.linalg.LinAlgError as exc:
+            raise ValueError(f"50 Ohm power-wave renormalization failed: {exc}") from exc
+    h_f = eff_2p.s[:, 1, 0]
+    s_refl = eff_2p.s[:, 0, 0]
     rl_nyq = float(-20.0 * math.log10(max(abs(complex(s_refl[idx_nyq])), 1e-12)))
     return (
         np.asarray(h_f, dtype=np.complex128),

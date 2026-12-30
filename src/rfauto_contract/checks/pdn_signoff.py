@@ -25,7 +25,7 @@ from rfauto_contract.io.touchstone import load_touchstone
 class PdnTargetBand(BaseModel):
     """Frequency-dependent PDN target impedance segment."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     f_min_hz: float = Field(ge=0.0)
     f_max_hz: float = Field(gt=0.0)
@@ -35,7 +35,7 @@ class PdnTargetBand(BaseModel):
 class PdnSignoffSpec(BaseModel):
     """Strict configuration for PDN target impedance & anti-resonance verification."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     vdd_v: float | None = Field(default=None, gt=0.0)
     ripple_frac: float = Field(default=0.03, gt=0.0, lt=1.0)

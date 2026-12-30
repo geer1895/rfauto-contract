@@ -66,6 +66,23 @@ def _sigmoid(x: float) -> float:
     return z / (1.0 + z)
 
 
+def _is_intentional_abstention(res: Any) -> bool:
+    """True for model-applicability OUT_OF_SCOPE (not missing evidence or errors)."""
+    if res.status != CheckStatus.OUT_OF_SCOPE:
+        return False
+    details = res.details or {}
+    if details.get("abstention_kind") == "not_applicable":
+        return True
+    msg_low = str(res.message or "").lower()
+    if res.rule_id == "checks.forensics.reciprocity" and (
+        "1-port" in msg_low or "device.reciprocal is false" in msg_low
+    ):
+        return True
+    return bool(
+        res.rule_id == "checks.forensics.passivity" and "device.passive is false" in msg_low
+    )
+
+
 def _is_physics_verified_for_scoring(report: ContractReport) -> bool:
     """Fail-closed check: OUT_OF_SCOPE, incomplete evidence, or bad core forensics fails."""
     if report.overall_status == CheckStatus.OUT_OF_SCOPE:
@@ -77,19 +94,24 @@ def _is_physics_verified_for_scoring(report: ContractReport) -> bool:
         cred = meta.get("credibility_states")
         if not isinstance(cred, Mapping):
             return False
+        if cred.get("execution_success") is False:
+            return False
         if cred.get("physics_verified") is not True:
             return False
         if cred.get("evidence_complete") is False:
             return False
     for r in report.results:
-        if r.category == "forensics" and r.status in (CheckStatus.FAIL, CheckStatus.ERROR):
+        if r.status == CheckStatus.ERROR:
             return False
-        if r.tier == VerdictTier.HARD_VIOLATION and r.status in (
-            CheckStatus.FAIL,
-            CheckStatus.ERROR,
+        if r.category == "forensics" and r.status == CheckStatus.FAIL:
+            return False
+        if r.tier == VerdictTier.HARD_VIOLATION and r.status == CheckStatus.FAIL:
+            return False
+        if (
+            r.rule_id in _CORE_FORENSICS_RULES
+            and r.status == CheckStatus.OUT_OF_SCOPE
+            and not _is_intentional_abstention(r)
         ):
-            return False
-        if r.rule_id in _CORE_FORENSICS_RULES and r.status == CheckStatus.OUT_OF_SCOPE:
             return False
         details = r.details or {}
         if (
@@ -122,13 +144,16 @@ def compute_rlvr_reward(report: ContractReport) -> RLVRRewardSummary:
 
     bound_results = [r for r in report.results if r.category == "bound"]
     has_bound_fail = any(
-        r.status == CheckStatus.FAIL and r.tier.value != "MODEL_BENCHMARK"
+        (r.status == CheckStatus.ERROR)
+        or (r.status == CheckStatus.FAIL and r.tier.value != "MODEL_BENCHMARK")
         for r in bound_results
     )
     bounds_valid = 0.0 if (has_bound_fail or io_error) else 1.0
 
     phys_verified = _is_physics_verified_for_scoring(report)
-    all_forensics_results = [r for r in report.results if r.category == "forensics"]
+    all_forensics_results = [
+        r for r in report.results if r.category == "forensics" and not _is_intentional_abstention(r)
+    ]
     forensics_results = [
         r for r in all_forensics_results if r.status != CheckStatus.OUT_OF_SCOPE
     ]
@@ -153,7 +178,8 @@ def compute_rlvr_reward(report: ContractReport) -> RLVRRewardSummary:
             or (
                 isinstance(cred, Mapping)
                 and (
-                    cred.get("physics_verified") is not True
+                    cred.get("execution_success") is False
+                    or cred.get("physics_verified") is not True
                     or cred.get("evidence_complete") is False
                 )
             )
@@ -162,20 +188,29 @@ def compute_rlvr_reward(report: ContractReport) -> RLVRRewardSummary:
         if not phys_verified and has_non_fail_unverified and report.forensics_clean:
             forensics_score = 0.0
     elif all_forensics_results:
-        # Forensics entries existed, but every one returned OUT_OF_SCOPE.
+        # Non-intentional forensics entries existed, but every one returned OUT_OF_SCOPE.
         forensics_score = 0.0
     else:
         forensics_score = 1.0 if phys_verified else 0.0
 
     spec_results = [r for r in report.results if r.category == "spec"]
+    any_spec_non_pass = any(
+        r.status in (CheckStatus.FAIL, CheckStatus.ERROR, CheckStatus.OUT_OF_SCOPE)
+        for r in spec_results
+    )
     minimax_norm: float | None = None
     if spec_results:
         norm_margins = [r.margin / 3.0 for r in spec_results if r.margin is not None]
+        for r in spec_results:
+            if r.margin is None and r.status in (CheckStatus.FAIL, CheckStatus.ERROR):
+                norm_margins.append(-1.0)
         if norm_margins:
             minimax_norm = min(norm_margins)
+            if any_spec_non_pass and minimax_norm >= 0.0:
+                minimax_norm = -1.0
             margin_term = math.tanh(minimax_norm)
         else:
-            margin_term = 1.0 if all(r.status == CheckStatus.PASS for r in spec_results) else -1.0
+            margin_term = 1.0 if not any_spec_non_pass else -1.0
             minimax_norm = margin_term
         n_pass = sum(1 for r in spec_results if r.status == CheckStatus.PASS)
         pass_ratio = n_pass / len(spec_results)
@@ -232,7 +267,7 @@ def compute_rlvr_reward(report: ContractReport) -> RLVRRewardSummary:
         mu_min = (
             minimax_norm if minimax_norm is not None else (1.0 if report.exit_code == 0 else -1.0)
         )
-        all_specs_ok = mu_min >= 0.0
+        all_specs_ok = (mu_min >= 0.0) and (not any_spec_non_pass)
         if spec_results and any(r.margin is not None for r in spec_results):
             pos_mean = sum(
                 math.tanh(max(0.0, (r.margin or 0.0) / 3.0)) for r in spec_results

@@ -640,6 +640,16 @@ def audit_filter_network(
     or algebraic synthesis conditioning/fit gates fail.
     """
     rule_id = "checks.filter_forensics"
+    for p_name, p_val in (
+        ("passband_rl_gate_db", passband_rl_gate_db),
+        ("fit_rmse_gate", fit_rmse_gate),
+        ("cond_gate", cond_gate),
+        ("z_ref_ohm", z_ref_ohm),
+    ):
+        if not math.isfinite(float(p_val)):
+            raise ValueError(f"{p_name} must be finite, got {p_val!r}.")
+    if z_ref_ohm <= 0.0:
+        raise ValueError(f"z_ref_ohm must be > 0, got {z_ref_ohm!r}.")
     if net.n_ports != 2:
         return CheckResult(
             rule_id=rule_id,

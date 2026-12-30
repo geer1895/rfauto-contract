@@ -191,19 +191,22 @@ def test_measured_mask_propagates_in_contract_mode() -> None:
     by_id = {r["rule_id"]: r for r in post["report"]["results"]}
     assert by_id["checks.forensics.reciprocity"]["status"] == "OUT_OF_SCOPE"
     assert by_id["checks.forensics.reciprocity"]["details"]["measured_mask_applied"] is True
+    assert post["report"]["overall_status"] == "OUT_OF_SCOPE"
     assert post["forensics_clean"] is True
-    assert post["exit_code"] == 0
+    assert post["passed"] is False
+    assert post["exit_code"] == 1
 
     gate = RfAutoContractCandidateGate()
     g_out = gate.check({"receipt": receipt, "contract_yaml": contract_yaml})
-    assert g_out == {"rfauto_contract_pass": True, "rfauto_contract_forensics_clean": True}
+    assert g_out == {"rfauto_contract_pass": False, "rfauto_contract_forensics_clean": True}
 
     op = RfAutoContractOperation()
     op_out = op.execute(receipt=receipt, contract_yaml=contract_yaml)
     op_by_id = {r["rule_id"]: r for r in op_out["report"]["results"]}
     assert op_by_id["checks.forensics.reciprocity"]["status"] == "OUT_OF_SCOPE"
     assert op_by_id["checks.forensics.reciprocity"]["details"]["measured_mask_applied"] is True
-    assert op_out["exit_code"] == 0
+    assert op_out["report"]["overall_status"] == "OUT_OF_SCOPE"
+    assert op_out["exit_code"] == 1
 
 
 def test_network_from_rfauto_legacy_type_error_hint() -> None:

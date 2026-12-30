@@ -56,9 +56,24 @@ def feasibility(
     """Compute a deterministic pre-flight RF physical feasibility map across 4 bounds."""
     spec_targets_doc: dict[str, Any] | list[dict[str, Any]] | None = None
     if prior_points_file is not None:
-        spec_targets_doc = _load_json_dict(
-            prior_points_file, "Prior points", as_json=(out is None)
-        )
+        try:
+            raw_prior = json.loads(read_text_auto(prior_points_file))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            _fail_cli(
+                f"Prior points error: {exc}",
+                code=3,
+                error_code="JSON_LOAD_ERROR",
+                as_json=(out is None),
+                exc=exc,
+            )
+        if not isinstance(raw_prior, (dict, list)):
+            _fail_cli(
+                f"Prior points error: expected JSON object or array in {prior_points_file}",
+                code=3,
+                error_code="JSON_SCHEMA_ERROR",
+                as_json=(out is None),
+            )
+        spec_targets_doc = raw_prior
     try:
         result = compute_feasibility_map(
             f_ghz=f_ghz,
@@ -459,8 +474,13 @@ def si_pi_cmd(
             payload, ec = _apply_undersampling_guard(net_ch, payload, strict=strict)
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)
+        out_doc = (
+            payload
+            if payload.get("status") == CheckStatus.OUT_OF_SCOPE.value
+            else res.details
+        )
         out.write_text(
-            json.dumps(res.details, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+            json.dumps(out_doc, indent=2, allow_nan=False) + "\n", encoding="utf-8"
         )
     if as_json:
         typer.echo(json.dumps(payload, indent=2, allow_nan=False))
@@ -536,8 +556,13 @@ def pdn_cmd(
         payload, ec = _apply_undersampling_guard(net_pdn, payload, strict=strict)
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)
+        out_doc = (
+            payload
+            if payload.get("status") == CheckStatus.OUT_OF_SCOPE.value
+            else res.details
+        )
         out.write_text(
-            json.dumps(res.details, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+            json.dumps(out_doc, indent=2, allow_nan=False) + "\n", encoding="utf-8"
         )
     if as_json:
         typer.echo(json.dumps(payload, indent=2, allow_nan=False))

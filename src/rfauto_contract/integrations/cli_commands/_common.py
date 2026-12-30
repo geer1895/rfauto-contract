@@ -195,7 +195,13 @@ def _apply_undersampling_guard(
 
     u_res = check_undersampling(net)
     cur_ec = int(payload.get("exit_code", 0))
+    status_str = str(payload.get("status") or payload.get("overall_status") or "").upper()
     if u_res.status not in (CheckStatus.FAIL, CheckStatus.WARN):
+        if strict and cur_ec == 0 and status_str in ("WARN", "OUT_OF_SCOPE"):
+            updated = dict(payload)
+            updated["exit_code"] = 1
+            updated["strict_escalated"] = True
+            return updated, 1
         payload["exit_code"] = cur_ec
         return payload, cur_ec
 
@@ -216,7 +222,9 @@ def _apply_undersampling_guard(
 
     updated = dict(payload)
     updated["undersampling"] = u_dump
-    if strict and cur_ec == 0 and u_res.status == CheckStatus.WARN:
+    if strict and cur_ec == 0 and (
+        u_res.status == CheckStatus.WARN or status_str in ("WARN", "OUT_OF_SCOPE")
+    ):
         updated["exit_code"] = 1
         updated["strict_escalated"] = True
         return updated, 1

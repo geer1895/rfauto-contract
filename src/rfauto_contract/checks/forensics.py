@@ -827,6 +827,7 @@ def check_reciprocity(
             tier=VerdictTier.HARD_VIOLATION,
             status=CheckStatus.OUT_OF_SCOPE,
             message="Abstained: reciprocity is trivially satisfied for 1-port networks.",
+            details={"abstention_kind": "not_applicable"},
         )
     try:
         m_norm, partial = _normalize_measured_mask(net, measured_mask)
@@ -1140,7 +1141,7 @@ def _collect_inter_crossing_probes(
 
     def _consider(w_cand: float, val: float) -> None:
         nonlocal peak_w, peak_val
-        if 0.005 < w_cand < 0.995 and math.isfinite(val) and val > peak_val:
+        if 0.0 < w_cand < 1.0 and math.isfinite(val) and val > peak_val:
             peak_val = val
             peak_w = float(w_cand)
 
@@ -1159,7 +1160,7 @@ def _collect_inter_crossing_probes(
 
     # Probe LHP pole imaginary parts in case eigenvalue tolerance clipped a sharp spike.
     for pim in pole_imags:
-        if 0.005 < pim < 0.995:
+        if 0.0 < pim < 1.0:
             _consider(pim, float(eval_fn(pim)))
     return peak_w, peak_val
 
@@ -1287,16 +1288,33 @@ def check_intergrid_passivity(
     worst_grid_sigma = float(
         np.max(np.linalg.svd(renorm.s, compute_uv=False))
     )
-    # Sort by energy PLUS high-curvature score so weak narrowband spikes on N > 16
-    # networks are still inspected in the SISO Hamiltonian loop.
+    # Sort by energy PLUS high-curvature score across ALL N >= 2 networks so weak
+    # narrowband spikes (e.g. low-energy S14/S41 or ports 19-20) are never skipped.
     pair_energies: list[tuple[float, int, int]] = []
+    all_entries_flat = True
     for i in range(n_ports):
         for j in range(n_ports):
             ch_ij = s_peeled_fit[:, i, j]
             e_ij = float(np.mean(np.abs(ch_ij) ** 2))
+            ch_mean = complex(np.mean(ch_ij))
+            ch_dev = float(np.max(np.abs(ch_ij - ch_mean)))
+            ch_flat_tol = min(1e-3, 0.25 * max(gamma - abs(ch_mean), 0.0))
+            if ch_dev > max(ch_flat_tol, 1e-12):
+                # Allow pure constant-magnitude residual linear-phase delay channels.
+                ch_is_pure_delay = False
+                if ch_ij.size >= 3 and float(np.min(np.abs(ch_ij))) > 1e-6:
+                    d_w_ch = 2.0 * math.pi * np.diff(f_used_fit)
+                    d_ph_ch = np.angle(ch_ij[1:] * np.conj(ch_ij[:-1]))
+                    tau_ch = -float(np.median(d_ph_ch / d_w_ch))
+                    ch_res_p = ch_ij * np.exp(1j * 2.0 * math.pi * f_used_fit * tau_ch)
+                    ch_res_mean = complex(np.mean(ch_res_p))
+                    ch_res_dev = float(np.max(np.abs(ch_res_p - ch_res_mean)))
+                    ch_is_pure_delay = ch_res_dev <= max(ch_flat_tol, 1e-12)
+                if not ch_is_pure_delay:
+                    all_entries_flat = False
             curv_ij = float(np.max(np.abs(np.diff(ch_ij, n=2)))) if ch_ij.size >= 3 else 0.0
-            score_ij = e_ij + (4.0 * curv_ij * curv_ij if use_subspace_k8 else 0.0)
-            if e_ij > 1e-6 or (use_subspace_k8 and curv_ij > 1e-3):
+            score_ij = (4.0 * curv_ij * curv_ij) + (4.0 * ch_dev * ch_dev) + e_ij
+            if e_ij > 1e-6 or curv_ij > 1e-3 or ch_dev > 1e-3:
                 pair_energies.append((score_ij, i, j))
     pair_energies.sort(reverse=True)
 
@@ -1420,10 +1438,11 @@ def check_intergrid_passivity(
         # S_sub = U_k^H S_peeled V_k (unitary => sigma_max(S_sub) <= sigma_max(S)).
         if use_subspace_k8:
             k_sub = min(8, n_ports)
-            s_stack_r = s_peeled_full.transpose(1, 0, 2).reshape(n_ports, -1)
+            s_centered_sub = s_peeled_full - np.mean(s_peeled_full, axis=0, keepdims=True)
+            s_stack_r = s_centered_sub.transpose(1, 0, 2).reshape(n_ports, -1)
             u_all, _, _ = np.linalg.svd(s_stack_r, full_matrices=False)
             u_k = u_all[:, :k_sub]
-            s_stack_c = s_peeled_full.reshape(-1, n_ports)
+            s_stack_c = s_centered_sub.reshape(-1, n_ports)
             _, _, vh_all = np.linalg.svd(s_stack_c, full_matrices=False)
             v_k = vh_all[:k_sub, :].conj().T
             s_mimo_full = np.einsum("ai,fab,bj->fij", u_k.conj(), s_peeled_full, v_k)
@@ -1582,7 +1601,7 @@ def check_intergrid_passivity(
         )
 
     if not pole_candidates:
-        if flat_channels > 0 and worst_grid_sigma < gamma:
+        if flat_channels > 0 and all_entries_flat and worst_grid_sigma < gamma:
             return CheckResult(
                 rule_id=rule_id,
                 category="forensics",
@@ -1965,6 +1984,7 @@ class ForensicsCheck:
                         tier=VerdictTier.HARD_VIOLATION,
                         status=CheckStatus.OUT_OF_SCOPE,
                         message="Abstained: device.passive is False.",
+                        details={"abstention_kind": "not_applicable"},
                     )
                 )
 
@@ -1986,6 +2006,7 @@ class ForensicsCheck:
                         tier=VerdictTier.HARD_VIOLATION,
                         status=CheckStatus.OUT_OF_SCOPE,
                         message="Abstained: device.reciprocal is False.",
+                        details={"abstention_kind": "not_applicable"},
                     )
                 )
         return results

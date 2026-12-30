@@ -757,6 +757,16 @@ def check_trl_kit(
     and Line electrical-length phase singularity proximity to 0/180 deg (Engen & Hoer 1979).
     """
     rule_id = "checks.fixture.trl_kit"
+    for p_name, p_val in (
+        ("singularity_margin_deg", singularity_margin_deg),
+        ("min_reflect_mag", min_reflect_mag),
+        ("max_thru_il_db", max_thru_il_db),
+        ("z_ref_ohm", z_ref_ohm),
+    ):
+        if not math.isfinite(float(p_val)):
+            raise ValueError(f"{p_name} must be finite, got {p_val!r}.")
+    if z_ref_ohm <= 0.0:
+        raise ValueError(f"z_ref_ohm must be > 0, got {z_ref_ohm!r}.")
     for label, net in (("thru", thru_net), ("reflect", reflect_net), ("line", line_net)):
         if not net.is_finite or not net.is_freq_strictly_ascending or net.n_freqs < 2:
             return CheckResult(
@@ -916,6 +926,15 @@ def check_vna_12term_error_box(
     trl_singularity_margin_deg: float = 20.0,
 ) -> CheckResult:
     """Audit TRL / SOLT / ECal 12-term VNA error box coefficients (read-only)."""
+    for p_name, p_val in (
+        ("max_directivity_db", max_directivity_db),
+        ("max_isolation_db", max_isolation_db),
+        ("max_tracking_ripple_db", max_tracking_ripple_db),
+        ("passivity_tol", passivity_tol),
+        ("trl_singularity_margin_deg", trl_singularity_margin_deg),
+    ):
+        if not math.isfinite(float(p_val)):
+            raise ValueError(f"{p_name} must be finite, got {p_val!r}.")
     required = ("e00", "e11", "e22")
     missing = [k for k in required if k not in error_terms or error_terms[k] is None]
     if missing:

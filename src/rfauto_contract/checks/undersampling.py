@@ -114,29 +114,36 @@ def check_undersampling(
                 else np.arange(f_norm.size, dtype=int)
             )
             f_sk_in = f_norm[sub_sk]
-            s_sk_in = net.s[sub_sk]
+            f_sk_hz = freqs[sub_sk]
+            step_sk_norm = float(np.median(np.diff(f_sk_in))) if f_sk_in.size >= 2 else step_norm
+            # Peel per-channel median linear group delay before sketchAAA so pure
+            # propagation delay does not trigger spurious high-order rational gaps.
+            s_sk_in = net.s[sub_sk].copy()
+            if f_sk_hz.size >= 3:
+                d_w_sk = 2.0 * np.pi * np.diff(f_sk_hz)
+                for ii in range(net.n_ports):
+                    for jj in range(net.n_ports):
+                        sig_sk = s_sk_in[:, ii, jj]
+                        if float(np.max(np.abs(sig_sk))) < 1e-3:
+                            continue
+                        prod_sk = sig_sk[1:] * np.conj(sig_sk[:-1])
+                        d_phi_sk = np.angle(prod_sk)
+                        valid_sk = (np.abs(sig_sk[1:]) > 1e-4) & (np.abs(sig_sk[:-1]) > 1e-4)
+                        if int(np.sum(valid_sk)) >= 2:
+                            tau_sk = -float(np.median(d_phi_sk[valid_sk] / d_w_sk[valid_sk]))
+                            s_sk_in[:, ii, jj] = sig_sk * np.exp(
+                                1j * 2.0 * np.pi * f_sk_hz * tau_sk
+                            )
             zj_s, fj_s, wj_s, _ = sketched_matrix_aaa(
                 f_sk_in, s_sk_in, tol=aaa_tol, max_order=min(20, f_sk_in.size // 2), n_sketches=8
             )
             sketched_aaa_ran = True
             if zj_s.size >= 2:
-                poles_s = aaa_poles(zj_s, wj_s)
-                for p_s in poles_s:
-                    if 0.01 < p_s.real < 0.99 and abs(p_s.imag) > 1e-9:
-                        fwhm_s = float(2.0 * abs(p_s.imag) / max(step_norm, 1e-12))
-                        min_pole_fwhm_ratio = min(min_pole_fwhm_ratio, fwhm_s)
-                        if fwhm_s < 1.5:
-                            hidden_resonances.append(
-                                {
-                                    "freq_hz": float(f_lo + p_s.real * f_span),
-                                    "fwhm_ratio": fwhm_s,
-                                    "intergrid_gap": max(worst_aaa_gap, 0.16),
-                                }
-                            )
-                # Evaluate sketched barycentric envelope on fine grid for gap detection
+                interior_sk = (fine_grid >= 0.02) & (fine_grid <= 0.98)
+                sk_gap_max = 0.0
                 for ch_i in range(fj_s.shape[1]):
                     r_sk_fine = aaa_eval(fine_grid, zj_s, fj_s[:, ch_i], wj_s)
-                    fin_m = np.isfinite(r_sk_fine)
+                    fin_m = np.isfinite(r_sk_fine) & interior_sk
                     if bool(np.any(fin_m)):
                         sk_peak = float(np.max(np.abs(r_sk_fine[fin_m])))
                         max_r_fine_mag = max(max_r_fine_mag, sk_peak)
@@ -150,9 +157,24 @@ def check_undersampling(
                             gap_s_arr = np.where(fin_m, gap_s_arr, -1.0)
                             ig_idx = int(np.argmax(gap_s_arr))
                             g_val = float(gap_s_arr[ig_idx])
+                            if g_val > sk_gap_max:
+                                sk_gap_max = g_val
                             if g_val > worst_aaa_gap:
                                 worst_aaa_gap = g_val
                                 worst_aaa_freq = float(f_lo + fine_grid[ig_idx] * f_span)
+                poles_s = aaa_poles(zj_s, wj_s)
+                for p_s in poles_s:
+                    if 0.01 < p_s.real < 0.99 and abs(p_s.imag) > 1e-9:
+                        fwhm_s = float(2.0 * abs(p_s.imag) / max(step_sk_norm, 1e-12))
+                        min_pole_fwhm_ratio = min(min_pole_fwhm_ratio, fwhm_s)
+                        if sk_gap_max > 0.05 and fwhm_s < 1.5:
+                            hidden_resonances.append(
+                                {
+                                    "freq_hz": float(f_lo + p_s.real * f_span),
+                                    "fwhm_ratio": fwhm_s,
+                                    "intergrid_gap": sk_gap_max,
+                                }
+                            )
         except Exception as exc:
             aaa_warnings.append(
                 {

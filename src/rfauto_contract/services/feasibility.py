@@ -68,17 +68,17 @@ def _normalize_prior_points(
         "s11_max_db",
         "nf_db",
         "ka",
+        "order",
     )
     if isinstance(spec_targets, dict):
-        for key in ("prior_points", "targets", "pareto_points", "specs"):
+        list_keys = ("prior_points", "targets", "pareto_points", "specs")
+        for key in list_keys:
             cand = spec_targets.get(key)
             if isinstance(cand, list):
                 src = "prior_point" if key == "prior_points" else "spec_target"
                 tagged_items.extend((src, p) for p in cand if isinstance(p, dict))
-                break
-        else:
-            if any(k in spec_targets for k in _target_keys):
-                tagged_items.append(("spec_target", spec_targets))
+        if any(k in spec_targets for k in _target_keys):
+            tagged_items.append(("spec_target", spec_targets))
     elif isinstance(spec_targets, list):
         tagged_items.extend(("spec_target", p) for p in spec_targets if isinstance(p, dict))
 
@@ -196,9 +196,29 @@ def _evaluate_targets_against_axes(
                 }
             )
 
+        t_f_raw = entry.get("f_ghz")
+        if t_f_raw is not None and float(t_f_raw) <= 0.0:
+            reasons.append(
+                {
+                    "axis": "input",
+                    "reason_code": "INVALID_F_GHZ",
+                    "source": source,
+                    "label": label,
+                    "field": "f_ghz",
+                    "target_value": round(float(t_f_raw), 6),
+                    "bound_value": 0.0,
+                    "message": f"{label}: f_ghz={t_f_raw} must be > 0.",
+                }
+            )
+
         t_bw_raw = entry.get("bw_frac")
         t_bw_val: float | None = float(t_bw_raw) if t_bw_raw is not None else None
         use_t_bw = t_bw_val is not None and source == "spec_target" and 0.0 < t_bw_val < 1.5
+        use_wider_prior_bw = (
+            t_bw_val is not None
+            and source == "prior_point"
+            and bw_frac < t_bw_val < 1.5
+        )
         if t_bw_val is not None and not (0.0 < t_bw_val < 1.5):
             reasons.append(
                 {
@@ -221,7 +241,7 @@ def _evaluate_targets_against_axes(
             rl_checks.append(("s11_max_db", -float(entry["s11_max_db"])))
         if rl_checks:
             eff_rl_ceil = rl_ceiling_db
-            if use_t_bw and t_bw_val is not None and t_bw_val != bw_frac:
+            if (use_t_bw or use_wider_prior_bw) and t_bw_val is not None and t_bw_val != bw_frac:
                 t_f_lo = f0_hz * (1.0 - 0.5 * t_bw_val)
                 t_f_hi = f0_hz * (1.0 + 0.5 * t_bw_val)
                 if t_f_lo > 0.0:
@@ -292,11 +312,16 @@ def _evaluate_targets_against_axes(
         if entry.get("s21_min_db") is not None:
             il_checks.append(("s21_min_db", -float(entry["s21_min_db"])))
         if il_checks:
+            eff_bw_il = t_bw_val if (use_t_bw and t_bw_val is not None) else bw_frac
             il_floor: float | None = cohn_il_order3_db
             ord_req = entry.get("order")
-            if ord_req is not None and bw_frac <= 0.15:
+            if eff_bw_il <= 0.15 and (ord_req is not None or use_t_bw):
                 il_floor = compute_cohn_il_db(
-                    int(ord_req), fbw=bw_frac, qu=qu_ref, prototype="chebyshev", ripple_db=0.1
+                    int(ord_req or 3),
+                    fbw=eff_bw_il,
+                    qu=qu_ref,
+                    prototype="chebyshev",
+                    ripple_db=0.1,
                 )
             elif il_floor is None and use_t_bw and t_bw_val is not None and t_bw_val <= 0.15:
                 il_floor = compute_cohn_il_db(
@@ -643,17 +668,22 @@ def compute_minimal_relaxations(feas_result: dict[str, Any]) -> list[dict[str, A
         fld = str(tv.get("field") or "")
         ax_name = str(tv.get("axis") or "")
         if t_val is not None and b_val is not None and fld:
-            denom = max(abs(float(b_val)), 1.0)
-            norm_cost = round(abs(float(t_val) - float(b_val)) / denom, 4)
+            disp_from = float(t_val)
+            disp_to = float(b_val)
+            if fld in ("s21_min_db", "s11_max_db"):
+                disp_from = -disp_from
+                disp_to = -disp_to
+            denom = max(abs(disp_to), 1.0)
+            norm_cost = round(abs(disp_from - disp_to) / denom, 4)
             relaxations.append(
                 {
                     "kind": "single",
                     "conflict_core": [ax_name],
-                    "changes": {fld: {"from": t_val, "to": b_val}},
+                    "changes": {fld: {"from": round(disp_from, 3), "to": round(disp_to, 3)}},
                     "normalized_cost": norm_cost,
                     "summary": (
-                        f"Relax {tv.get('label', 'target')}.{fld} from {t_val} to {b_val} "
-                        f"({tv.get('reason_code', 'BOUND_VIOLATION')})."
+                        f"Relax {tv.get('label', 'target')}.{fld} from {disp_from:.3g} "
+                        f"to {disp_to:.3g} ({tv.get('reason_code', 'BOUND_VIOLATION')})."
                     ),
                 }
             )

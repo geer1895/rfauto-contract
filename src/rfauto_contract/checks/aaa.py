@@ -195,6 +195,31 @@ def sketched_matrix_aaa(
         q_sk = q_real.astype(np.complex128)
         s_centered = s_flat - np.mean(s_flat, axis=0, keepdims=True)
         f_sk = s_centered @ q_sk
+        # Guard against SplitMix64 sketch null-space (e.g. symmetric reciprocal 4P modes):
+        # augment the sketch with the leading residual direction & top-curvature channels
+        # when uncaptured residual energy is non-trivial.
+        s_norm = float(np.linalg.norm(s_centered))
+        if s_norm > 1e-12:
+            proj_res = s_centered - f_sk @ q_sk.conj().T
+            res_norm = float(np.linalg.norm(proj_res))
+            if res_norm > 1e-6 * s_norm:
+                extra_vecs: list[npt.NDArray[np.complex128]] = []
+                _, _, vh_res = np.linalg.svd(proj_res, full_matrices=False)
+                if vh_res.shape[0] >= 1:
+                    extra_vecs.append(vh_res[0, :].conj())
+                if m_total >= 3:
+                    curv = np.max(np.abs(np.diff(s_centered, n=2, axis=0)), axis=0)
+                    top_curv = np.argsort(curv)[::-1][: min(2, n_ch)]
+                    for c_i in top_curv:
+                        if float(curv[c_i]) > 1e-6 * s_norm:
+                            e_vec = np.zeros(n_ch, dtype=np.complex128)
+                            e_vec[int(c_i)] = 1.0
+                            extra_vecs.append(e_vec)
+                if extra_vecs:
+                    q_aug = np.column_stack([q_sk, *extra_vecs])
+                    q_aug_orth, _ = np.linalg.qr(q_aug, mode="reduced")
+                    f_sk = s_centered @ q_aug_orth
+                    n_sk = int(f_sk.shape[1])
 
     f_scale = max(float(np.max(np.abs(f_sk))), 1e-12)
     abs_tol = max(float(tol), 1e-12) * f_scale

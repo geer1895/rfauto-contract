@@ -101,6 +101,12 @@ def diagnose_network(
     S_ij never contaminate measured entries (no renormalization across the mask).
     """
     origin = _validate_origin(origin)
+    if z_ref_ohm is not None and measured_mask is None:
+        from rfauto_contract.core.renorm import renormalize_network
+
+        if not np.isfinite(float(z_ref_ohm)) or float(z_ref_ohm) <= 0.0:
+            raise ValueError(f"z_ref_ohm must be finite and > 0, got {z_ref_ohm!r}")
+        net = renormalize_network(net, z_ref=float(z_ref_ohm))
     r_int = check_integrity(net, measured_mask=measured_mask)
     r_pas = check_passivity(
         net,
@@ -141,7 +147,7 @@ def diagnose_network(
         r_pas.status == CheckStatus.PASS
         and measured_mask is None
         and not is_active
-        and net.n_ports <= 16
+        and net.n_ports <= 128
         and net.n_freqs >= 11
     ):
         r_ig = check_intergrid_passivity(net, artifact_origin=origin)

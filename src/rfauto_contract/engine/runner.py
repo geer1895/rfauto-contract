@@ -79,6 +79,10 @@ def _compute_credibility_states(
             ):
                 evidence_complete = False
                 blocking_reasons.append("partial_measured_mask:passivity_necessary_only")
+            elif r.details.get("measured_mask_ignored"):
+                evidence_complete = False
+                if "measured_mask_ignored" not in blocking_reasons:
+                    blocking_reasons.append("measured_mask_ignored")
             elif r.rule_id == "checks.pdn.signoff" and r.details.get("singular_pole_detected"):
                 blocking_reasons.append("pdn:singular_anti_resonance_pole")
 
@@ -177,13 +181,34 @@ def _summarize_report(
     )
     missing_nom_for_specs = (not bounds_only) and bool(spec.specs) and (not nominal_present)
 
+    forensics_clean = all(
+        r.status != CheckStatus.FAIL
+        for r in results
+        if r.category == "forensics"
+    )
+    cred_states = _compute_credibility_states(
+        spec,
+        results,
+        has_hard=has_hard,
+        has_fail=has_fail,
+        forensics_clean=forensics_clean,
+        bounds_only=bounds_only,
+        nominal_present=nominal_present,
+    )
+    incomplete_evidence = (not bounds_only) and (
+        spec_oos
+        or missing_nom_for_specs
+        or (not cred_states["evidence_complete"])
+        or (not cred_states["physics_verified"])
+    )
+
     if has_hard:
         overall = CheckStatus.FAIL
         exit_code = 2
     elif has_fail:
         overall = CheckStatus.FAIL
         exit_code = 1
-    elif spec_oos or missing_nom_for_specs:
+    elif incomplete_evidence:
         # Unified with diagnose_network: incomplete required evidence -> OUT_OF_SCOPE, exit 1.
         overall = CheckStatus.OUT_OF_SCOPE
         exit_code = 1
@@ -201,21 +226,6 @@ def _summarize_report(
         r for r in results if r.rule_id == "checks.corners.yield" and r.measured is not None
     ]
     corner_yield = corner_res[0].measured if corner_res else None
-
-    forensics_clean = all(
-        r.status != CheckStatus.FAIL
-        for r in results
-        if r.category == "forensics"
-    )
-    cred_states = _compute_credibility_states(
-        spec,
-        results,
-        has_hard=has_hard,
-        has_fail=has_fail,
-        forensics_clean=forensics_clean,
-        bounds_only=bounds_only,
-        nominal_present=nominal_present,
-    )
 
     draft = ContractReport(
         schema_version=spec.schema_version,

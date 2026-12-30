@@ -589,6 +589,13 @@ def compute_ndf_loop_stability(
         )
     if max_phase_step_deg <= 0.0 or not math.isfinite(max_phase_step_deg):
         raise ValueError("max_phase_step_deg must be a finite positive number.")
+    for p_name, p_val in (
+        ("min_ndf_dist", min_ndf_dist),
+        ("min_gain_margin_db", min_gain_margin_db),
+        ("min_phase_margin_deg", min_phase_margin_deg),
+    ):
+        if p_val is not None and not math.isfinite(float(p_val)):
+            raise ValueError(f"{p_name} must be finite, got {p_val!r}.")
 
     freqs = np.asarray(freqs_hz, dtype=np.float64)
     if freqs.ndim != 1 or freqs.size < 2:
