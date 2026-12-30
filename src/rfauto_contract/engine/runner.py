@@ -184,8 +184,9 @@ def _summarize_report(
         overall = CheckStatus.FAIL
         exit_code = 1
     elif spec_oos or missing_nom_for_specs:
+        # Unified with diagnose_network: incomplete required evidence -> OUT_OF_SCOPE, exit 1.
         overall = CheckStatus.OUT_OF_SCOPE
-        exit_code = 0
+        exit_code = 1
     elif has_warn:
         overall = CheckStatus.WARN
         exit_code = 0

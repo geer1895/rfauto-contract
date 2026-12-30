@@ -54,6 +54,14 @@ class SuiteValidationReport:
         return not (self.strict and self.warnings > 0)
 
     def to_dict(self) -> dict[str, Any]:
+        if self.ok:
+            ec = 0
+        elif any(it.exit_code == 2 for it in self.items):
+            ec = 2
+        elif any(it.exit_code == 3 for it in self.items):
+            ec = 3
+        else:
+            ec = 1
         return {
             "root": str(self.root),
             "strict": self.strict,
@@ -62,6 +70,7 @@ class SuiteValidationReport:
             "warnings": self.warnings,
             "failed": self.failed,
             "ok": self.ok,
+            "exit_code": ec,
             "items": [
                 {
                     "path": str(it.path),

@@ -56,6 +56,20 @@ def _sigmoid(x: float) -> float:
     return z / (1.0 + z)
 
 
+def _is_physics_verified_for_scoring(report: ContractReport) -> bool:
+    """Fail-closed check: OUT_OF_SCOPE or non-True credibility_states.physics_verified fails."""
+    if report.overall_status == CheckStatus.OUT_OF_SCOPE:
+        return False
+    meta = report.metadata or {}
+    if "credibility_states" in meta:
+        cred = meta.get("credibility_states")
+        if not isinstance(cred, Mapping):
+            return False
+        if cred.get("physics_verified") is not True:
+            return False
+    return bool(report.forensics_clean and not report.has_hard_violation)
+
+
 def compute_rlvr_reward(report: ContractReport) -> RLVRRewardSummary:
     """Decompose ContractReport into multiplicative physics-gated minimax RLVR reward.
 
@@ -82,6 +96,7 @@ def compute_rlvr_reward(report: ContractReport) -> RLVRRewardSummary:
     )
     bounds_valid = 0.0 if (has_bound_fail or io_error) else 1.0
 
+    phys_verified = _is_physics_verified_for_scoring(report)
     forensics_results = [
         r
         for r in report.results
@@ -90,8 +105,21 @@ def compute_rlvr_reward(report: ContractReport) -> RLVRRewardSummary:
     if forensics_results:
         n_forensics_ok = sum(1 for r in forensics_results if r.status == CheckStatus.PASS)
         forensics_score = n_forensics_ok / len(forensics_results)
+        if not phys_verified and (
+            report.overall_status == CheckStatus.OUT_OF_SCOPE
+            or (
+                isinstance((report.metadata or {}).get("credibility_states"), Mapping)
+                and (report.metadata or {})["credibility_states"].get("physics_verified")
+                is not True
+            )
+            or (
+                "credibility_states" in (report.metadata or {})
+                and not isinstance((report.metadata or {}).get("credibility_states"), Mapping)
+            )
+        ):
+            forensics_score = 0.0
     else:
-        forensics_score = 1.0 if report.forensics_clean else 0.0
+        forensics_score = 1.0 if phys_verified else 0.0
 
     spec_results = [r for r in report.results if r.category == "spec"]
     minimax_norm: float | None = None
@@ -106,6 +134,8 @@ def compute_rlvr_reward(report: ContractReport) -> RLVRRewardSummary:
         n_pass = sum(1 for r in spec_results if r.status == CheckStatus.PASS)
         pass_ratio = n_pass / len(spec_results)
         spec_progress = _clamp(0.5 * (2.0 * pass_ratio - 1.0) + 0.5 * margin_term, -1.0, 1.0)
+    elif report.overall_status == CheckStatus.OUT_OF_SCOPE:
+        spec_progress = 0.0
     else:
         spec_progress = 1.0 if report.exit_code == 0 else -1.0
 
@@ -141,7 +171,12 @@ def compute_rlvr_reward(report: ContractReport) -> RLVRRewardSummary:
             total_reward=-0.50,
         )
 
-    phys_ok = report.forensics_clean and (not has_bound_fail) and (not report.has_hard_violation)
+    phys_ok = (
+        phys_verified
+        and report.forensics_clean
+        and (not has_bound_fail)
+        and (not report.has_hard_violation)
+    )
     phys_gate = 1.0 if phys_ok else 0.0
 
     if not phys_ok:
@@ -204,8 +239,10 @@ def score_runs(
         task_id = str(rec.get("task_id") or report.task_id or report.contract_name)
         passed = (
             report.exit_code == 0
+            and report.overall_status != CheckStatus.OUT_OF_SCOPE
             and not report.has_hard_violation
             and report.forensics_clean
+            and _is_physics_verified_for_scoring(report)
         )
         grouped[model][task_id].append(
             {
@@ -264,7 +301,7 @@ def score_runs(
 
             for a in attempts:
                 rep: ContractReport = a["report"]
-                forensics_flags.append(1.0 if rep.forensics_clean else 0.0)
+                forensics_flags.append(1.0 if _is_physics_verified_for_scoring(rep) else 0.0)
                 if rep.worst_spec_margin is not None:
                     margins.append(float(rep.worst_spec_margin))
                 if rep.corner_yield is not None:

@@ -8,10 +8,11 @@ import json
 import math
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import typer
 
+from rfauto_contract.core.enums import CheckStatus
 from rfauto_contract.core.models import ContractReport, ContractSpec, NetworkData
 from rfauto_contract.core.protocols import Reporter
 from rfauto_contract.core.text_io import read_text_auto
@@ -151,16 +152,97 @@ def _parse_scan_angles(raw: str) -> list[tuple[float, float]]:
     return angles
 
 
-def _load_json_dict(path: Path, label: str) -> dict[str, Any]:
+def _fail_cli(
+    message: str,
+    *,
+    code: int = 3,
+    error_code: str = "CLI_ERROR",
+    as_json: bool = False,
+    emit: bool = True,
+    exc: BaseException | None = None,
+) -> NoReturn:
+    """Exit CLI with a unified error contract (structured JSON envelope when as_json=True)."""
+    rc = int(code)
+    if emit:
+        if as_json:
+            typer.echo(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "exit_code": rc,
+                        "error_code": error_code,
+                        "message": message,
+                    },
+                    ensure_ascii=False,
+                    allow_nan=False,
+                )
+            )
+        else:
+            typer.echo(message, err=True)
+    if exc is not None:
+        raise typer.Exit(code=rc) from exc
+    raise typer.Exit(code=rc)
+
+
+def _apply_undersampling_guard(
+    net: NetworkData,
+    payload: dict[str, Any],
+    *,
+    strict: bool = False,
+) -> tuple[dict[str, Any], int]:
+    """Attach undersampling diagnostics and abstain OUT_OF_SCOPE on severe undersampling."""
+    from rfauto_contract.checks.undersampling import check_undersampling
+
+    u_res = check_undersampling(net)
+    cur_ec = int(payload.get("exit_code", 0))
+    if u_res.status not in (CheckStatus.FAIL, CheckStatus.WARN):
+        payload["exit_code"] = cur_ec
+        return payload, cur_ec
+
+    u_dump = u_res.model_dump(mode="json")
+    u_reason = str((u_res.details or {}).get("reason_code") or "")
+    is_severe = (u_res.status == CheckStatus.FAIL) or (u_reason == "UNDERSAMPLED_RESONANCE")
+
+    if is_severe and cur_ec != 2:
+        abstain = dict(payload)
+        abstain["status"] = CheckStatus.OUT_OF_SCOPE.value
+        abstain["reason_code"] = "UNDERSAMPLED_RESONANCE"
+        abstain["undersampling"] = u_dump
+        abstain["remediation_hint"] = u_res.remediation_hint
+        abstain["message"] = f"Abstained (UNDERSAMPLED_RESONANCE): {u_res.message}"
+        ec = 1 if strict else 0
+        abstain["exit_code"] = ec
+        return abstain, ec
+
+    updated = dict(payload)
+    updated["undersampling"] = u_dump
+    if strict and cur_ec == 0 and u_res.status == CheckStatus.WARN:
+        updated["exit_code"] = 1
+        updated["strict_escalated"] = True
+        return updated, 1
+    updated["exit_code"] = cur_ec
+    return updated, cur_ec
+
+
+def _load_json_dict(path: Path, label: str, *, as_json: bool = False) -> dict[str, Any]:
     """Load and validate a JSON object from disk."""
     try:
         parsed = json.loads(read_text_auto(path))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        typer.echo(f"{label} error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"{label} error: {exc}",
+            code=3,
+            error_code="JSON_LOAD_ERROR",
+            as_json=as_json,
+            exc=exc,
+        )
     if not isinstance(parsed, dict):
-        typer.echo(f"{label} error: expected JSON object in {path}", err=True)
-        raise typer.Exit(code=3)
+        _fail_cli(
+            f"{label} error: expected JSON object in {path}",
+            code=3,
+            error_code="JSON_SCHEMA_ERROR",
+            as_json=as_json,
+        )
     return parsed
 
 
@@ -202,20 +284,22 @@ def _emit_report(
     if not formats:
         formats = ["cli"]
     if out_dir is None and len(formats) > 1:
-        typer.echo(
+        _fail_cli(
             f"Multiple formats ({','.join(formats)}) require --out-dir to avoid dropping outputs.",
-            err=True,
+            code=3,
+            error_code="INVALID_FORMAT_OPTIONS",
+            as_json=("json" in formats),
         )
-        raise typer.Exit(code=3)
 
     for fmt in formats:
         entry = _REPORTERS.get(fmt)
         if entry is None:
-            typer.echo(
+            _fail_cli(
                 f"Unsupported format {fmt!r}. Choose from: cli,json,markdown,html,junit,sarif.",
-                err=True,
+                code=3,
+                error_code="UNSUPPORTED_FORMAT",
+                as_json=("json" in formats and out_dir is None),
             )
-            raise typer.Exit(code=3)
         reporter, filename = entry
         if fmt == "html" and isinstance(reporter, SingleFileHtmlReporter):
             rendered = reporter.render(

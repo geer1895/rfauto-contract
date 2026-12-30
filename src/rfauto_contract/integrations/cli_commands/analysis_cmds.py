@@ -12,6 +12,8 @@ import typer
 
 from rfauto_contract.core.text_io import read_text_auto
 from rfauto_contract.integrations.cli_commands._common import (
+    _apply_undersampling_guard,
+    _fail_cli,
     _load_json_dict,
     _parse_complex_weights,
     _parse_diff_pairs,
@@ -46,11 +48,15 @@ def feasibility(
     html_out: Annotated[
         Path | None, typer.Option("--html", help="Write zero-CDN SVG radar HTML report.")
     ] = None,
+    strict: Annotated[
+        bool,
+        typer.Option("--strict", help="Elevate WARN axes to infeasible (exit 1)."),
+    ] = False,
 ) -> None:
     """Compute a deterministic pre-flight RF physical feasibility map across 4 bounds."""
     prior_points: list[dict[str, Any]] | None = None
     if prior_points_file is not None:
-        prior_doc = _load_json_dict(prior_points_file, "Prior points")
+        prior_doc = _load_json_dict(prior_points_file, "Prior points", as_json=(out is None))
         for key in ("prior_points", "targets", "pareto_points", "specs"):
             raw_pts = prior_doc.get(key)
             if isinstance(raw_pts, list):
@@ -67,10 +73,16 @@ def feasibility(
             er=er,
             loss_budget_db=loss_budget_db,
             prior_points=prior_points,
+            strict=strict,
         )
     except ValueError as exc:
-        typer.echo(f"Feasibility input error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"Feasibility input error: {exc}",
+            code=3,
+            error_code="FEASIBILITY_INPUT_ERROR",
+            as_json=(out is None),
+            exc=exc,
+        )
 
     feasible = bool(result.get("feasible", True))
     result["exit_code"] = 0 if feasible else 1
@@ -125,37 +137,53 @@ def budget(
     `examples/link_budget_demo.yaml`.
     """
     if as_json and markdown:
-        typer.echo(
+        _fail_cli(
             "Error: --json and --markdown are mutually exclusive on `budget`.",
-            err=True,
+            code=3,
+            error_code="INVALID_FLAGS",
+            as_json=as_json,
         )
-        raise typer.Exit(code=3)
     try:
         spec = load_budget_file(link_yaml)
     except LinkBudgetLoadError as exc:
-        typer.echo(f"Link budget error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"Link budget error: {exc}",
+            code=3,
+            error_code="BUDGET_LOAD_ERROR",
+            as_json=as_json,
+            exc=exc,
+        )
 
     if html_out is not None and html_out.exists() and not force:
-        typer.echo(f"Refusing to overwrite existing file: {html_out} (pass --force).", err=True)
-        raise typer.Exit(code=3)
+        _fail_cli(
+            f"Refusing to overwrite existing file: {html_out} (pass --force).",
+            code=3,
+            error_code="FILE_EXISTS",
+            as_json=as_json,
+        )
 
     if emit_contracts_dir is not None and emit_contracts_dir.exists() and not force:
         existing_yamls = list(emit_contracts_dir.glob("*.yaml"))
         if existing_yamls:
-            typer.echo(
+            _fail_cli(
                 f"Refusing to overwrite existing stage contracts in {emit_contracts_dir} "
                 "(pass --force).",
-                err=True,
+                code=3,
+                error_code="FILE_EXISTS",
+                as_json=as_json,
             )
-            raise typer.Exit(code=3)
 
     base_dir = link_yaml.resolve().parent
     try:
         res = evaluate_link_budget(spec, base_dir=base_dir)
     except LinkBudgetLoadError as exc:
-        typer.echo(f"Link budget error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"Link budget error: {exc}",
+            code=3,
+            error_code="BUDGET_EVAL_ERROR",
+            as_json=as_json,
+            exc=exc,
+        )
 
     bb_res: dict[str, Any] | None = None
     if broadband:
@@ -164,8 +192,13 @@ def budget(
         try:
             bb_res = evaluate_broadband_for_spec(spec, base_dir=base_dir)
         except (LinkBudgetLoadError, ValueError, FileNotFoundError) as exc:
-            typer.echo(f"Broadband budget error: {exc}", err=True)
-            raise typer.Exit(code=3) from exc
+            _fail_cli(
+                f"Broadband budget error: {exc}",
+                code=3,
+                error_code="BUDGET_BROADBAND_ERROR",
+                as_json=as_json,
+                exc=exc,
+            )
 
     eff_exit = int(res.exit_code)
     eff_status = res.overall_status.value
@@ -240,6 +273,10 @@ def fixture_cmd(
         float | None,
         typer.Option("--eps-eff", help="Effective permittivity for TDR mm fault localization."),
     ] = None,
+    strict: Annotated[
+        bool,
+        typer.Option("--strict", help="Exit 1 on WARN or OUT_OF_SCOPE abstention."),
+    ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
 ) -> None:
     """Run read-only IEEE Std 370 fixture & de-embedding quality forensics."""
@@ -253,16 +290,22 @@ def fixture_cmd(
 
     mode_key = mode.strip().lower()
     if mode_key not in ("2x-thru", "1x-reflect", "4n", "deembed"):
-        typer.echo(
+        _fail_cli(
             f"Unsupported fixture mode: {mode!r} (expected 2x-thru|1x-reflect|4n|deembed)",
-            err=True,
+            code=3,
+            error_code="INVALID_FIXTURE_MODE",
+            as_json=as_json,
         )
-        raise typer.Exit(code=3)
     try:
         net = load_touchstone(artifact)
     except (TouchstoneLoadError, ValueError, FileNotFoundError) as exc:
-        typer.echo(f"Fixture load error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"Fixture load error: {exc}",
+            code=3,
+            error_code="FIXTURE_LOAD_ERROR",
+            as_json=as_json,
+            exc=exc,
+        )
 
     try:
         if mode_key == "2x-thru":
@@ -274,15 +317,28 @@ def fixture_cmd(
         else:
             res = check_deembed_quality(net, z_ref_ohm=z_ref_ohm, eps_eff=eps_eff)
     except ValueError as exc:
-        typer.echo(f"Fixture parameter error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"Fixture parameter error: {exc}",
+            code=3,
+            error_code="FIXTURE_PARAM_ERROR",
+            as_json=as_json,
+            exc=exc,
+        )
 
+    payload = res.model_dump(mode="json")
+    ec = (
+        2
+        if res.status == CheckStatus.FAIL and res.tier == VerdictTier.HARD_VIOLATION
+        else (1 if res.status == CheckStatus.FAIL else 0)
+    )
+    payload["exit_code"] = ec
+    payload, ec = _apply_undersampling_guard(net, payload, strict=strict)
     if as_json:
-        typer.echo(json.dumps(res.model_dump(mode="json"), indent=2, allow_nan=False))
+        typer.echo(json.dumps(payload, indent=2, allow_nan=False))
     else:
-        typer.echo(f"{res.status.value}: {res.message}")
-    if res.status == CheckStatus.FAIL:
-        raise typer.Exit(code=2 if res.tier == VerdictTier.HARD_VIOLATION else 1)
+        typer.echo(f"{payload['status']}: {payload['message']}")
+    if ec != 0:
+        raise typer.Exit(code=ec)
 
 
 def si_pi_cmd(
@@ -332,6 +388,10 @@ def si_pi_cmd(
     out: Annotated[
         Path | None, typer.Option("--out", help="Optional si_pi_com JSON output path.")
     ] = None,
+    strict: Annotated[
+        bool,
+        typer.Option("--strict", help="Exit 1 on WARN or OUT_OF_SCOPE abstention."),
+    ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
 ) -> None:
     """Run read-only SI/PI transient eye & simplified analytical COM/ERL signoff."""
@@ -342,15 +402,24 @@ def si_pi_cmd(
 
     mod_low = modulation.strip().lower()
     if mod_low not in ("nrz", "pam4"):
-        typer.echo(f"Unsupported modulation: {modulation!r} (expected nrz|pam4)", err=True)
-        raise typer.Exit(code=3)
+        _fail_cli(
+            f"Unsupported modulation: {modulation!r} (expected nrz|pam4)",
+            code=3,
+            error_code="INVALID_MODULATION",
+            as_json=as_json,
+        )
     parsed_pairs: list[tuple[int, int]] | None = None
     if diff_pairs is not None:
         try:
             parsed_pairs = _parse_diff_pairs(diff_pairs)
         except Exception as exc:
-            typer.echo(f"Invalid --diff-pairs: {exc}", err=True)
-            raise typer.Exit(code=3) from exc
+            _fail_cli(
+                f"Invalid --diff-pairs: {exc}",
+                code=3,
+                error_code="INVALID_DIFF_PAIRS",
+                as_json=as_json,
+                exc=exc,
+            )
     try:
         spec_kw: dict[str, Any] = {
             "bit_rate_gbps": bit_rate_gbps,
@@ -374,19 +443,38 @@ def si_pi_cmd(
             next_aggressors=list(next_aggressor) if next_aggressor else None,
         )
     except Exception as exc:
-        typer.echo(f"SI/PI error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"SI/PI error: {exc}",
+            code=3,
+            error_code="SI_PI_ERROR",
+            as_json=as_json,
+            exc=exc,
+        )
+    payload = res.model_dump(mode="json")
+    ec = (
+        2
+        if res.status == CheckStatus.FAIL and res.tier == VerdictTier.HARD_VIOLATION
+        else (1 if res.status == CheckStatus.FAIL else 0)
+    )
+    payload["exit_code"] = ec
+    if channel.suffix.lower() not in (".subckt", ".sp", ".cir", ".lib", ".inc"):
+        try:
+            net_ch = load_touchstone(channel)
+        except Exception:  # noqa: BLE001
+            net_ch = None
+        if net_ch is not None:
+            payload, ec = _apply_undersampling_guard(net_ch, payload, strict=strict)
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(
             json.dumps(res.details, indent=2, allow_nan=False) + "\n", encoding="utf-8"
         )
     if as_json:
-        typer.echo(json.dumps(res.model_dump(mode="json"), indent=2, allow_nan=False))
+        typer.echo(json.dumps(payload, indent=2, allow_nan=False))
     else:
-        typer.echo(f"{res.status.value}: {res.message}")
-    if res.status == CheckStatus.FAIL:
-        raise typer.Exit(code=2 if res.tier == VerdictTier.HARD_VIOLATION else 1)
+        typer.echo(f"{payload['status']}: {payload['message']}")
+    if ec != 0:
+        raise typer.Exit(code=ec)
 
 
 def pdn_cmd(
@@ -404,6 +492,10 @@ def pdn_cmd(
     out: Annotated[
         Path | None, typer.Option("--out", help="Optional pdn_signoff JSON output path.")
     ] = None,
+    strict: Annotated[
+        bool,
+        typer.Option("--strict", help="Exit 1 on WARN or OUT_OF_SCOPE abstention."),
+    ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
 ) -> None:
     """Run read-only PDN target impedance & anti-resonance signoff."""
@@ -414,8 +506,12 @@ def pdn_cmd(
 
     mode_low = mode.strip().lower()
     if mode_low not in ("auto", "z11", "shunt_thru_z21"):
-        typer.echo(f"Unsupported mode: {mode!r}", err=True)
-        raise typer.Exit(code=3)
+        _fail_cli(
+            f"Unsupported mode: {mode!r}",
+            code=3,
+            error_code="INVALID_PDN_MODE",
+            as_json=as_json,
+        )
     try:
         spec = PdnSignoffSpec(
             vdd_v=vdd_v,
@@ -425,21 +521,37 @@ def pdn_cmd(
         )
         res = evaluate_pdn_signoff(artifact, spec)
     except Exception as exc:
-        typer.echo(f"PDN error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"PDN error: {exc}",
+            code=3,
+            error_code="PDN_ERROR",
+            as_json=as_json,
+            exc=exc,
+        )
+    payload = res.model_dump(mode="json")
+    ec = (
+        2
+        if res.tier == VerdictTier.HARD_VIOLATION and res.status == CheckStatus.FAIL
+        else (1 if res.status == CheckStatus.FAIL else 0)
+    )
+    payload["exit_code"] = ec
+    try:
+        net_pdn = load_touchstone(artifact)
+    except Exception:  # noqa: BLE001
+        net_pdn = None
+    if net_pdn is not None:
+        payload, ec = _apply_undersampling_guard(net_pdn, payload, strict=strict)
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(
             json.dumps(res.details, indent=2, allow_nan=False) + "\n", encoding="utf-8"
         )
     if as_json:
-        typer.echo(json.dumps(res.model_dump(mode="json"), indent=2, allow_nan=False))
+        typer.echo(json.dumps(payload, indent=2, allow_nan=False))
     else:
-        typer.echo(f"{res.status.value}: {res.message}")
-    if res.tier == VerdictTier.HARD_VIOLATION and res.status == CheckStatus.FAIL:
-        raise typer.Exit(code=2)
-    if res.status == CheckStatus.FAIL:
-        raise typer.Exit(code=1)
+        typer.echo(f"{payload['status']}: {payload['message']}")
+    if ec != 0:
+        raise typer.Exit(code=ec)
 
 
 def spurious_cmd(
@@ -483,12 +595,20 @@ def spurious_cmd(
 
     inj_low = injection.strip().lower()
     if inj_low not in ("auto", "high_side", "low_side"):
-        typer.echo(f"Unsupported injection: {injection!r}", err=True)
-        raise typer.Exit(code=3)
+        _fail_cli(
+            f"Unsupported injection: {injection!r}",
+            code=3,
+            error_code="INVALID_INJECTION",
+            as_json=as_json,
+        )
     mode_low = mode.strip().lower()
     if mode_low not in ("downconvert", "upconvert"):
-        typer.echo(f"Unsupported mode: {mode!r}", err=True)
-        raise typer.Exit(code=3)
+        _fail_cli(
+            f"Unsupported mode: {mode!r}",
+            code=3,
+            error_code="INVALID_MODE",
+            as_json=as_json,
+        )
     table_override: dict[str, float] | None = None
     if spur_table_dbc is not None:
         try:
@@ -499,8 +619,13 @@ def spurious_cmd(
                 raise ValueError("--spur-table-dbc must decode to a JSON object.")
             table_override = {str(k): float(v) for k, v in parsed_tbl.items()}
         except Exception as exc:
-            typer.echo(f"Invalid --spur-table-dbc: {exc}", err=True)
-            raise typer.Exit(code=3) from exc
+            _fail_cli(
+                f"Invalid --spur-table-dbc: {exc}",
+                code=3,
+                error_code="INVALID_SPUR_TABLE",
+                as_json=as_json,
+                exc=exc,
+            )
     try:
         spec = SpuriousPlanSpec(
             f_rf_min_hz=f_rf_min_ghz * 1e9,
@@ -519,8 +644,15 @@ def spurious_cmd(
         )
         res = evaluate_spurious_plan(spec)
     except Exception as exc:
-        typer.echo(f"Spurious plan error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"Spurious plan error: {exc}",
+            code=3,
+            error_code="SPURIOUS_PLAN_ERROR",
+            as_json=as_json,
+            exc=exc,
+        )
+    sp_ec = 1 if res["status"] == "FAIL" else 0
+    res["exit_code"] = sp_ec
     if as_json:
         typer.echo(json.dumps(res, indent=2, allow_nan=False))
     else:
@@ -530,8 +662,8 @@ def spurious_cmd(
             f"{res['status']}: recommended={best}, hits={plan['in_band_hit_count']}, "
             f"critical={plan['critical_hit_count']}, worst={plan['worst_spur_dbc']} dBc"
         )
-    if res["status"] == "FAIL":
-        raise typer.Exit(code=1)
+    if sp_ec != 0:
+        raise typer.Exit(code=sp_ec)
 
 
 def stability_cmd(
@@ -556,6 +688,10 @@ def stability_cmd(
     z_ref_ohm: Annotated[
         float, typer.Option("--z-ref", help="Reference impedance in Ohm.")
     ] = 50.0,
+    strict: Annotated[
+        bool,
+        typer.Option("--strict", help="Exit 1 on WARN or OUT_OF_SCOPE abstention."),
+    ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
 ) -> None:
     """Compute 2-port Rollett K/B1, Edwards-Sinsky mu1/mu2, circles, MAG/MSG or N-port check."""
@@ -567,8 +703,13 @@ def stability_cmd(
         try:
             parsed_pairs = _parse_diff_pairs(diff_pairs)
         except Exception as exc:
-            typer.echo(f"Invalid --diff-pairs: {exc}", err=True)
-            raise typer.Exit(code=3) from exc
+            _fail_cli(
+                f"Invalid --diff-pairs: {exc}",
+                code=3,
+                error_code="INVALID_DIFF_PAIRS",
+                as_json=as_json,
+                exc=exc,
+            )
 
     try:
         net = load_touchstone(sparam)
@@ -587,11 +728,20 @@ def stability_cmd(
             z_ref=z_ref_ohm,
         )
     except (TouchstoneLoadError, ValueError, FileNotFoundError) as exc:
-        typer.echo(f"Stability error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"Stability error: {exc}",
+            code=3,
+            error_code="STABILITY_ERROR",
+            as_json=as_json,
+            exc=exc,
+        )
 
+    res["exit_code"] = 1 if res["status"] == "FAIL" else 0
+    res, ec = _apply_undersampling_guard(net, res, strict=strict)
     if as_json:
         typer.echo(json.dumps(res, indent=2, allow_nan=False))
+    elif res.get("status") == "OUT_OF_SCOPE":
+        typer.echo(f"{res['status']}: {res.get('message', '')}")
     elif res["n_ports"] == 2:
         s = res["summary"]
         typer.echo(
@@ -605,8 +755,8 @@ def stability_cmd(
             f"{res['status']}: {res['n_ports']}-port sufficient passive stable="
             f"{res['sufficient_passive_stable']} (max sigma_max={res['max_sigma_max']})"
         )
-    if res["status"] == "FAIL":
-        raise typer.Exit(code=1)
+    if ec != 0:
+        raise typer.Exit(code=ec)
 
 
 def tdr_cmd(
@@ -627,6 +777,10 @@ def tdr_cmd(
             help="auto | hermitian_irfft | causal_windowed_tdr.",
         ),
     ] = "auto",
+    strict: Annotated[
+        bool,
+        typer.Option("--strict", help="Exit 1 on WARN or OUT_OF_SCOPE abstention."),
+    ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
 ) -> None:
     """Compute TDR impedance profile and millimeter-precision discontinuity localization."""
@@ -637,8 +791,12 @@ def tdr_cmd(
 
     m_low = method.strip().lower()
     if m_low not in ("auto", "hermitian_irfft", "causal_windowed_tdr"):
-        typer.echo(f"Unsupported TDR method: {method!r}", err=True)
-        raise typer.Exit(code=3)
+        _fail_cli(
+            f"Unsupported TDR method: {method!r}",
+            code=3,
+            error_code="INVALID_TDR_METHOD",
+            as_json=as_json,
+        )
     try:
         net = load_touchstone(sparam)
         res = check_tdr_profile(
@@ -652,15 +810,28 @@ def tdr_cmd(
             eps_eff=eps_eff,
         )
     except (TouchstoneLoadError, ValueError, FileNotFoundError) as exc:
-        typer.echo(f"TDR error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"TDR error: {exc}",
+            code=3,
+            error_code="TDR_ERROR",
+            as_json=as_json,
+            exc=exc,
+        )
 
+    payload = res.model_dump(mode="json")
+    ec = (
+        2
+        if res.status == CheckStatus.FAIL and res.tier == VerdictTier.HARD_VIOLATION
+        else (1 if res.status == CheckStatus.FAIL else 0)
+    )
+    payload["exit_code"] = ec
+    payload, ec = _apply_undersampling_guard(net, payload, strict=strict)
     if as_json:
-        typer.echo(json.dumps(res.model_dump(mode="json"), indent=2, allow_nan=False))
+        typer.echo(json.dumps(payload, indent=2, allow_nan=False))
     else:
-        typer.echo(f"{res.status.value}: {res.message}")
-    if res.status == CheckStatus.FAIL:
-        raise typer.Exit(code=2 if res.tier == VerdictTier.HARD_VIOLATION else 1)
+        typer.echo(f"{payload['status']}: {payload['message']}")
+    if ec != 0:
+        raise typer.Exit(code=ec)
 
 
 def filter_audit_cmd(
@@ -681,6 +852,10 @@ def filter_audit_cmd(
     z_ref_ohm: Annotated[
         float, typer.Option("--z-ref", help="Reference impedance in Ohm.")
     ] = 50.0,
+    strict: Annotated[
+        bool,
+        typer.Option("--strict", help="Exit 1 on WARN or OUT_OF_SCOPE abstention."),
+    ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Emit structured JSON output.")] = False,
 ) -> None:
     """Read-only filter forensics: poles/zeros, Q_u, and T-10 gated Cameron N+2 matrix."""
@@ -698,15 +873,28 @@ def filter_audit_cmd(
             z_ref_ohm=z_ref_ohm,
         )
     except (TouchstoneLoadError, ValueError, FileNotFoundError) as exc:
-        typer.echo(f"Filter audit error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"Filter audit error: {exc}",
+            code=3,
+            error_code="FILTER_AUDIT_ERROR",
+            as_json=as_json,
+            exc=exc,
+        )
 
+    payload = res.model_dump(mode="json")
+    ec = (
+        2
+        if res.status == CheckStatus.FAIL and res.tier == VerdictTier.HARD_VIOLATION
+        else (1 if res.status == CheckStatus.FAIL else 0)
+    )
+    payload["exit_code"] = ec
+    payload, ec = _apply_undersampling_guard(net, payload, strict=strict)
     if as_json:
-        typer.echo(json.dumps(res.model_dump(mode="json"), indent=2, allow_nan=False))
+        typer.echo(json.dumps(payload, indent=2, allow_nan=False))
     else:
-        typer.echo(f"{res.status.value}: {res.message}")
-    if res.status == CheckStatus.FAIL:
-        raise typer.Exit(code=2 if res.tier == VerdictTier.HARD_VIOLATION else 1)
+        typer.echo(f"{payload['status']}: {payload['message']}")
+    if ec != 0:
+        raise typer.Exit(code=ec)
 
 
 def vna_12term_cmd(
@@ -732,11 +920,15 @@ def vna_12term_cmd(
     from rfauto_contract.checks.fixture_forensics import check_vna_12term_error_box
     from rfauto_contract.core.enums import CheckStatus, VerdictTier
 
-    doc = _load_json_dict(error_json, "VNA 12-term error box")
+    doc = _load_json_dict(error_json, "VNA 12-term error box", as_json=as_json)
     error_terms = doc.get("error_terms", doc)
     if not isinstance(error_terms, dict):
-        typer.echo("VNA 12-term error box error: 'error_terms' must be a JSON object.", err=True)
-        raise typer.Exit(code=3)
+        _fail_cli(
+            "VNA 12-term error box error: 'error_terms' must be a JSON object.",
+            code=3,
+            error_code="JSON_SCHEMA_ERROR",
+            as_json=as_json,
+        )
 
     freqs_raw = doc.get("freqs_hz")
     trl_phase = doc.get("trl_line_phase_deg")
@@ -752,14 +944,26 @@ def vna_12term_cmd(
             trl_singularity_margin_deg=trl_margin_deg,
         )
     except (TypeError, ValueError) as exc:
-        typer.echo(f"VNA 12-term error box input error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"VNA 12-term error box input error: {exc}",
+            code=3,
+            error_code="VNA_12TERM_ERROR",
+            as_json=as_json,
+            exc=exc,
+        )
+    payload = res.model_dump(mode="json")
+    ec = (
+        2
+        if res.status == CheckStatus.FAIL and res.tier == VerdictTier.HARD_VIOLATION
+        else (1 if res.status == CheckStatus.FAIL else 0)
+    )
+    payload["exit_code"] = ec
     if as_json:
-        typer.echo(json.dumps(res.model_dump(mode="json"), indent=2, allow_nan=False))
+        typer.echo(json.dumps(payload, indent=2, allow_nan=False))
     else:
         typer.echo(f"{res.status.value}: {res.message}")
-    if res.status == CheckStatus.FAIL:
-        raise typer.Exit(code=2 if res.tier == VerdictTier.HARD_VIOLATION else 1)
+    if ec != 0:
+        raise typer.Exit(code=ec)
 
 
 def trl_kit_cmd(
@@ -773,6 +977,10 @@ def trl_kit_cmd(
     z_ref_ohm: Annotated[
         float, typer.Option("--z-ref", help="Reference impedance in Ohm.")
     ] = 50.0,
+    strict: Annotated[
+        bool,
+        typer.Option("--strict", help="Exit 1 on WARN or OUT_OF_SCOPE abstention."),
+    ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
 ) -> None:
     """Audit a 3-standard TRL calibration kit (Thru / Reflect / Line) read-only."""
@@ -791,15 +999,31 @@ def trl_kit_cmd(
             z_ref_ohm=z_ref_ohm,
         )
     except (TouchstoneLoadError, ValueError, FileNotFoundError) as exc:
-        typer.echo(f"TRL kit error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"TRL kit error: {exc}",
+            code=3,
+            error_code="TRL_KIT_ERROR",
+            as_json=as_json,
+            exc=exc,
+        )
 
+    payload = res.model_dump(mode="json")
+    ec = (
+        2
+        if res.status == CheckStatus.FAIL and res.tier == VerdictTier.HARD_VIOLATION
+        else (1 if res.status == CheckStatus.FAIL else 0)
+    )
+    payload["exit_code"] = ec
+    for std_net in (net_t, net_r, net_l):
+        payload, ec = _apply_undersampling_guard(std_net, payload, strict=strict)
+        if payload.get("status") == CheckStatus.OUT_OF_SCOPE.value:
+            break
     if as_json:
-        typer.echo(json.dumps(res.model_dump(mode="json"), indent=2, allow_nan=False))
+        typer.echo(json.dumps(payload, indent=2, allow_nan=False))
     else:
-        typer.echo(f"{res.status.value}: {res.message}")
-    if res.status == CheckStatus.FAIL:
-        raise typer.Exit(code=2 if res.tier == VerdictTier.HARD_VIOLATION else 1)
+        typer.echo(f"{payload['status']}: {payload['message']}")
+    if ec != 0:
+        raise typer.Exit(code=ec)
 
 
 def array_scan_cmd(
@@ -847,6 +1071,10 @@ def array_scan_cmd(
             help="Optional explicit [theta, phi] scan angles (JSON file or inline JSON list).",
         ),
     ] = None,
+    strict: Annotated[
+        bool,
+        typer.Option("--strict", help="Exit 1 on WARN or OUT_OF_SCOPE abstention."),
+    ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Emit JSON output.")] = False,
 ) -> None:
     """Compute phased-array Active Reflection Coefficient (ARC), TARC & scan-blindness checks."""
@@ -911,11 +1139,19 @@ def array_scan_cmd(
         ValueError,
         json.JSONDecodeError,
     ) as exc:
-        typer.echo(f"Array scan error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"Array scan error: {exc}",
+            code=3,
+            error_code="ARRAY_SCAN_ERROR",
+            as_json=as_json,
+            exc=exc,
+        )
 
+    res, ec = _apply_undersampling_guard(net, res, strict=strict)
     if as_json:
         typer.echo(json.dumps(res, indent=2, allow_nan=False))
+    elif res.get("status") == "OUT_OF_SCOPE":
+        typer.echo(f"{res['status']}: {res.get('message', '')}")
     else:
         typer.echo(
             f"{res['status']}: max |Gamma_active|={res['worst_active_gamma']:.4f} "
@@ -923,8 +1159,8 @@ def array_scan_cmd(
             f"blindness={res['scan_blindness_detected']}, "
             f"reverse_power={res['reverse_power_hazard_detected']}"
         )
-    if int(res["exit_code"]) != 0:
-        raise typer.Exit(code=int(res["exit_code"]))
+    if ec != 0:
+        raise typer.Exit(code=ec)
 
 
 def ndf_stability_cmd(
@@ -977,7 +1213,7 @@ def ndf_stability_cmd(
             return np.asarray([_to_complex_array(x) for x in raw], dtype=np.complex128)
         return complex(float(raw), 0.0)
 
-    doc = _load_json_dict(input_json, "NDF stability input")
+    doc = _load_json_dict(input_json, "NDF stability input", as_json=as_json)
     try:
         if "freqs_hz" not in doc:
             raise ValueError("Input JSON missing required 'freqs_hz' list.")
@@ -993,8 +1229,13 @@ def ndf_stability_cmd(
                 kw[key] = _to_complex_array(doc[key])
         res = compute_ndf_loop_stability(doc["freqs_hz"], **kw)
     except (ValueError, TypeError, KeyError) as exc:
-        typer.echo(f"NDF stability error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"NDF stability error: {exc}",
+            code=3,
+            error_code="NDF_STABILITY_ERROR",
+            as_json=as_json,
+            exc=exc,
+        )
 
     if as_json:
         typer.echo(json.dumps(res, indent=2, allow_nan=False))
@@ -1052,8 +1293,13 @@ def large_signal_cmd(
             small_signal_tol=small_signal_tol,
         )
     except (ValueError, OSError) as exc:
-        typer.echo(f"Large-signal error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"Large-signal error: {exc}",
+            code=3,
+            error_code="LARGE_SIGNAL_ERROR",
+            as_json=as_json,
+            exc=exc,
+        )
 
     if as_json:
         typer.echo(json.dumps(res, indent=2, allow_nan=False))
@@ -1099,16 +1345,21 @@ def cam_signoff_cmd(
     from rfauto_contract.checks.cam_signoff import CamSignoffManifest, evaluate_cam_signoff
 
     if manifest is None and not cam_equiv_json:
-        typer.echo(
+        _fail_cli(
             "CAM signoff error: provide a manifest path or at least one --cam-equiv-json.",
-            err=True,
+            code=3,
+            error_code="MISSING_INPUT",
+            as_json=as_json,
         )
-        raise typer.Exit(code=3)
 
-    doc = _load_json_dict(manifest, "CAM signoff manifest") if manifest is not None else {}
+    doc = (
+        _load_json_dict(manifest, "CAM signoff manifest", as_json=as_json)
+        if manifest is not None
+        else {}
+    )
     eq_docs: list[dict[str, Any]] = []
     for eq_path in cam_equiv_json or ():
-        eq_docs.append(_load_json_dict(eq_path, "Helm cam-equiv JSON"))
+        eq_docs.append(_load_json_dict(eq_path, "Helm cam-equiv JSON", as_json=as_json))
 
     try:
         parsed = CamSignoffManifest.model_validate(doc)
@@ -1120,8 +1371,13 @@ def cam_signoff_cmd(
             cam_equiv_docs=eq_docs or None,
         )
     except (ValidationError, OSError, ValueError) as exc:
-        typer.echo(f"CAM signoff error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"CAM signoff error: {exc}",
+            code=3,
+            error_code="CAM_SIGNOFF_ERROR",
+            as_json=as_json,
+            exc=exc,
+        )
 
     if as_json:
         typer.echo(json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False))

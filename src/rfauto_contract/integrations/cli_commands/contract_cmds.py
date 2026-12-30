@@ -16,6 +16,7 @@ from rfauto_contract.integrations.cli_commands._common import (
     _INIT_TEMPLATE,
     _MACHINE_FORMATS,
     _emit_report,
+    _fail_cli,
     _load_json_dict,
 )
 from rfauto_contract.io.contract_loader import (
@@ -70,11 +71,19 @@ def check(
     ] = None,
 ) -> None:
     """Run full physical contract verification (bounds -> forensics -> specs -> corners -> arb)."""
+    err_as_json = out_dir is None and "json" in [
+        f.strip().lower() for f in fmt.split(",") if f.strip()
+    ]
     try:
         loaded = load_contract(contract)
     except ContractLoadError as exc:
-        typer.echo(f"Contract error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"Contract error: {exc}",
+            code=3,
+            error_code="CONTRACT_LOAD_ERROR",
+            as_json=err_as_json,
+            exc=exc,
+        )
 
     artifact_overrides: dict[str, str | Path | list[str | Path]] | None = None
     manifest_doc: dict[str, Any] | None = None
@@ -82,14 +91,21 @@ def check(
         try:
             manifest_doc = load_corner_manifest(corners_manifest)
         except (OSError, ValueError, json.JSONDecodeError) as exc:
-            typer.echo(f"Corner manifest error: {exc}", err=True)
-            raise typer.Exit(code=3) from exc
+            _fail_cli(
+                f"Corner manifest error: {exc}",
+                code=3,
+                error_code="CORNER_MANIFEST_ERROR",
+                as_json=err_as_json,
+                exc=exc,
+            )
         corner_paths: list[str | Path] = [
             c["resolved_path"] for c in manifest_doc["corners"]
         ]
         artifact_overrides = {"corners": corner_paths}
 
-    cert_doc = _load_json_dict(cert, "Certificate") if cert is not None else None
+    cert_doc = (
+        _load_json_dict(cert, "Certificate", as_json=err_as_json) if cert is not None else None
+    )
 
     svg_plot: str | None = None
     smith_svg: str | None = None
@@ -125,8 +141,12 @@ def check(
 
     if rfpack_out is not None:
         if nom_path is None or not nom_path.is_file():
-            typer.echo("Cannot create .rfpack.zip: nominal Touchstone file missing.", err=True)
-            raise typer.Exit(code=3)
+            _fail_cli(
+                "Cannot create .rfpack.zip: nominal Touchstone file missing.",
+                code=3,
+                error_code="MISSING_NOMINAL_ARTIFACT",
+                as_json=err_as_json,
+            )
         mask_payload: Path | dict[str, Any] | None = mask_path
         if mask_payload is None and loaded.spec.specs:
             with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tf:
@@ -178,8 +198,13 @@ def bounds(
     try:
         loaded = load_contract(contract)
     except ContractLoadError as exc:
-        typer.echo(f"Contract error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"Contract error: {exc}",
+            code=3,
+            error_code="CONTRACT_LOAD_ERROR",
+            as_json=as_json,
+            exc=exc,
+        )
 
     report = ContractRunner().run_loaded(loaded, bounds_only=True)
     if as_json:
@@ -205,8 +230,12 @@ def lock(
 ) -> None:
     """Create or verify a SHA-256 tamper-detection lock file for a frozen contract."""
     if not contract.exists():
-        typer.echo(f"Contract file not found: {contract}", err=True)
-        raise typer.Exit(code=3)
+        _fail_cli(
+            f"Contract file not found: {contract}",
+            code=3,
+            error_code="FILE_NOT_FOUND",
+            as_json=False,
+        )
     if verify:
         ok, msg = verify_contract_lock(contract, lock_file)
         typer.echo(msg, err=not ok)
@@ -227,8 +256,12 @@ def init(
 ) -> None:
     """Generate a minimal 60-second quickstart rf-contract.yaml file."""
     if target.exists() and not force:
-        typer.echo(f"Refusing to overwrite existing file: {target} (pass --force).", err=True)
-        raise typer.Exit(code=3)
+        _fail_cli(
+            f"Refusing to overwrite existing file: {target} (pass --force).",
+            code=3,
+            error_code="FILE_EXISTS",
+            as_json=False,
+        )
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(_INIT_TEMPLATE, encoding="utf-8")
     typer.echo(f"Created starter contract at {target}")
@@ -240,6 +273,8 @@ def rules(
     """List all 40 RF-Bounds rules and 29 declarative metrics."""
     summary = RuleCatalogService().summary()
     if as_json:
+        summary = dict(summary)
+        summary["exit_code"] = 0
         typer.echo(json.dumps(summary, indent=2, allow_nan=False))
         return
     typer.echo(
@@ -280,11 +315,12 @@ def schema(
 
         payload = CamSignoffManifest.model_json_schema()
     else:
-        typer.echo(
+        _fail_cli(
             f"Unsupported --kind {kind!r}; expected 'contract', 'budget', or 'cam'.",
-            err=True,
+            code=3,
+            error_code="INVALID_SCHEMA_KIND",
+            as_json=(out is None),
         )
-        raise typer.Exit(code=3)
     rendered = json.dumps(payload, indent=2, allow_nan=False)
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -313,6 +349,8 @@ def plugins(
     """List all 4 entry-point-backed plugin registries (bounds, metrics, checks, formats)."""
     data = RuleCatalogService().list_plugins()
     if as_json:
+        data = dict(data)
+        data["exit_code"] = 0
         typer.echo(json.dumps(data, indent=2, allow_nan=False))
         return
     for kind in ("bounds", "metrics", "checks", "formats"):

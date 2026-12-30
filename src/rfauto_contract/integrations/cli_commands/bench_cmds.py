@@ -11,6 +11,7 @@ import typer
 from rfauto_contract.benchmark.mutator import mutate_l1_tasks
 from rfauto_contract.benchmark.scoring import score_runs_dir
 from rfauto_contract.benchmark.validator import validate_suite as run_validate_suite
+from rfauto_contract.integrations.cli_commands._common import _fail_cli
 
 
 def self_test() -> None:
@@ -39,8 +40,7 @@ def validate_suite_cmd(
     try:
         rep = run_validate_suite(suite_path, strict=strict)
     except FileNotFoundError as exc:
-        typer.echo(str(exc), err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(str(exc), code=3, error_code="FILE_NOT_FOUND", as_json=as_json, exc=exc)
 
     if as_json:
         typer.echo(json.dumps(rep.to_dict(), indent=2, allow_nan=False))
@@ -60,7 +60,7 @@ def validate_suite_cmd(
         if any(i.exit_code == 2 for i in rep.items):
             raise typer.Exit(code=2)
         if any(i.exit_code == 3 for i in rep.items):
-            raise typer.Exit(code=3)
+            _fail_cli("", code=3, error_code="SUITE_VALIDATION_ERROR", as_json=as_json, emit=False)
         raise typer.Exit(code=1)
 
 
@@ -85,9 +85,15 @@ def score_runs_cmd(
             raise ValueError("k values must be positive integers.")
         board = score_runs_dir(runs_dir, k_values=k_values, model_cutoff_date=cutoff)
     except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
-        typer.echo(f"Scoring error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"Scoring error: {exc}",
+            code=3,
+            error_code="SCORING_INPUT_ERROR",
+            as_json=(out is None),
+            exc=exc,
+        )
 
+    board["exit_code"] = 0
     payload = json.dumps(board, indent=2, allow_nan=False)
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -112,8 +118,7 @@ def mutate_task_cmd(
     try:
         items = mutate_l1_tasks(prototype, count=count, seed=seed, out_dir=out_dir)
     except ValueError as exc:
-        typer.echo(str(exc), err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(str(exc), code=3, error_code="MUTATE_INPUT_ERROR", as_json=False, exc=exc)
     typer.echo(f"Generated {len(items)} feasible L1 task cards in {out_dir}")
 
 

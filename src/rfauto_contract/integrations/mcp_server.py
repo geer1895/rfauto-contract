@@ -351,6 +351,7 @@ def rf_check_feasibility(
     loss_budget_db: float | None = None,
     prior_points: list[dict[str, Any]] | None = None,
     spec_targets: dict[str, Any] | list[dict[str, Any]] | None = None,
+    strict: bool = False,
 ) -> dict[str, Any]:
     """Evaluate 4 independent pre-flight RF bounds with minimal relaxation hints."""
     try:
@@ -361,6 +362,7 @@ def rf_check_feasibility(
             loss_budget_db=loss_budget_db,
             prior_points=prior_points,
             spec_targets=spec_targets,
+            strict=strict,
         )
     except ValueError as exc:
         return {"error": str(exc), "exit_code": 3, "is_error": True}

@@ -316,6 +316,7 @@ def diagnose_network(
         overall = CheckStatus.WARN
         exit_code = 1 if evidence_incomplete else 0
     elif evidence_incomplete:
+        # Unified with ContractRunner.run_in_memory: incomplete evidence -> OUT_OF_SCOPE, exit 1.
         overall = CheckStatus.OUT_OF_SCOPE
         exit_code = 1
     elif any(r.status == CheckStatus.WARN for r in results):

@@ -35,41 +35,103 @@ _REF_LNA_GAIN_DB = 16.0
 _REF_MATCH_GAMMA = 10.0 ** (-10.0 / 20.0)  # VSWR ~ 1.92 (-10 dB return loss)
 
 
+def _opt_finite_float(raw: Any) -> tuple[float | None, bool]:
+    """Return (float_or_none, is_bad_nonfinite)."""
+    if raw is None:
+        return None, False
+    if isinstance(raw, bool):
+        return None, True
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return None, True
+    if not math.isfinite(val):
+        return None, True
+    return val, False
+
+
 def _normalize_prior_points(
     prior_points: list[dict[str, Any]] | None = None,
     spec_targets: dict[str, Any] | list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Normalize explicit prior_points and/or spec_targets.json entries."""
-    raw_items: list[dict[str, Any]] = [
-        pt for pt in (prior_points or []) if isinstance(pt, dict)
+    tagged_items: list[tuple[str, dict[str, Any]]] = [
+        ("prior_point", pt) for pt in (prior_points or []) if isinstance(pt, dict)
     ]
+    _target_keys = (
+        "f_ghz",
+        "bw_frac",
+        "fbw",
+        "il_db",
+        "s21_min_db",
+        "rl_db",
+        "s11_max_db",
+        "nf_db",
+        "ka",
+    )
     if isinstance(spec_targets, dict):
         for key in ("prior_points", "targets", "pareto_points", "specs"):
             cand = spec_targets.get(key)
             if isinstance(cand, list):
-                raw_items.extend(p for p in cand if isinstance(p, dict))
+                src = "prior_point" if key == "prior_points" else "spec_target"
+                tagged_items.extend((src, p) for p in cand if isinstance(p, dict))
                 break
         else:
-            if any(k in spec_targets for k in ("f_ghz", "bw_frac", "fbw", "il_db", "rl_db")):
-                raw_items.append(spec_targets)
+            if any(k in spec_targets for k in _target_keys):
+                tagged_items.append(("spec_target", spec_targets))
     elif isinstance(spec_targets, list):
-        raw_items.extend(p for p in spec_targets if isinstance(p, dict))
+        tagged_items.extend(("spec_target", p) for p in spec_targets if isinstance(p, dict))
 
     cleaned: list[dict[str, Any]] = []
-    for pt in raw_items:
-        bw = pt.get("bw_frac") if pt.get("bw_frac") is not None else pt.get("fbw")
-        ka_val = pt.get("ka")
-        cleaned.append(
-            {
-                "label": str(pt.get("label") or pt.get("name") or "prior"),
-                "f_ghz": float(pt["f_ghz"]) if pt.get("f_ghz") is not None else None,
-                "bw_frac": float(bw) if bw is not None else None,
-                "il_db": float(pt["il_db"]) if pt.get("il_db") is not None else None,
-                "rl_db": float(pt["rl_db"]) if pt.get("rl_db") is not None else None,
-                "ka": float(ka_val) if ka_val is not None else None,
-                "physics_verified": pt.get("physics_verified"),
-            }
-        )
+    for source, pt in tagged_items:
+        raw_bw = pt.get("bw_frac") if pt.get("bw_frac") is not None else pt.get("fbw")
+        f_val, f_bad = _opt_finite_float(pt.get("f_ghz"))
+        bw_val, bw_bad = _opt_finite_float(raw_bw)
+        il_val, il_bad = _opt_finite_float(pt.get("il_db"))
+        s21_val, s21_bad = _opt_finite_float(pt.get("s21_min_db"))
+        rl_val, rl_bad = _opt_finite_float(pt.get("rl_db"))
+        s11_val, s11_bad = _opt_finite_float(pt.get("s11_max_db"))
+        nf_val, nf_bad = _opt_finite_float(pt.get("nf_db"))
+        ka_val, ka_bad = _opt_finite_float(pt.get("ka"))
+        bad_fields = [
+            name
+            for name, bad in (
+                ("f_ghz", f_bad),
+                ("bw_frac", bw_bad),
+                ("il_db", il_bad),
+                ("s21_min_db", s21_bad),
+                ("rl_db", rl_bad),
+                ("s11_max_db", s11_bad),
+                ("nf_db", nf_bad),
+                ("ka", ka_bad),
+            )
+            if bad
+        ]
+        order_val: int | None = None
+        if pt.get("order") is not None and not isinstance(pt.get("order"), bool):
+            try:
+                cand_ord = int(pt["order"])
+                if cand_ord >= 1:
+                    order_val = cand_ord
+            except (TypeError, ValueError):
+                bad_fields.append("order")
+        entry: dict[str, Any] = {
+            "label": str(pt.get("label") or pt.get("name") or source),
+            "source": source,
+            "f_ghz": f_val,
+            "bw_frac": bw_val,
+            "il_db": il_val,
+            "s21_min_db": s21_val,
+            "rl_db": rl_val,
+            "s11_max_db": s11_val,
+            "nf_db": nf_val,
+            "ka": ka_val,
+            "order": order_val,
+            "physics_verified": pt.get("physics_verified"),
+        }
+        if bad_fields:
+            entry["_invalid_fields"] = bad_fields
+        cleaned.append(entry)
     return cleaned
 
 
@@ -89,6 +151,259 @@ def _solve_min_ka_for_fbw(target_fbw: float, *, efficiency: float = 0.9) -> floa
     return float(0.5 * (lo + hi))
 
 
+def _evaluate_targets_against_axes(
+    entries: list[dict[str, Any]],
+    *,
+    f_ghz: float,
+    bw_frac: float,
+    qu_ref: float,
+    rl_ceiling_db: float,
+    min_ka_req: float,
+    cohn_il_order3_db: float | None,
+    nf_floor_db: float,
+) -> list[dict[str, Any]]:
+    """Compare declared spec_targets / prior_points directly against the 4 physical bounds."""
+    reasons: list[dict[str, Any]] = []
+    f0_hz = f_ghz * 1.0e9
+    r_ref = 50.0
+    c_ref = 1.0 / (2.0 * math.pi * f0_hz * r_ref)
+
+    for entry in entries:
+        label = str(entry.get("label") or "target")
+        source = str(entry.get("source") or "spec_target")
+        inv_fields = entry.get("_invalid_fields") or []
+        for fld in inv_fields:
+            reasons.append(
+                {
+                    "axis": "input",
+                    "reason_code": "NON_FINITE_TARGET",
+                    "source": source,
+                    "label": label,
+                    "field": fld,
+                    "target_value": None,
+                    "bound_value": None,
+                    "message": f"{label}: field {fld!r} is non-finite or non-numeric.",
+                }
+            )
+
+        t_bw_raw = entry.get("bw_frac")
+        t_bw_val: float | None = float(t_bw_raw) if t_bw_raw is not None else None
+        use_t_bw = t_bw_val is not None and source == "spec_target" and 0.0 < t_bw_val < 1.5
+        if t_bw_val is not None and not (0.0 < t_bw_val < 1.5):
+            reasons.append(
+                {
+                    "axis": "chu_harrington",
+                    "reason_code": "INVALID_BW_FRAC",
+                    "source": source,
+                    "label": label,
+                    "field": "bw_frac",
+                    "target_value": round(t_bw_val, 6),
+                    "bound_value": None,
+                    "message": f"{label}: bw_frac={t_bw_val} must be in (0, 1.5).",
+                }
+            )
+
+        # 1. Bode-Fano return loss ceiling (rl_db / s11_max_db).
+        rl_checks: list[tuple[str, float]] = []
+        if entry.get("rl_db") is not None:
+            rl_checks.append(("rl_db", float(entry["rl_db"])))
+        if entry.get("s11_max_db") is not None:
+            rl_checks.append(("s11_max_db", -float(entry["s11_max_db"])))
+        if rl_checks:
+            eff_rl_ceil = rl_ceiling_db
+            if use_t_bw and t_bw_val is not None and t_bw_val != bw_frac:
+                t_f_lo = f0_hz * (1.0 - 0.5 * t_bw_val)
+                t_f_hi = f0_hz * (1.0 + 0.5 * t_bw_val)
+                if t_f_lo > 0.0:
+                    t_gamma = compute_bode_fano_min_gamma(
+                        "parallel_rc",
+                        r_ohm=r_ref,
+                        f_low_hz=t_f_lo,
+                        f_high_hz=t_f_hi,
+                        c_f=c_ref,
+                    )
+                    eff_rl_ceil = min(
+                        eff_rl_ceil, -20.0 * math.log10(max(t_gamma, 1e-12))
+                    )
+            for field_name, rl_req in rl_checks:
+                if rl_req < 0.0:
+                    reasons.append(
+                        {
+                            "axis": "bode_fano",
+                            "reason_code": "RL_NEGATIVE_NON_PASSIVE",
+                            "source": source,
+                            "label": label,
+                            "field": field_name,
+                            "target_value": round(rl_req, 3),
+                            "bound_value": 0.0,
+                            "message": (
+                                f"{label}: required RL={rl_req:.2f} dB < 0 dB "
+                                "implies |S11| > 1 (non-passive reflection gain)."
+                            ),
+                        }
+                    )
+                elif rl_req >= 240.0 and eff_rl_ceil >= 240.0:
+                    reasons.append(
+                        {
+                            "axis": "bode_fano",
+                            "reason_code": "RL_EXCEEDS_BODE_FANO_CEILING",
+                            "source": source,
+                            "label": label,
+                            "field": field_name,
+                            "target_value": round(rl_req, 3),
+                            "bound_value": round(eff_rl_ceil, 2),
+                            "message": (
+                                f"{label}: required RL={rl_req:.2f} dB hits/exceeds "
+                                f"Bode-Fano ceiling ({eff_rl_ceil:.2f} dB)."
+                            ),
+                        }
+                    )
+                elif rl_req > eff_rl_ceil:
+                    reasons.append(
+                        {
+                            "axis": "bode_fano",
+                            "reason_code": "RL_EXCEEDS_BODE_FANO_CEILING",
+                            "source": source,
+                            "label": label,
+                            "field": field_name,
+                            "target_value": round(rl_req, 3),
+                            "bound_value": round(eff_rl_ceil, 2),
+                            "message": (
+                                f"{label}: required RL={rl_req:.2f} dB exceeds "
+                                f"Bode-Fano ceiling ({eff_rl_ceil:.2f} dB)."
+                            ),
+                        }
+                    )
+
+        # 2. Cohn finite-Qu filter insertion loss floor (il_db / s21_min_db).
+        il_checks: list[tuple[str, float]] = []
+        if entry.get("il_db") is not None:
+            il_checks.append(("il_db", float(entry["il_db"])))
+        if entry.get("s21_min_db") is not None:
+            il_checks.append(("s21_min_db", -float(entry["s21_min_db"])))
+        if il_checks:
+            il_floor: float | None = cohn_il_order3_db
+            ord_req = entry.get("order")
+            if ord_req is not None and bw_frac <= 0.15:
+                il_floor = compute_cohn_il_db(
+                    int(ord_req), fbw=bw_frac, qu=qu_ref, prototype="chebyshev", ripple_db=0.1
+                )
+            elif il_floor is None and use_t_bw and t_bw_val is not None and t_bw_val <= 0.15:
+                il_floor = compute_cohn_il_db(
+                    int(ord_req or 3),
+                    fbw=t_bw_val,
+                    qu=qu_ref,
+                    prototype="chebyshev",
+                    ripple_db=0.1,
+                )
+            for field_name, il_req in il_checks:
+                if il_req < 0.0:
+                    reasons.append(
+                        {
+                            "axis": "cohn_loss",
+                            "reason_code": "IL_NEGATIVE_NON_PASSIVE",
+                            "source": source,
+                            "label": label,
+                            "field": field_name,
+                            "target_value": round(il_req, 3),
+                            "bound_value": 0.0,
+                            "message": (
+                                f"{label}: required IL={il_req:.3f} dB < 0 dB "
+                                "implies net power gain (non-passive)."
+                            ),
+                        }
+                    )
+                elif il_floor is not None and il_req < float(il_floor):
+                    reasons.append(
+                        {
+                            "axis": "cohn_loss",
+                            "reason_code": "IL_BELOW_COHN_FLOOR",
+                            "source": source,
+                            "label": label,
+                            "field": field_name,
+                            "target_value": round(il_req, 3),
+                            "bound_value": round(float(il_floor), 3),
+                            "message": (
+                                f"{label}: required IL={il_req:.3f} dB is below "
+                                f"Cohn finite-Qu floor ({float(il_floor):.3f} dB)."
+                            ),
+                        }
+                    )
+
+        # 3. Friis thermal noise figure floor (nf_db).
+        if entry.get("nf_db") is not None:
+            nf_req = float(entry["nf_db"])
+            if nf_req < 0.0:
+                reasons.append(
+                    {
+                        "axis": "friis_noise",
+                        "reason_code": "NF_NEGATIVE_UNPHYSICAL",
+                        "source": source,
+                        "label": label,
+                        "field": "nf_db",
+                        "target_value": round(nf_req, 3),
+                        "bound_value": 0.0,
+                        "message": f"{label}: required NF={nf_req:.3f} dB < 0 dB is unphysical.",
+                    }
+                )
+            elif nf_req < nf_floor_db:
+                reasons.append(
+                    {
+                        "axis": "friis_noise",
+                        "reason_code": "NF_BELOW_FRIIS_FLOOR",
+                        "source": source,
+                        "label": label,
+                        "field": "nf_db",
+                        "target_value": round(nf_req, 3),
+                        "bound_value": round(nf_floor_db, 3),
+                        "message": (
+                            f"{label}: required NF={nf_req:.3f} dB is below "
+                            f"Friis floor ({nf_floor_db:.3f} dB)."
+                        ),
+                    }
+                )
+
+        # 4. Chu-Harrington small-antenna electrical size bound (ka).
+        if entry.get("ka") is not None:
+            ka_req = float(entry["ka"])
+            eff_ka_floor = (
+                _solve_min_ka_for_fbw(t_bw_val, efficiency=0.9)
+                if (use_t_bw and t_bw_val is not None and t_bw_val != bw_frac)
+                else min_ka_req
+            )
+            if ka_req <= 0.0:
+                reasons.append(
+                    {
+                        "axis": "chu_harrington",
+                        "reason_code": "KA_NON_POSITIVE",
+                        "source": source,
+                        "label": label,
+                        "field": "ka",
+                        "target_value": round(ka_req, 3),
+                        "bound_value": 0.0,
+                        "message": f"{label}: electrical size ka={ka_req:.3f} must be > 0.",
+                    }
+                )
+            elif ka_req < eff_ka_floor:
+                reasons.append(
+                    {
+                        "axis": "chu_harrington",
+                        "reason_code": "KA_BELOW_CHU_HARRINGTON_BOUND",
+                        "source": source,
+                        "label": label,
+                        "field": "ka",
+                        "target_value": round(ka_req, 3),
+                        "bound_value": round(eff_ka_floor, 3),
+                        "message": (
+                            f"{label}: ka={ka_req:.3f} is below Chu-Harrington "
+                            f"minimum ({eff_ka_floor:.3f}) for target bandwidth."
+                        ),
+                    }
+                )
+
+    return reasons
+
+
 def compute_feasibility_map(
     *,
     f_ghz: float,
@@ -97,6 +412,7 @@ def compute_feasibility_map(
     loss_budget_db: float | None = None,
     prior_points: list[dict[str, Any]] | None = None,
     spec_targets: dict[str, Any] | list[dict[str, Any]] | None = None,
+    strict: bool = False,
 ) -> dict[str, Any]:
     """Compute honest per-rule single-bound pre-flight feasibility checks."""
     if not math.isfinite(f_ghz) or f_ghz <= 0.0:
@@ -217,13 +533,50 @@ def compute_feasibility_map(
             "provenance": "bounds.friis_noise (T=290 K + 1.0 dB / 16 dB ref LNA)",
         },
     }
-    any_fail = any(ax["status"] == "FAIL" for ax in axes.values())
+    target_reasons = _evaluate_targets_against_axes(
+        priors_clean,
+        f_ghz=f_ghz,
+        bw_frac=bw_frac,
+        qu_ref=qu_ref,
+        rl_ceiling_db=rl_ceiling_db,
+        min_ka_req=min_ka_req,
+        cohn_il_order3_db=cohn_entry.get("il_order3_db"),
+        nf_floor_db=nf_floor_db,
+    )
+    reasons: list[dict[str, Any]] = list(target_reasons)
+    for tr in target_reasons:
+        ax_name = str(tr.get("axis", ""))
+        if ax_name in axes:
+            axes[ax_name]["status"] = "FAIL"
+            axes[ax_name].setdefault("target_violations", []).append(tr)
+
+    any_fail = any(ax["status"] == "FAIL" for ax in axes.values()) or bool(target_reasons)
+    if strict:
+        for ax_name, ax_doc in axes.items():
+            if ax_doc["status"] == "WARN":
+                reasons.append(
+                    {
+                        "axis": ax_name,
+                        "reason_code": "STRICT_WARN_ESCALATED",
+                        "source": "strict_mode",
+                        "label": ax_name,
+                        "field": "status",
+                        "target_value": "WARN",
+                        "bound_value": "PASS",
+                        "message": f"Axis {ax_name} returned WARN under strict=True.",
+                    }
+                )
+    any_warn_strict = strict and any(ax["status"] == "WARN" for ax in axes.values())
+    feasible = (not any_fail) and (not any_warn_strict)
     result: dict[str, Any] = {
         "schema_version": "1.0",
         "derived": True,
         "not_a_solver_result": True,
         "mode": "per_rule_single_bound",
-        "feasible": not any_fail,
+        "strict": bool(strict),
+        "feasible": feasible,
+        "reasons": reasons,
+        "target_violations": target_reasons,
         "inputs": {
             "f_ghz": round(f_ghz, 6),
             "bw_frac": round(bw_frac, 6),
@@ -233,7 +586,9 @@ def compute_feasibility_map(
             "loss_budget_db": loss_budget_db,
         },
         "axes": axes,
-        "prior_points": priors_clean,
+        "prior_points": [
+            {k: v for k, v in pt.items() if not k.startswith("_")} for pt in priors_clean
+        ],
     }
     result["minimal_relaxations"] = compute_minimal_relaxations(result)
     json.dumps(result, allow_nan=False)
@@ -267,10 +622,31 @@ def compute_minimal_relaxations(feas_result: dict[str, Any]) -> list[dict[str, A
         )
         if cond
     ]
-    if not violated:
+    target_violations = list(feas_result.get("target_violations") or [])
+    if not violated and not target_violations:
         return []
 
     relaxations: list[dict[str, Any]] = []
+    for tv in target_violations:
+        t_val = tv.get("target_value")
+        b_val = tv.get("bound_value")
+        fld = str(tv.get("field") or "")
+        ax_name = str(tv.get("axis") or "")
+        if t_val is not None and b_val is not None and fld:
+            denom = max(abs(float(b_val)), 1.0)
+            norm_cost = round(abs(float(t_val) - float(b_val)) / denom, 4)
+            relaxations.append(
+                {
+                    "kind": "single",
+                    "conflict_core": [ax_name],
+                    "changes": {fld: {"from": t_val, "to": b_val}},
+                    "normalized_cost": norm_cost,
+                    "summary": (
+                        f"Relax {tv.get('label', 'target')}.{fld} from {t_val} to {b_val} "
+                        f"({tv.get('reason_code', 'BOUND_VIOLATION')})."
+                    ),
+                }
+            )
     il_ord3 = cohn.get("il_order3_db")
     if (
         loss_budget_db is not None

@@ -18,6 +18,7 @@ from rfauto_contract.core.text_io import read_text_auto
 from rfauto_contract.engine.batch import batch_diagnose_dir
 from rfauto_contract.engine.runner import ContractRunner, diff_networks
 from rfauto_contract.integrations.cli_commands._common import (
+    _fail_cli,
     _load_json_dict,
     _parse_diff_pairs,
     _query_kb_notes_optional,
@@ -111,8 +112,12 @@ def diff(
 ) -> None:
     """Compute a semantic diff between two S-parameter files."""
     if markdown and as_json:
-        typer.echo("Pass only one of --markdown or --json.", err=True)
-        raise typer.Exit(code=3)
+        _fail_cli(
+            "Pass only one of --markdown or --json.",
+            code=3,
+            error_code="INVALID_FLAGS",
+            as_json=as_json,
+        )
 
     parsed_port_map: list[int] | None = None
     if port_map is not None:
@@ -121,16 +126,26 @@ def diff(
             if not parsed_port_map:
                 raise ValueError("empty port map")
         except ValueError as exc:
-            typer.echo(f"Invalid --port-map {port_map!r}: {exc}", err=True)
-            raise typer.Exit(code=3) from exc
+            _fail_cli(
+                f"Invalid --port-map {port_map!r}: {exc}",
+                code=3,
+                error_code="INVALID_PORT_MAP",
+                as_json=as_json,
+                exc=exc,
+            )
 
     try:
         net_base = load_touchstone(base)
         net_cand = load_touchstone(candidate)
         spec = load_contract(contract).spec if contract is not None else None
     except (ContractLoadError, TouchstoneLoadError) as exc:
-        typer.echo(f"Input error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"Input error: {exc}",
+            code=3,
+            error_code="INPUT_LOAD_ERROR",
+            as_json=as_json,
+            exc=exc,
+        )
 
     if arbitrate:
         from rfauto_contract.checks.arbitration import arbitrate_solvers
@@ -141,8 +156,13 @@ def diff(
             try:
                 net_cand = permute_network(net_cand, parsed_port_map)
             except ValueError as exc:
-                typer.echo(f"Input error: {exc}", err=True)
-                raise typer.Exit(code=3) from exc
+                _fail_cli(
+                    f"Input error: {exc}",
+                    code=3,
+                    error_code="INVALID_PORT_MAP",
+                    as_json=as_json,
+                    exc=exc,
+                )
         elif auto_align_ports:
             inferred = infer_port_alignment(net_base, net_cand)
             if inferred is not None and inferred != list(range(1, net_base.n_ports + 1)):
@@ -189,8 +209,13 @@ def diff(
             auto_align_ports=auto_align_ports,
         )
     except ValueError as exc:
-        typer.echo(f"Input error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"Input error: {exc}",
+            code=3,
+            error_code="DIFF_INPUT_ERROR",
+            as_json=as_json,
+            exc=exc,
+        )
     diff_exit = 0
     if symmetric or fail_on_disagreement:
         if (
@@ -237,28 +262,48 @@ def inspect(
     """Inspect a Touchstone file or bootstrap a contract draft from spec_targets.json."""
     if from_prior is not None:
         if init_contract and output.exists() and not force:
-            typer.echo(f"Refusing to overwrite existing file: {output} (pass --force).", err=True)
-            raise typer.Exit(code=3)
+            _fail_cli(
+                f"Refusing to overwrite existing file: {output} (pass --force).",
+                code=3,
+                error_code="FILE_EXISTS",
+                as_json=False,
+            )
         try:
             doc = build_contract_from_prior(from_prior, out_yaml=output if init_contract else None)
         except (OSError, ValueError, json.JSONDecodeError) as exc:
-            typer.echo(f"Prior input error: {exc}", err=True)
-            raise typer.Exit(code=3) from exc
+            _fail_cli(
+                f"Prior input error: {exc}",
+                code=3,
+                error_code="PRIOR_INPUT_ERROR",
+                as_json=(not init_contract),
+                exc=exc,
+            )
         if init_contract:
             typer.echo(f"Generated prior-assisted contract draft at {output}")
         else:
+            doc = dict(doc)
+            doc["exit_code"] = 0
             typer.echo(json.dumps(doc, indent=2, allow_nan=False))
         return
 
     if sparam is None:
-        typer.echo("Provide a Touchstone file path or --from-prior <spec_targets.json>.", err=True)
-        raise typer.Exit(code=3)
+        _fail_cli(
+            "Provide a Touchstone file path or --from-prior <spec_targets.json>.",
+            code=3,
+            error_code="MISSING_INPUT",
+            as_json=(not init_contract),
+        )
 
     try:
         net = load_touchstone(sparam)
     except TouchstoneLoadError as exc:
-        typer.echo(f"Input error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"Input error: {exc}",
+            code=3,
+            error_code="TOUCHSTONE_LOAD_ERROR",
+            as_json=(not init_contract),
+            exc=exc,
+        )
 
     from rfauto_contract.core.ports import detect_input_port, select_dominant_transmission_pair
     from rfauto_contract.core.renorm import needs_renormalization, renormalize_network
@@ -309,18 +354,24 @@ def inspect(
         )
 
     if not init_contract:
+        info["exit_code"] = 0
         typer.echo(json.dumps(info, indent=2, allow_nan=False))
         return
 
     if output.exists() and not force:
-        typer.echo(f"Refusing to overwrite existing file: {output} (pass --force).", err=True)
-        raise typer.Exit(code=3)
-    if not net.is_finite:
-        typer.echo(
-            "Cannot bootstrap contract from non-finite S-parameters (run 'diagnose' first).",
-            err=True,
+        _fail_cli(
+            f"Refusing to overwrite existing file: {output} (pass --force).",
+            code=3,
+            error_code="FILE_EXISTS",
+            as_json=False,
         )
-        raise typer.Exit(code=3)
+    if not net.is_finite:
+        _fail_cli(
+            "Cannot bootstrap contract from non-finite S-parameters (run 'diagnose' first).",
+            code=3,
+            error_code="NON_FINITE_SPARAM",
+            as_json=False,
+        )
 
     # Match ContractRunner's 50 Ohm renormalization so healthy R!=50 or TS 2.1 files pass.
     eval_net = net
@@ -328,17 +379,23 @@ def inspect(
         try:
             eval_net = renormalize_network(net, z_ref=50.0)
         except ValueError as exc:
-            typer.echo(f"Renormalization error during --init: {exc}", err=True)
-            raise typer.Exit(code=3) from exc
+            _fail_cli(
+                f"Renormalization error during --init: {exc}",
+                code=3,
+                error_code="RENORM_ERROR",
+                as_json=False,
+                exc=exc,
+            )
 
     eval_match_db = 20.0 * np.log10(np.maximum(np.abs(eval_net.s[:, p_in, p_in]), 1e-15))
     if not np.all(np.isfinite(eval_match_db)):
-        typer.echo(
+        _fail_cli(
             f"Cannot bootstrap contract: renormalized S{p_in + 1}{p_in + 1} "
             "contains non-finite values.",
-            err=True,
+            code=3,
+            error_code="NON_FINITE_SPARAM",
+            as_json=False,
         )
-        raise typer.Exit(code=3)
 
     f_band_lo = f_lo_ghz
     f_band_hi = f_hi_ghz if f_hi_ghz > f_lo_ghz else (f_lo_ghz * 1.0001 if f_lo_ghz > 0 else 1e-6)
@@ -465,23 +522,38 @@ def diagnose(
         try:
             parsed_pairs = _parse_diff_pairs(diff_pairs)
         except Exception as exc:
-            typer.echo(f"Invalid --diff-pairs: {exc}", err=True)
-            raise typer.Exit(code=3) from exc
+            _fail_cli(
+                f"Invalid --diff-pairs: {exc}",
+                code=3,
+                error_code="INVALID_DIFF_PAIRS",
+                as_json=as_json,
+                exc=exc,
+            )
 
     try:
         net = load_touchstone(sparam)
     except TouchstoneLoadError as exc:
-        typer.echo(f"Input error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"Input error: {exc}",
+            code=3,
+            error_code="TOUCHSTONE_LOAD_ERROR",
+            as_json=as_json,
+            exc=exc,
+        )
 
     if z_ref_ohm is not None:
         try:
             net = renormalize_network(net, z_ref=float(z_ref_ohm))
         except ValueError as exc:
-            typer.echo(f"Diagnose input error: {exc}", err=True)
-            raise typer.Exit(code=3) from exc
+            _fail_cli(
+                f"Diagnose input error: {exc}",
+                code=3,
+                error_code="DIAGNOSE_INPUT_ERROR",
+                as_json=as_json,
+                exc=exc,
+            )
 
-    cert_doc = _load_json_dict(cert, "Certificate") if cert is not None else None
+    cert_doc = _load_json_dict(cert, "Certificate", as_json=as_json) if cert is not None else None
     ts_sha = hashlib.sha256(sparam.read_bytes()).hexdigest() if sparam.is_file() else None
     try:
         report = diagnose_network(
@@ -494,8 +566,13 @@ def diagnose(
             z_ref_ohm=z_ref_ohm,
         )
     except ValueError as exc:
-        typer.echo(f"Diagnose input error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"Diagnose input error: {exc}",
+            code=3,
+            error_code="DIAGNOSE_INPUT_ERROR",
+            as_json=as_json,
+            exc=exc,
+        )
     if z_ref_ohm is not None:
         report.metadata["z_ref_ohm"] = float(z_ref_ohm)
     if ts_sha is not None:
@@ -576,8 +653,7 @@ def batch_diagnose_cmd(
             directory, origin=origin, workers=workers, use_cache=not no_cache
         )
     except (FileNotFoundError, ValueError) as exc:
-        typer.echo(str(exc), err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(str(exc), code=3, error_code="BATCH_DIAGNOSE_ERROR", as_json=False, exc=exc)
     has_errors = int(res.get("parse_errors", 0)) > 0 or int(res.get("runtime_errors", 0)) > 0
     res["exit_code"] = 3 if has_errors else 0
     if out is not None:
@@ -594,7 +670,13 @@ def batch_diagnose_cmd(
         f"elapsed={res['elapsed_s']}s"
     )
     if has_errors:
-        raise typer.Exit(code=3)
+        _fail_cli(
+            "Batch diagnosis encountered parse or runtime errors.",
+            code=3,
+            error_code="BATCH_DIAGNOSE_ERRORS",
+            as_json=False,
+            emit=False,
+        )
 
 
 def batch_verify_cmd(
@@ -628,13 +710,20 @@ def batch_verify_cmd(
             max_workers=workers,
         )
     except (ContractLoadError, ValueError, FileNotFoundError) as exc:
-        typer.echo(f"Batch verify error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"Batch verify error: {exc}",
+            code=3,
+            error_code="BATCH_VERIFY_ERROR",
+            as_json=(as_json or out is None),
+            exc=exc,
+        )
 
+    worst_ec = max((int(v.get("exit_code", 0)) for v in verdicts), default=0)
     payload = {
         "count": len(verdicts),
         "passed": sum(1 for v in verdicts if v.get("ok")),
         "failed": sum(1 for v in verdicts if not v.get("ok")),
+        "exit_code": worst_ec,
         "verdicts": verdicts,
     }
     rendered = json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False)
@@ -644,7 +733,6 @@ def batch_verify_cmd(
         typer.echo(f"Wrote batch verification report to {out}", err=True)
     if as_json or out is None:
         typer.echo(rendered)
-    worst_ec = max((int(v.get("exit_code", 0)) for v in verdicts), default=0)
     if worst_ec != 0:
         raise typer.Exit(code=worst_ec)
 
@@ -663,15 +751,22 @@ def diff_reports_cmd(
         if not isinstance(base_doc, dict) or not isinstance(head_doc, dict):
             raise ValueError("Both report JSON files must contain top-level JSON objects.")
     except (OSError, UnicodeDecodeError, ValueError, json.JSONDecodeError) as exc:
-        typer.echo(f"Report input error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"Report input error: {exc}",
+            code=3,
+            error_code="REPORT_INPUT_ERROR",
+            as_json=(not markdown),
+            exc=exc,
+        )
     summary = diff_reports(base_doc, head_doc)
+    diff_rep_ec = 1 if summary.get("any_regression") else 0
+    summary["exit_code"] = diff_rep_ec
     if markdown:
         typer.echo(render_report_diff_markdown(summary))
     else:
         typer.echo(json.dumps(summary, indent=2, allow_nan=False))
-    if summary.get("any_regression"):
-        raise typer.Exit(code=1)
+    if diff_rep_ec != 0:
+        raise typer.Exit(code=diff_rep_ec)
 
 
 def rfpack_inspect(
@@ -691,8 +786,13 @@ def rfpack_inspect(
         ValueError,
         json.JSONDecodeError,
     ) as exc:
-        typer.echo(f"RFPack error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"RFPack error: {exc}",
+            code=3,
+            error_code="RFPACK_LOAD_ERROR",
+            as_json=as_json,
+            exc=exc,
+        )
 
     from rfauto_contract.core.enums import CheckStatus
 
@@ -739,8 +839,13 @@ def rfpack_inspect(
         KeyError,
         json.JSONDecodeError,
     ) as exc:
-        typer.echo(f"RFPack error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"RFPack error: {exc}",
+            code=3,
+            error_code="RFPACK_PROCESS_ERROR",
+            as_json=as_json,
+            exc=exc,
+        )
     finally:
         tmp_ts.unlink(missing_ok=True)
 
@@ -829,8 +934,12 @@ def inject_fault_cmd(
     parsed_params: dict[str, Any] = {}
     for entry in param or []:
         if "=" not in entry:
-            typer.echo(f"Invalid --param {entry!r}; expected key=value.", err=True)
-            raise typer.Exit(code=3)
+            _fail_cli(
+                f"Invalid --param {entry!r}; expected key=value.",
+                code=3,
+                error_code="INVALID_PARAM",
+                as_json=as_json,
+            )
         k, v = entry.split("=", 1)
         try:
             parsed_params[k.strip()] = json.loads(v.strip())
@@ -849,10 +958,17 @@ def inject_fault_cmd(
             force=force,
         )
     except (TouchstoneLoadError, ValueError, FileExistsError, OSError) as exc:
-        typer.echo(f"Fault injection error: {exc}", err=True)
-        raise typer.Exit(code=3) from exc
+        _fail_cli(
+            f"Fault injection error: {exc}",
+            code=3,
+            error_code="FAULT_INJECT_ERROR",
+            as_json=as_json,
+            exc=exc,
+        )
 
     if as_json:
+        doc = dict(doc)
+        doc["exit_code"] = 0
         typer.echo(json.dumps(doc, indent=2, ensure_ascii=False, allow_nan=False))
     else:
         typer.echo(

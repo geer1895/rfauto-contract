@@ -168,7 +168,9 @@ def test_p0_3_inspect_init_edge_cases(tmp_path: Path) -> None:
     p_one = _write_ts1_2p_ri(tmp_path / "one.s2p", np.array([3.5]), s1)
     y_one = tmp_path / "one.yaml"
     assert _RUNNER.invoke(app, ["inspect", str(p_one), "--init", "-o", str(y_one)]).exit_code == 0
-    assert _RUNNER.invoke(app, ["check", str(y_one)]).exit_code == 0
+    r_one = _RUNNER.invoke(app, ["check", str(y_one), "--format", "json"])
+    assert r_one.exit_code == 1
+    assert json.loads(r_one.stdout)["overall_status"] == "OUT_OF_SCOPE"
 
     # 2. Narrowband high-Q .s2p (:.4g used to collapse to identical bounds)
     f_nb = np.array([1.234567, 1.234568, 1.234569])
