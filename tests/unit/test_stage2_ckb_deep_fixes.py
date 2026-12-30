@@ -462,3 +462,56 @@ def test_p2_12_diagnose_network_honors_z_ref_ohm_for_tdr() -> None:
     tdr_75 = next(r for r in rep_75_at_50.results if r.rule_id == "checks.tdr")
     assert tdr_75.details["per_port_tdr"][0]["z_ref_ohm"] == pytest.approx(50.0)
     assert tdr_75.measured == pytest.approx(tdr_50.measured, abs=1e-4)
+
+
+def test_w0_feasibility_wideband_target_resets_cohn_floor() -> None:
+    # Query bw_frac=0.12 is inside Cohn narrowband scope (<=0.15),
+    # but target bw_frac=0.40 is outside Cohn scope -> must NOT falsely apply Cohn floor.
+    res_wb = compute_feasibility_map(
+        f_ghz=3.5,
+        bw_frac=0.12,
+        er=3.55,
+        spec_targets={"bw_frac": 0.40, "il_db": 0.3},
+    )
+    assert res_wb["feasible"] is True, res_wb["reasons"]
+    assert not any(r["reason_code"] == "IL_BELOW_COHN_FLOOR" for r in res_wb["reasons"])
+
+    # Passive IL >= 0 check must still catch negative IL even when bw_frac > 0.15.
+    res_neg = compute_feasibility_map(
+        f_ghz=3.5,
+        bw_frac=0.12,
+        er=3.55,
+        spec_targets={"bw_frac": 0.40, "il_db": -0.1},
+    )
+    assert res_neg["feasible"] is False
+    assert any(r["reason_code"] == "IL_NEGATIVE_NON_PASSIVE" for r in res_neg["reasons"])
+
+
+def test_w0_intergrid_conjugate_pole_window_lumped_filter() -> None:
+    # Passive 1-port lumped resonator with real conjugate poles at p = -0.25 +/- j*0.8 GHz
+    # on [0, 10] GHz -> normalized p.imag = +/-0.08 (outside old [-0.05, 1.05] window).
+    f = np.linspace(0.0, 10.0e9, 201)
+    s_jw = 1j * f
+    p_pos = -0.25e9 + 1j * 0.8e9
+    p_neg = -0.25e9 - 1j * 0.8e9
+    s11_pas = 0.25 + 0.15e9 * 1j / (s_jw - p_pos) - 0.15e9 * 1j / (s_jw - p_neg)
+    res_pas = check_intergrid_passivity(
+        NetworkData(freq_hz=f, s=s11_pas[:, None, None], z0=np.array([50.0]))
+    )
+    assert res_pas.status == CheckStatus.PASS, f"Expected PASS, got {res_pas}"
+
+    # Passive-on-grid (0.8535), non-passive-between-grid (1.0770) lumped conjugate-pole
+    # resonator: p = -0.012 +/- j*0.825 GHz (conjugate pole at -0.0825 in normalized coords).
+    p_a = -0.012e9 + 1j * 0.825e9
+    p_b = -0.012e9 - 1j * 0.825e9
+    s11_bad = 0.52 + 0.010e9 * 1j / (s_jw - p_a) - 0.010e9 * 1j / (s_jw - p_b)
+    net_bad = NetworkData(freq_hz=f, s=s11_bad[:, None, None], z0=np.array([50.0]))
+    from rfauto_contract.checks.forensics import check_passivity
+
+    assert check_passivity(net_bad).status == CheckStatus.PASS
+    res_bad = check_intergrid_passivity(net_bad)
+    assert res_bad.status == CheckStatus.FAIL, f"Expected FAIL, got {res_bad}"
+    assert res_bad.measured is not None and res_bad.measured > 1.0
+    assert res_bad.details["poles_used"] == 2
+    assert res_bad.details["mimo_fit_rel_err"] < 1e-6
+

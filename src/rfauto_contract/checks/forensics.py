@@ -1355,13 +1355,16 @@ def check_intergrid_passivity(
             )
         else:
             rel_err_ch = 1.0
+        # Retain the symmetric normalized conjugate band [-1.05, 1.05] so real lumped
+        # filters whose negative-frequency conjugate poles sit below -0.05 (e.g. baseband /
+        # wideband sweeps) keep exact rational residuals without dropping conjugate pairs.
         lhp_ch = [
             complex(p)
             for p in poles
             if math.isfinite(p.real)
             and math.isfinite(p.imag)
             and p.real < -1e-6
-            and -0.05 <= p.imag <= 1.05
+            and -1.05 <= p.imag <= 1.05
         ]
         # Build SISO state-space Hamiltonian directly on delay-peeled unitary envelope
         # (D(f) is unitary so |S_peeled_ij| == |S_ij| everywhere on real axis!).

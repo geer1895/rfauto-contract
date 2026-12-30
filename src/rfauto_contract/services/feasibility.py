@@ -313,9 +313,12 @@ def _evaluate_targets_against_axes(
             il_checks.append(("s21_min_db", -float(entry["s21_min_db"])))
         if il_checks:
             eff_bw_il = t_bw_val if (use_t_bw and t_bw_val is not None) else bw_frac
-            il_floor: float | None = cohn_il_order3_db
             ord_req = entry.get("order")
-            if eff_bw_il <= 0.15 and (ord_req is not None or use_t_bw):
+            if eff_bw_il > 0.15:
+                # Target fractional bandwidth exceeds Cohn narrowband scope (FBW <= 0.15);
+                # keep passive IL >= 0 dB check below, but never inherit query's Cohn floor.
+                il_floor: float | None = None
+            elif ord_req is not None or use_t_bw:
                 il_floor = compute_cohn_il_db(
                     int(ord_req or 3),
                     fbw=eff_bw_il,
@@ -323,14 +326,8 @@ def _evaluate_targets_against_axes(
                     prototype="chebyshev",
                     ripple_db=0.1,
                 )
-            elif il_floor is None and use_t_bw and t_bw_val is not None and t_bw_val <= 0.15:
-                il_floor = compute_cohn_il_db(
-                    int(ord_req or 3),
-                    fbw=t_bw_val,
-                    qu=qu_ref,
-                    prototype="chebyshev",
-                    ripple_db=0.1,
-                )
+            else:
+                il_floor = cohn_il_order3_db
             for field_name, il_req in il_checks:
                 if il_req < 0.0:
                     reasons.append(
