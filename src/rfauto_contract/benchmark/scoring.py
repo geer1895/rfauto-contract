@@ -9,9 +9,19 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from rfauto_contract.core.enums import CheckStatus
+from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import ContractReport, RLVRRewardSummary
 from rfauto_contract.core.text_io import read_text_auto
+
+_CORE_FORENSICS_RULES = frozenset(
+    {
+        "checks.forensics.passivity",
+        "checks.forensics.reciprocity",
+        "checks.forensics.integrity",
+        "checks.forensics.noise_integrity",
+        "checks.forensics.reference_consistency",
+    }
+)
 
 
 def pass_at_k(n: int, c: int, k: int) -> float:
@@ -57,8 +67,10 @@ def _sigmoid(x: float) -> float:
 
 
 def _is_physics_verified_for_scoring(report: ContractReport) -> bool:
-    """Fail-closed check: OUT_OF_SCOPE or non-True credibility_states.physics_verified fails."""
+    """Fail-closed check: OUT_OF_SCOPE, incomplete evidence, or bad core forensics fails."""
     if report.overall_status == CheckStatus.OUT_OF_SCOPE:
+        return False
+    if report.has_hard_violation or not report.forensics_clean:
         return False
     meta = report.metadata or {}
     if "credibility_states" in meta:
@@ -67,7 +79,26 @@ def _is_physics_verified_for_scoring(report: ContractReport) -> bool:
             return False
         if cred.get("physics_verified") is not True:
             return False
-    return bool(report.forensics_clean and not report.has_hard_violation)
+        if cred.get("evidence_complete") is False:
+            return False
+    for r in report.results:
+        if r.category == "forensics" and r.status in (CheckStatus.FAIL, CheckStatus.ERROR):
+            return False
+        if r.tier == VerdictTier.HARD_VIOLATION and r.status in (
+            CheckStatus.FAIL,
+            CheckStatus.ERROR,
+        ):
+            return False
+        if r.rule_id in _CORE_FORENSICS_RULES and r.status == CheckStatus.OUT_OF_SCOPE:
+            return False
+        details = r.details or {}
+        if (
+            details.get("partial_necessary_condition_only") is True
+            or details.get("full_passivity_proven") is False
+            or details.get("measured_mask_ignored") is True
+        ):
+            return False
+    return True
 
 
 def compute_rlvr_reward(report: ContractReport) -> RLVRRewardSummary:
@@ -97,27 +128,42 @@ def compute_rlvr_reward(report: ContractReport) -> RLVRRewardSummary:
     bounds_valid = 0.0 if (has_bound_fail or io_error) else 1.0
 
     phys_verified = _is_physics_verified_for_scoring(report)
+    all_forensics_results = [r for r in report.results if r.category == "forensics"]
     forensics_results = [
-        r
-        for r in report.results
-        if r.category == "forensics" and r.status != CheckStatus.OUT_OF_SCOPE
+        r for r in all_forensics_results if r.status != CheckStatus.OUT_OF_SCOPE
     ]
     if forensics_results:
         n_forensics_ok = sum(1 for r in forensics_results if r.status == CheckStatus.PASS)
         forensics_score = n_forensics_ok / len(forensics_results)
-        if not phys_verified and (
+        meta = report.metadata or {}
+        cred = meta.get("credibility_states")
+        has_non_fail_unverified = (
             report.overall_status == CheckStatus.OUT_OF_SCOPE
-            or (
-                isinstance((report.metadata or {}).get("credibility_states"), Mapping)
-                and (report.metadata or {})["credibility_states"].get("physics_verified")
-                is not True
+            or any(
+                r.rule_id in _CORE_FORENSICS_RULES
+                and r.status in (CheckStatus.OUT_OF_SCOPE, CheckStatus.ERROR)
+                for r in all_forensics_results
+            )
+            or any(
+                (r.details or {}).get("partial_necessary_condition_only") is True
+                or (r.details or {}).get("full_passivity_proven") is False
+                or (r.details or {}).get("measured_mask_ignored") is True
+                for r in all_forensics_results
             )
             or (
-                "credibility_states" in (report.metadata or {})
-                and not isinstance((report.metadata or {}).get("credibility_states"), Mapping)
+                isinstance(cred, Mapping)
+                and (
+                    cred.get("physics_verified") is not True
+                    or cred.get("evidence_complete") is False
+                )
             )
-        ):
+            or ("credibility_states" in meta and not isinstance(cred, Mapping))
+        )
+        if not phys_verified and has_non_fail_unverified and report.forensics_clean:
             forensics_score = 0.0
+    elif all_forensics_results:
+        # Forensics entries existed, but every one returned OUT_OF_SCOPE.
+        forensics_score = 0.0
     else:
         forensics_score = 1.0 if phys_verified else 0.0
 

@@ -54,25 +54,18 @@ def feasibility(
     ] = False,
 ) -> None:
     """Compute a deterministic pre-flight RF physical feasibility map across 4 bounds."""
-    prior_points: list[dict[str, Any]] | None = None
+    spec_targets_doc: dict[str, Any] | list[dict[str, Any]] | None = None
     if prior_points_file is not None:
-        prior_doc = _load_json_dict(prior_points_file, "Prior points", as_json=(out is None))
-        for key in ("prior_points", "targets", "pareto_points", "specs"):
-            raw_pts = prior_doc.get(key)
-            if isinstance(raw_pts, list):
-                prior_points = [dict(p) for p in raw_pts if isinstance(p, dict)]
-                break
-        if prior_points is None and (
-            "band_ghz" in prior_doc or "f_ghz" in prior_doc or "template" in prior_doc
-        ):
-            prior_points = [dict(prior_doc)]
+        spec_targets_doc = _load_json_dict(
+            prior_points_file, "Prior points", as_json=(out is None)
+        )
     try:
         result = compute_feasibility_map(
             f_ghz=f_ghz,
             bw_frac=bw_frac,
             er=er,
             loss_budget_db=loss_budget_db,
-            prior_points=prior_points,
+            spec_targets=spec_targets_doc,
             strict=strict,
         )
     except ValueError as exc:

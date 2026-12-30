@@ -166,6 +166,42 @@ def test_c1_feasibility_strict_elevates_warn_across_api_mcp_cli() -> None:
     assert json.loads(cli_strict.stdout)["exit_code"] == 1
 
 
+@pytest.mark.parametrize(
+    ("doc", "expected_code"),
+    [
+        ({"rl_db": 240.0}, "RL_EXCEEDS_BODE_FANO_CEILING"),
+        ({"il_db": -240.0}, "IL_NEGATIVE_NON_PASSIVE"),
+        ({"s11_max_db": -240.0}, "RL_EXCEEDS_BODE_FANO_CEILING"),
+        ({"s21_min_db": 240.0}, "IL_NEGATIVE_NON_PASSIVE"),
+        ({"nf_db": -5.0}, "NF_NEGATIVE_UNPHYSICAL"),
+        ({"ka": 0.01}, "KA_BELOW_CHU_HARRINGTON_BOUND"),
+        (
+            {"targets": [{"label": "wb_t", "bw_frac": 0.5, "rl_db": 60.0}]},
+            "RL_EXCEEDS_BODE_FANO_CEILING",
+        ),
+        ({"il_db": 1.5, "order": 0}, "NON_FINITE_TARGET"),
+        ({"il_db": 1.5, "order": -1}, "NON_FINITE_TARGET"),
+        ({"il_db": 1.5, "order": True}, "NON_FINITE_TARGET"),
+    ],
+)
+def test_c1_cli_single_dict_and_spec_targets_never_bypass(
+    tmp_path: Path, doc: dict[str, object], expected_code: str
+) -> None:
+    tgt = tmp_path / "target.json"
+    tgt.write_text(json.dumps(doc), encoding="utf-8")
+    res = CLI.invoke(
+        app,
+        ["feasibility", "--f-ghz", "3.5", "--bw-frac", "0.1", "--prior-points", str(tgt)],
+    )
+    assert res.exit_code == 1, res.output
+    payload = json.loads(res.stdout)
+    assert payload["feasible"] is False
+    assert payload["exit_code"] == 1
+    assert any(r["reason_code"] == expected_code for r in payload["reasons"])
+    if "targets" in doc:
+        assert payload["target_violations"][0]["source"] == "spec_target"
+
+
 # ---------------------------------------------------------------------------
 # S-5: scoring.py OUT_OF_SCOPE / physics_verified=False|None never PASS
 # ---------------------------------------------------------------------------
@@ -217,6 +253,106 @@ def test_s5_scoring_never_passes_oos_or_unverified(
     assert row["pass_at_k"]["1"] == 0.0
     assert row["forensics_clean_rate"] == 0.0
     assert row["tasks"]["t-oos"]["n_passed"] == 0
+
+
+def test_s5_scoring_blocks_core_oos_error_partial_and_incomplete_evidence() -> None:
+    cases = [
+        ContractReport(
+            contract_name="all_oos",
+            task_id="t-all-oos",
+            overall_status=CheckStatus.PASS,
+            exit_code=0,
+            forensics_clean=True,
+            results=[
+                CheckResult(
+                    rule_id="checks.forensics.passivity",
+                    category="forensics",
+                    tier=VerdictTier.HARD_VIOLATION,
+                    status=CheckStatus.OUT_OF_SCOPE,
+                )
+            ],
+            metadata={},
+        ),
+        ContractReport(
+            contract_name="ev_incomplete",
+            task_id="t-ev-inc",
+            overall_status=CheckStatus.PASS,
+            exit_code=0,
+            forensics_clean=True,
+            results=[
+                CheckResult(
+                    rule_id="checks.forensics.passivity",
+                    category="forensics",
+                    tier=VerdictTier.HARD_VIOLATION,
+                    status=CheckStatus.PASS,
+                )
+            ],
+            metadata={
+                "credibility_states": {"physics_verified": True, "evidence_complete": False}
+            },
+        ),
+        ContractReport(
+            contract_name="partial_pas",
+            task_id="t-partial",
+            overall_status=CheckStatus.PASS,
+            exit_code=0,
+            forensics_clean=True,
+            results=[
+                CheckResult(
+                    rule_id="checks.forensics.passivity",
+                    category="forensics",
+                    tier=VerdictTier.HARD_VIOLATION,
+                    status=CheckStatus.PASS,
+                    details={"partial_necessary_condition_only": True},
+                )
+            ],
+            metadata={"credibility_states": {"physics_verified": True}},
+        ),
+        ContractReport(
+            contract_name="full_pas_false",
+            task_id="t-fp-false",
+            overall_status=CheckStatus.PASS,
+            exit_code=0,
+            forensics_clean=True,
+            results=[
+                CheckResult(
+                    rule_id="checks.forensics.passivity",
+                    category="forensics",
+                    tier=VerdictTier.HARD_VIOLATION,
+                    status=CheckStatus.PASS,
+                    details={"full_passivity_proven": False},
+                )
+            ],
+            metadata={"credibility_states": {"physics_verified": True}},
+        ),
+        ContractReport(
+            contract_name="forensics_err",
+            task_id="t-f-err",
+            overall_status=CheckStatus.PASS,
+            exit_code=0,
+            forensics_clean=True,
+            results=[
+                CheckResult(
+                    rule_id="checks.forensics.passivity",
+                    category="forensics",
+                    tier=VerdictTier.HARD_VIOLATION,
+                    status=CheckStatus.ERROR,
+                )
+            ],
+            metadata={},
+        ),
+    ]
+    for rep in cases:
+        rew = compute_rlvr_reward(rep)
+        assert rew.forensics_score == 0.0, rep.contract_name
+        assert rew.phys_gate == 0.0, rep.contract_name
+        assert rew.total_reward <= 0.0, rep.contract_name
+        board = score_runs(
+            [{"model": "m", "task_id": rep.task_id, "report": rep.model_dump(mode="json")}]
+        )
+        row = board["leaderboard"][0]
+        assert row["pass_at_k"]["1"] == 0.0, rep.contract_name
+        assert row["forensics_clean_rate"] == 0.0, rep.contract_name
 
 
 def test_s5_scoring_verified_pass_still_passes() -> None:

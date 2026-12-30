@@ -108,13 +108,23 @@ def _normalize_prior_points(
             if bad
         ]
         order_val: int | None = None
-        if pt.get("order") is not None and not isinstance(pt.get("order"), bool):
-            try:
-                cand_ord = int(pt["order"])
-                if cand_ord >= 1:
-                    order_val = cand_ord
-            except (TypeError, ValueError):
+        raw_order = pt.get("order")
+        if raw_order is not None:
+            if isinstance(raw_order, bool):
                 bad_fields.append("order")
+            else:
+                try:
+                    cand_ord = int(raw_order)
+                    if isinstance(raw_order, float) and (
+                        not math.isfinite(raw_order) or raw_order != cand_ord
+                    ):
+                        bad_fields.append("order")
+                    elif cand_ord >= 1:
+                        order_val = cand_ord
+                    else:
+                        bad_fields.append("order")
+                except (TypeError, ValueError):
+                    bad_fields.append("order")
         entry: dict[str, Any] = {
             "label": str(pt.get("label") or pt.get("name") or source),
             "source": source,
