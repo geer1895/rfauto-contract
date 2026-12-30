@@ -1157,10 +1157,10 @@ def rf_audit_large_signal(
     return out
 
 
-def create_mcp_server() -> Any:
-    """Instantiate FastMCP server: 24 read-only tools + rf_inject_fault + 2 catalog resources."""
+def _load_mcp_server_class() -> tuple[Any, bool]:
+    """Load `MCPServer` (mcp 2.x) or `FastMCP` (mcp 1.x), distinguishing missing vs incompatible."""
     try:
-        from mcp.server.fastmcp import FastMCP
+        import mcp as _mcp_mod
     except ImportError as exc:
         raise ImportError(
             "Optional MCP dependency is not installed. "
@@ -1169,7 +1169,38 @@ def create_mcp_server() -> Any:
             '"rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.9.1")'
         ) from exc
 
-    server = FastMCP("rfauto-contract")
+    err_v2: ImportError | None = None
+    try:
+        from mcp.server.mcpserver import MCPServer
+
+        return MCPServer, True
+    except ImportError as exc:
+        err_v2 = exc
+    try:
+        from mcp.server.fastmcp import FastMCP
+
+        return FastMCP, False
+    except ImportError as err_v1:
+        mcp_ver = getattr(_mcp_mod, "__version__", "unknown")
+        raise ImportError(
+            f"Installed 'mcp' package (version={mcp_ver!r}) exposes neither "
+            "'mcp.server.mcpserver.MCPServer' (2.x) nor 'mcp.server.fastmcp.FastMCP' (1.x): "
+            f"v2={err_v2}; v1={err_v1}. Install 'mcp>=1.2.0,<3'."
+        ) from err_v1
+
+
+def create_mcp_server() -> Any:
+    """Instantiate MCP server (mcp 1.x or 2.x): 24 read-only + rf_inject_fault + 2 resources."""
+    from rfauto_contract import __version__
+
+    server_cls, is_v2 = _load_mcp_server_class()
+    if is_v2:
+        server = server_cls(name="rfauto-contract", version=__version__)
+    else:
+        server = server_cls("rfauto-contract")
+        inner = getattr(server, "_mcp_server", None)
+        if inner is not None and hasattr(inner, "version"):
+            inner.version = __version__
     server.tool()(rf_check_bounds)
     server.tool()(rf_check_contract)
     server.tool()(rf_audit_sparam)
