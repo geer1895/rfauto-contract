@@ -28,10 +28,10 @@ const GUIDE_FALLBACK = {
     zh: "实时展示无源/互易/因果 LED 灯、Marker 差值与离线 HTML/YAML 报告导出。",
     en: "Live passivity/reciprocity/causality LEDs, markers, and offline exports.",
   },
-  guide_s5_t: { zh: "5. 40 条物理极限与 27 条权衡曲线", en: "5. 40 Bounds & 27 Pareto Curves" },
+  guide_s5_t: { zh: "5. 41 条物理极限与 27 条权衡曲线", en: "5. 41 Bounds & 27 Pareto Curves" },
   guide_s5_d: {
-    zh: "左侧检索全部 40 条规则，右侧动态绘制 Pareto 曲线与级联链路瀑布图。",
-    en: "Browse all 40 rules with live Pareto curves and cascade waterfall plots.",
+    zh: "左侧检索全部 41 条规则，右侧动态绘制 Pareto 曲线与级联链路瀑布图。",
+    en: "Browse all 41 rules with live Pareto curves and cascade waterfall plots.",
   },
   guide_s6_t: { zh: "6. 2,581 样本库、YAML 契约与裁判自检", en: "6. 2,581 Corpus, YAML & Self-Test" },
   guide_s6_d: {

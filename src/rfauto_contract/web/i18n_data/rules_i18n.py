@@ -1,4 +1,4 @@
-"""Bilingual rule labels & typed interactive form schemas for all 40 RF-Bounds rules."""
+"""Bilingual rule labels & typed interactive form schemas for all 41 RF-Bounds rules."""
 
 from __future__ import annotations
 
@@ -411,7 +411,7 @@ RULE_FORMS: dict[str, list[dict[str, Any]]] = {
         {"key": "iip3_dbm", "type": "number", "zh": "IIP3 (dBm)", "en": "IIP3 (dBm)"},
         {"key": "tol_db", "type": "number", "zh": "容差 (dB)", "en": "Tolerance (dB)"},
     ],
-    # Forms completing 40/40 coverage
+    # Forms completing 41/41 coverage
     "active_two_port": [
         {
             "key": "single_stage_device",

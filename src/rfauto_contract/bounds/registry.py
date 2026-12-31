@@ -796,6 +796,7 @@ class BoundRegistry:
                         status=CheckStatus.ERROR,
                         message=f"Unknown RF bound rule key: {raw_key!r}.",
                         remediation_hint=f"Use one of: {', '.join(self.list_rule_ids())}.",
+                        details={"unknown_rule_key": raw_key},
                     )
                 )
                 continue

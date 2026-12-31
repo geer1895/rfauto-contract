@@ -192,6 +192,19 @@ def handle_post_bounds_route(
         except Exception as exc:  # noqa: BLE001
             return json_resp(422, {"error": str(exc)})
         rep = ContractRunner().run_in_memory(spec, base_dir=ds_svc.datasets_dir, bounds_only=True)
+        if rep.exit_code == 3:
+            err_msg = next(
+                (r.message for r in rep.results if r.status.value == "ERROR"),
+                f"Invalid bound rule key or configuration: {rule_key!r}.",
+            )
+            return json_resp(
+                422,
+                {
+                    "error": err_msg,
+                    "exit_code": 3,
+                    "report": rep.model_dump(mode="json"),
+                },
+            )
         return json_resp(200, {"report": rep.model_dump(mode="json")})
 
     return None

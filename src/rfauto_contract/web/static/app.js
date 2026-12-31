@@ -304,7 +304,7 @@ async function bridgeInspectToContract() {
   }
 }
 
-/* ── Async Global Command Palette (Ctrl+K over 2,581+ datasets + 40 rules) ── */
+/* ── Async Global Command Palette (Ctrl+K over 2,581+ datasets + 41 rules) ── */
 let _searchSeq = 0;
 function openPalette() {
   state.paletteOpen = true;

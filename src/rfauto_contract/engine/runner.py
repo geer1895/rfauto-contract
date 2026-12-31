@@ -160,6 +160,39 @@ def _compute_credibility_states(
     }
 
 
+def _apply_error_bar_verdict(
+    report: ContractReport, eb_eval: Mapping[str, Any]
+) -> ContractReport:
+    """Apply zero-trust error-bar certification verdict escalation without clobbering."""
+    from rfauto_contract.checks.error_bar_cert import CERT_FAIL, CERT_PASS
+
+    cred = dict(report.metadata.get("credibility_states") or {})
+    eb_status = str(eb_eval["overall_status"])
+    cred["error_bar_status"] = eb_status
+    if eb_status != CERT_PASS:
+        cred["signoff_eligible"] = False
+        reasons = list(cred.get("blocking_reasons") or [])
+        tag = f"error_bar:{eb_status.lower()}"
+        if tag not in reasons:
+            reasons.append(tag)
+        cred["blocking_reasons"] = reasons
+        new_ec = max(int(report.exit_code), 1)
+        new_overall = report.overall_status
+        if eb_status == CERT_FAIL and new_ec < 2:
+            new_overall = CheckStatus.FAIL
+        elif new_overall in (CheckStatus.PASS, CheckStatus.WARN):
+            new_overall = CheckStatus.OUT_OF_SCOPE
+        return report.model_copy(
+            update={
+                "overall_status": new_overall,
+                "exit_code": new_ec,
+                "metadata": {**report.metadata, "credibility_states": cred},
+            }
+        )
+    report.metadata["credibility_states"] = cred
+    return report
+
+
 def _summarize_report(
     spec: ContractSpec,
     results: list[CheckResult],
@@ -203,7 +236,8 @@ def _summarize_report(
     )
 
     has_config_error = any(
-        r.status == CheckStatus.ERROR and r.details.get("unknown_keys")
+        r.status == CheckStatus.ERROR
+        and (r.details.get("unknown_keys") or r.details.get("unknown_rule_key"))
         for r in results
     )
     if has_config_error:
@@ -868,8 +902,6 @@ class ContractRunner:
             )
         if accuracy_cert is not None:
             from rfauto_contract.checks.error_bar_cert import (
-                CERT_FAIL,
-                CERT_PASS,
                 evaluate_error_bar_certification,
                 load_error_bars_cert_doc,
             )
@@ -880,31 +912,7 @@ class ContractRunner:
             )
             report.metadata["accuracy_certificate"] = eb_doc
             report.metadata["error_bar_certification"] = eb_eval
-            cred = dict(report.metadata.get("credibility_states") or {})
-            eb_status = str(eb_eval["overall_status"])
-            cred["error_bar_status"] = eb_status
-            if eb_status != CERT_PASS:
-                cred["signoff_eligible"] = False
-                reasons = list(cred.get("blocking_reasons") or [])
-                tag = f"error_bar:{eb_status.lower()}"
-                if tag not in reasons:
-                    reasons.append(tag)
-                cred["blocking_reasons"] = reasons
-                new_ec = max(int(report.exit_code), 1)
-                new_overall = report.overall_status
-                if eb_status == CERT_FAIL and new_ec < 2:
-                    new_overall = CheckStatus.FAIL
-                elif new_overall == CheckStatus.PASS:
-                    new_overall = CheckStatus.OUT_OF_SCOPE
-                report = report.model_copy(
-                    update={
-                        "overall_status": new_overall,
-                        "exit_code": new_ec,
-                        "metadata": {**report.metadata, "credibility_states": cred},
-                    }
-                )
-            else:
-                report.metadata["credibility_states"] = cred
+            report = _apply_error_bar_verdict(report, eb_eval)
         return report
 
     def run_loaded(
@@ -1808,4 +1816,7 @@ class ContractRunner:
                 ref_spec, merged_results, contract_sha256=report.contract_sha256
             )
             report.metadata.update(meta_keep)
+            eb_eval_keep = report.metadata.get("error_bar_certification")
+            if isinstance(eb_eval_keep, Mapping):
+                report = _apply_error_bar_verdict(report, eb_eval_keep)
         return report

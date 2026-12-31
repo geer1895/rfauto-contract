@@ -1,4 +1,4 @@
-/* rfauto · Contract v2.0.0 — 40 RF-Bounds Studio, 27 Pareto Curves & Interactive Cascade Builder */
+/* rfauto · Contract v1.9.1 — 41 RF-Bounds Studio, 27 Pareto Curves & Interactive Cascade Builder */
 
 import { postJson } from "./api.js";
 import { renderCascadeWaterfallSvg } from "./bench_tools.js";
@@ -366,9 +366,9 @@ export async function selectBound(key) {
 
 /* ── 4-Axis Independent Pre-Flight Feasibility & Relaxation ── */
 function _statusColorVar(status) {
-  if (status === "PASS") return "var(--ok)";
-  if (status === "FAIL") return "var(--err)";
-  if (status === "WARN") return "var(--warn)";
+  if (status === "PASS") return "var(--pass)";
+  if (status === "FAIL") return "var(--fail)";
+  if (status === "WARN") return "var(--partial)";
   return "var(--t3)";
 }
 

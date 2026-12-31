@@ -434,3 +434,91 @@ def test_w2_c1_r2_component_floor_nested_nonfinite_and_run_file(tmp_path: Path) 
     assert p_forged.exit_code == 3
     err_doc = json.loads(p_forged.stdout)
     assert err_doc["ok"] is False and err_doc["error_code"] == "INVALID_ERROR_BAR_CERT"
+
+
+def test_w2_c1_run_rfpack_preserves_error_bar_verdict_with_payload_checks(
+    tmp_path: Path,
+) -> None:
+    """P0 regression (#508): mesh_quality/poynting_audit MUST NOT clobber error_bar verdict."""
+    freqs = np.linspace(1e9, 5e9, 21)
+    net = _make_line(freqs, s11_mag=0.03, s21_mag=0.90)
+    s2p = write_touchstone_file(net, tmp_path / "line_pc.s2p")
+
+    mesh_q = {"n_elements": 1200, "n_inverted": 0, "min_jacobian": 0.18}
+    poynting = {"max_power_balance_residual": 1e-4, "max_energy_leak": 1e-4}
+
+    cases = [
+        (
+            "unest",
+            "-20 dB",
+            _make_cert(freqs, None, unestimated=True),
+            CERT_UNESTIMATED,
+            CheckStatus.OUT_OF_SCOPE,
+            1,
+            False,
+        ),
+        (
+            "ho1_blocked",
+            "-20 dB",
+            _make_cert(freqs, 0.005, higher_order=True, n_modes=1),
+            CERT_UNESTIMATED,
+            CheckStatus.OUT_OF_SCOPE,
+            1,
+            False,
+        ),
+        (
+            "amb",
+            "-28 dB",
+            _make_cert(freqs, 0.02),
+            CERT_AMBIGUOUS,
+            CheckStatus.OUT_OF_SCOPE,
+            1,
+            False,
+        ),
+        (
+            "fail",
+            "-45 dB",
+            _make_cert(freqs, 0.02),
+            CERT_FAIL,
+            CheckStatus.FAIL,
+            1,
+            False,
+        ),
+        (
+            "pass",
+            "-20 dB",
+            _make_cert(freqs, 0.02),
+            CERT_PASS,
+            CheckStatus.PASS,
+            0,
+            True,
+        ),
+    ]
+    runner = ContractRunner()
+    for tag, lim, cert_doc, exp_eb, exp_status, exp_ec, exp_signoff in cases:
+        bundle = export_rfpack(
+            tmp_path / f"pc_{tag}.rfpack.zip",
+            s2p,
+            accuracy_certificate=cert_doc,
+            mesh_quality=mesh_q,
+            poynting_audit=poynting,
+        )
+        c_spec = (
+            Contract(f"pc_{tag}")
+            .passive(2)
+            .expect_s_db("rl", 1, 1, ("2 GHz", "4 GHz"), "<=", lim)
+            .build()
+        )
+        rep = runner.run_rfpack(bundle, contract=c_spec)
+        assert "mesh_quality" in rep.metadata["rfpack_payload_keys"]
+        assert "poynting_audit" in rep.metadata["rfpack_payload_keys"]
+        eb = rep.metadata["error_bar_certification"]
+        cred = rep.metadata["credibility_states"]
+        assert eb["overall_status"] == exp_eb, tag
+        assert cred["error_bar_status"] == exp_eb, tag
+        assert cred["signoff_eligible"] is exp_signoff, tag
+        assert rep.exit_code == exp_ec, tag
+        if exp_eb == CERT_PASS:
+            assert rep.overall_status in (CheckStatus.PASS, CheckStatus.WARN), tag
+        else:
+            assert rep.overall_status == exp_status, tag

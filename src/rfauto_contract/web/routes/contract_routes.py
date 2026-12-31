@@ -127,6 +127,19 @@ def handle_post_contract_route(
         except TouchstoneLoadError as exc:
             return json_resp(422, {"error": str(exc)})
         rep = ContractRunner().run_in_memory(loaded.spec, nominal=net, bounds_only=(net is None))
+        if rep.exit_code == 3:
+            err_msg = next(
+                (r.message for r in rep.results if r.status.value == "ERROR"),
+                "Invalid contract configuration or unknown bound key.",
+            )
+            return json_resp(
+                422,
+                {
+                    "error": err_msg,
+                    "exit_code": 3,
+                    "report": rep.model_dump(mode="json"),
+                },
+            )
         out: dict[str, Any] = {"report": rep.model_dump(mode="json")}
         if net is not None:
             out["charts"] = extract_interactive_chart_data(net, loaded.spec)

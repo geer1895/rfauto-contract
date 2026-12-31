@@ -527,8 +527,9 @@ export function renderCascadeWaterfallSvg(cascadeData, width = 760, height = 228
   }
   for (const iv of niceTicks(iMin, iMax, 4)) {
     const yy = tyR(iv);
+    const lbl = Math.abs(iv) < 1e-9 ? "0" : fmtTick(iv);
     parts.push(
-      `<text x="${pl + pw + 8}" y="${(yy + 3.5).toFixed(1)}" text-anchor="start" fill="var(--copper)" font-size="10" font-family="var(--font-mono)">${esc(fmtTick(iv))}</text>`
+      `<text x="${pl + pw + 8}" y="${(yy + 3.5).toFixed(1)}" text-anchor="start" fill="var(--copper)" font-size="10" font-family="var(--font-mono)">${esc(lbl)}</text>`
     );
   }
   const gPts = rows.map((r, i) => `${tx(i).toFixed(1)},${tyL(r.cum_gain_db).toFixed(1)}`).join(" ");

@@ -381,3 +381,77 @@ def test_cli_rules_batch_diagnose_and_html_v2_offline(tmp_path: Path) -> None:
     assert "cvBode" in html_text and "cvSmith" in html_text and "cvTdr" in html_text
     assert "toggleTheme()" in html_text
     assert "http://" not in html_text and "https://" not in html_text
+
+
+def test_web_api_unknown_bound_key_422_and_ui_qa_fixes() -> None:
+    """P1 regressions (#510/#511): HTTP 422 on unknown bound keys, valid CSS vars, 41 counts."""
+    # 1) POST /api/bounds with unknown rule key -> HTTP 422 + exit_code=3
+    code, _, body = handle_api_request(
+        "POST",
+        "/api/bounds",
+        "",
+        json.dumps({"rule_key": "no_such_rule_xyz", "config": {}}).encode("utf-8"),
+        DATASET_DIR,
+    )
+    assert code == 422
+    b_doc = json.loads(body)
+    assert b_doc["exit_code"] == 3
+    assert b_doc["report"]["exit_code"] == 3
+    assert b_doc["report"]["overall_status"] == "ERROR"
+
+    # 2) POST /api/bounds with known rule + unknown config key -> HTTP 422 + exit_code=3
+    code, _, body = handle_api_request(
+        "POST",
+        "/api/bounds",
+        "",
+        json.dumps(
+            {"rule_key": "balun_cmrr", "config": {"bogus_key_abc": 1.0}}
+        ).encode("utf-8"),
+        DATASET_DIR,
+    )
+    assert code == 422
+    assert json.loads(body)["exit_code"] == 3
+
+    # 3) POST /api/verify with unknown rule key -> HTTP 422 + exit_code=3
+    yml_bad_rule = (
+        'schema_version: "0.1"\n'
+        'name: "Bad Rule Key"\n'
+        "device:\n  passive: true\n  reciprocal: true\n  num_ports: 2\n"
+        "bounds:\n  no_such_rule_xyz: {}\n"
+    )
+    code, _, body = handle_api_request(
+        "POST",
+        "/api/verify",
+        "",
+        json.dumps({"contract_yaml": yml_bad_rule}).encode("utf-8"),
+        DATASET_DIR,
+    )
+    assert code == 422
+    v_doc = json.loads(body)
+    assert v_doc["exit_code"] == 3
+    assert v_doc["report"]["overall_status"] == "ERROR"
+
+    # 4) CSS token fix & zero stale "40" built-in bound counts in live UI strings/HTML/JS
+    web_root = Path(__file__).resolve().parents[2] / "src" / "rfauto_contract" / "web"
+    vb_text = (web_root / "static" / "view_bounds.js").read_text(encoding="utf-8")
+    assert "var(--ok)" not in vb_text
+    assert "var(--err)" not in vb_text
+    assert "var(--warn)" not in vb_text
+    assert "var(--pass)" in vb_text and "var(--fail)" in vb_text and "var(--partial)" in vb_text
+
+    html_text = (web_root / "static" / "index.html").read_text(encoding="utf-8")
+    assert 'id="kpiHomeBounds">41<' in html_text
+    assert 'id="bKpiTotal">41<' in html_text
+    assert 'id="bKpiCore">31<' in html_text
+
+    code, _, body = handle_api_request("GET", "/api/i18n", "", b"", DATASET_DIR)
+    assert code == 200
+    i18n_doc = json.loads(body)
+    strings_blob = json.dumps(i18n_doc.get("i18n", {}), ensure_ascii=False)
+    assert "40 条" not in strings_blob
+    assert "40 rules" not in strings_blob
+    assert "40 pre-solve" not in strings_blob
+    assert "40 SymPy" not in strings_blob
+    assert "40 physics bounds" not in strings_blob
+    assert "40 Bounds" not in strings_blob
+    assert "41" in strings_blob

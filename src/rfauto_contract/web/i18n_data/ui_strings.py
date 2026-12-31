@@ -21,8 +21,8 @@ I18N: dict[str, dict[str, str]] = {
     "nav_contract": {"zh": "契约", "en": "Contract"},
     # Topbar
     "search_ph": {
-        "zh": "搜索 2,580+ 样本、40 条规则、术语…",
-        "en": "Search 2,580+ files, 40 rules…",
+        "zh": "搜索 2,580+ 样本、41 条规则、术语…",
+        "en": "Search 2,580+ files, 41 rules…",
     },
     "search_empty": {"zh": "没有找到匹配项", "en": "No matching items"},
     "search_grp_ds": {"zh": "样本文件", "en": "Datasets"},
@@ -61,12 +61,12 @@ I18N: dict[str, dict[str, str]] = {
         "en": "Live passivity/reciprocity/causality LEDs, markers, and offline exports.",
     },
     "guide_s5_t": {
-        "zh": "5. 40 条物理极限与 27 条权衡曲线",
-        "en": "5. 40 Bounds & 27 Pareto Curves",
+        "zh": "5. 41 条物理极限与 27 条权衡曲线",
+        "en": "5. 41 Bounds & 27 Pareto Curves",
     },
     "guide_s5_d": {
-        "zh": "左侧检索全部 40 条规则，右侧动态绘制 Pareto 曲线与级联链路瀑布图。",
-        "en": "Browse all 40 rules with live Pareto curves and cascade waterfall plots.",
+        "zh": "左侧检索全部 41 条规则，右侧动态绘制 Pareto 曲线与级联链路瀑布图。",
+        "en": "Browse all 41 rules with live Pareto curves and cascade waterfall plots.",
     },
     "guide_s6_t": {
         "zh": "6. 2,581 样本库、YAML 契约与裁判自检",
@@ -80,11 +80,11 @@ I18N: dict[str, dict[str, str]] = {
     "home_title": {"zh": "精密射频物理契约检验台", "en": "Precision RF Contract Bench"},
     "home_desc": {
         "zh": (
-            "离线体检 Touchstone 波形、仿真前预审 40 条物理极限、"
+            "离线体检 Touchstone 波形、仿真前预审 41 条物理极限、"
             "跨求解器插值对齐、2,580+ 分层样本库与声明式 YAML 规格核验（全程只读）。"
         ),
         "en": (
-            "Offline S-parameter forensics, 40 pre-solve physics bounds, "
+            "Offline S-parameter forensics, 41 pre-solve physics bounds, "
             "cross-solver alignment, 2,580+ datasets, and declarative YAML spec checks."
         ),
     },
@@ -162,8 +162,8 @@ I18N: dict[str, dict[str, str]] = {
     # Bounds workspace
     "bounds_title": {"zh": "物理极限速算", "en": "Physics Bounds"},
     "bounds_desc": {
-        "zh": "40 条 SymPy 核验规则全部预置示例，含 27 条权衡曲线与级联链路瀑布图。",
-        "en": "40 SymPy-verified bounds, 27 live Pareto curves, and RF cascade waterfall.",
+        "zh": "41 条 SymPy 核验规则全部预置示例，含 27 条权衡曲线与级联链路瀑布图。",
+        "en": "41 SymPy-verified bounds, 27 live Pareto curves, and RF cascade waterfall.",
     },
     "bounds_search_ph": {"zh": "筛选规则…", "en": "Filter rules…"},
     "dom_all": {"zh": "全部", "en": "All"},
@@ -359,11 +359,11 @@ I18N: dict[str, dict[str, str]] = {
     "guide_card_lead": {
         "zh": (
             "rfauto · Contract 是面向微波与射频工程师的只读物理契约检验台："
-            "无需安装 HFSS/ADS 即可体检 Touchstone 波形、预审 40 条物理极限与核验 YAML 规格。"
+            "无需安装 HFSS/ADS 即可体检 Touchstone 波形、预审 41 条物理极限与核验 YAML 规格。"
         ),
         "en": (
             "rfauto · Contract is a read-only RF physics contract verifier: "
-            "inspect Touchstone sweeps, screen 40 physics bounds, and verify YAML specs offline."
+            "inspect Touchstone sweeps, screen 41 physics bounds, and verify YAML specs offline."
         ),
     },
     "guide_card_s1": {
@@ -373,9 +373,9 @@ I18N: dict[str, dict[str, str]] = {
     "guide_card_s2": {
         "zh": (
             "进入「① 体检」查看记忆迹线叠加、Smith 探针、S 矩阵网格与根因建议，"
-            "或在「② 极限」预审 40 条规则。"
+            "或在「② 极限」预审 41 条规则。"
         ),
-        "en": "Open ① Inspect for memory trace, Smith probe & S-matrix, or ② Bounds for 40 rules.",
+        "en": "Open ① Inspect for memory trace, Smith probe & S-matrix, or ② Bounds for 41 rules.",
     },
     "guide_card_s3": {
         "zh": "用「③ 对比」对齐双文件残差，用「④ 契约」检索 2,580+ 样本并跑 6 项裁判自检。",
