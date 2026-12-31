@@ -359,3 +359,65 @@ def test_a_c2_all_25_mcp_tools_structured_no_crash(tmp_path: Path) -> None:
         out = fn()
         assert isinstance(out, dict)
         json.dumps(out, allow_nan=False)
+
+
+def test_spec_check_result_emits_explicit_band_hz() -> None:
+    """v3.4 semantic completeness (#402): spec CheckResult.details always includes band_hz."""
+    from rfauto_contract.engine.runner import ContractRunner
+
+    freqs = np.linspace(2e9, 12e9, 51)
+    s = np.zeros((freqs.size, 2, 2), dtype=np.complex128)
+    s[:, 0, 0] = s[:, 1, 1] = 0.08
+    s[:, 1, 0] = s[:, 0, 1] = 0.85 * np.exp(-1j * 2.0 * math.pi * freqs * 50e-12)
+    net = NetworkData(freq_hz=freqs, s=s, z0=np.array([50.0, 50.0], dtype=np.complex128))
+    spec = ContractSpec.model_validate(
+        {
+            "schema_version": "0.1",
+            "name": "band_hz_check",
+            "device": {"passive": True, "reciprocal": True, "num_ports": 2},
+            "specs": [
+                {
+                    "id": "pb_pass",
+                    "metric": "s_db",
+                    "port_out": 2,
+                    "port_in": 1,
+                    "band": ["6.5 GHz", "9.0 GHz"],
+                    "op": ">=",
+                    "limit": "-3.0 dB",
+                },
+                {
+                    "id": "pb_fail",
+                    "metric": "s_db",
+                    "port_out": 2,
+                    "port_in": 1,
+                    "band": ["6.5 GHz", "9.0 GHz"],
+                    "op": ">=",
+                    "limit": "-0.5 dB",
+                },
+                {
+                    "id": "pb_oos",
+                    "metric": "s_db",
+                    "port_out": 2,
+                    "port_in": 1,
+                    "band": ["10.0 GHz", "20.0 GHz"],
+                    "op": ">=",
+                    "limit": "-3.0 dB",
+                },
+            ],
+        }
+    )
+    report = ContractRunner().run_in_memory(spec, nominal=net)
+    by_id = {r.rule_id: r for r in report.results if r.category == "spec"}
+    assert by_id["pb_pass"].status == CheckStatus.PASS
+    assert by_id["pb_pass"].details["band_hz"] == [6.5e9, 9.0e9]
+    assert by_id["pb_fail"].status == CheckStatus.FAIL
+    assert by_id["pb_fail"].details["band_hz"] == [6.5e9, 9.0e9]
+    assert by_id["pb_oos"].status == CheckStatus.OUT_OF_SCOPE
+    assert by_id["pb_oos"].details["band_hz"] == [10.0e9, 20.0e9]
+
+    # Renormalized path preserves band_hz too (z0=75 Ohm -> 50 Ohm).
+    net_75 = NetworkData(freq_hz=freqs, s=s, z0=np.array([75.0, 75.0], dtype=np.complex128))
+    rep_75 = ContractRunner().run_in_memory(spec, nominal=net_75)
+    by_id_75 = {r.rule_id: r for r in rep_75.results if r.category == "spec"}
+    assert by_id_75["pb_pass"].details["renorm_applied"] is True
+    assert by_id_75["pb_pass"].details["band_hz"] == [6.5e9, 9.0e9]

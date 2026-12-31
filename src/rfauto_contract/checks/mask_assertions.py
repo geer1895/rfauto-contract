@@ -225,14 +225,18 @@ def evaluate_spec_rule(
                     f"rule '{rule.id}'."
                 ),
                 details={
+                    "band_hz": [float(rule.band_hz[0]), float(rule.band_hz[1])],
                     "evidence_missing": "unmeasured_port_pair",
                     "missing_pairs": missing_pairs,
                     "measured_mask_applied": True,
                 },
             )
 
+    f_low, f_high = rule.band_hz
+    band_hz_list = [float(f_low), float(f_high)]
     eff_net = net
     renorm_details: dict[str, object] = {
+        "band_hz": band_hz_list,
         "renorm_applied": False,
         "renorm_z_ref_ohm": float(z_ref_ohm),
     }
@@ -253,12 +257,12 @@ def evaluate_spec_rule(
                 details=renorm_details,
             )
         renorm_details = {
+            "band_hz": band_hz_list,
             "renorm_applied": True,
             "renorm_z_ref_ohm": float(z_ref_ohm),
             "renorm_provenance": "kurokawa_frickey_1994_power_wave",
         }
 
-    f_low, f_high = rule.band_hz
     mask = (eff_net.freq_hz >= f_low) & (eff_net.freq_hz <= f_high)
     if not np.any(mask):
         return CheckResult(
