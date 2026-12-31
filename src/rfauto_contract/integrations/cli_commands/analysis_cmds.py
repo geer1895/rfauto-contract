@@ -1388,18 +1388,6 @@ def cam_signoff_cmd(
         if manifest is not None
         else {}
     )
-    if manifest is not None and any(
-        k in doc
-        for k in ("ref_copper_layers", "cand_copper_layers", "max_hausdorff_um", "xor_area_ratio")
-    ):
-        _fail_cli(
-            f"{manifest} looks like an rfauto-helm cam-equiv receipt, not a CAM signoff "
-            f"manifest. Pass it via --cam-equiv-json {manifest} instead of as the positional "
-            "[manifest] argument.",
-            code=3,
-            error_code="CAM_EQUIV_PASSED_AS_MANIFEST",
-            as_json=as_json,
-        )
     eq_docs: list[dict[str, Any]] = []
     for eq_path in cam_equiv_json or ():
         eq_docs.append(_load_json_dict(eq_path, "Helm cam-equiv JSON", as_json=as_json))
@@ -1413,7 +1401,41 @@ def cam_signoff_cmd(
             cam_snp_path=cam_snp,
             cam_equiv_docs=eq_docs or None,
         )
-    except (ValidationError, OSError, ValueError) as exc:
+    except ValidationError as exc:
+        _cam_equiv_keys = (
+            "ref_copper_layers",
+            "cand_copper_layers",
+            "max_hausdorff_um",
+            "xor_area_ratio",
+        )
+        geom_nested = doc.get("geometric_equiv")
+        is_top_cam_equiv = any(k in doc for k in _cam_equiv_keys)
+        is_nested_cam_equiv = isinstance(geom_nested, dict) and any(
+            k in geom_nested for k in _cam_equiv_keys
+        )
+        if manifest is not None and (is_top_cam_equiv or is_nested_cam_equiv):
+            loc = (
+                "manifest['geometric_equiv']"
+                if is_nested_cam_equiv and not is_top_cam_equiv
+                else str(manifest)
+            )
+            _fail_cli(
+                f"{loc} looks like an rfauto-helm cam-equiv receipt, not a CAM signoff "
+                "manifest. Pass it via --cam-equiv-json <file> instead of embedding or passing "
+                "it as the positional [manifest] argument.",
+                code=3,
+                error_code="CAM_EQUIV_PASSED_AS_MANIFEST",
+                as_json=as_json,
+                exc=exc,
+            )
+        _fail_cli(
+            f"CAM signoff error: {exc}",
+            code=3,
+            error_code="CAM_SIGNOFF_ERROR",
+            as_json=as_json,
+            exc=exc,
+        )
+    except (OSError, ValueError) as exc:
         _fail_cli(
             f"CAM signoff error: {exc}",
             code=3,

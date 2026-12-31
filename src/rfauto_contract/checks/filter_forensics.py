@@ -874,7 +874,7 @@ def audit_filter_network(
         # low-order lumped Cameron N+2 fitting on wideband sweeps. Retry tighter
         # physically valid near-passband windows (always >= 2.5*BW half-span, spanning
         # [-0.9, +0.9] in Omega) without relaxing fit_rmse_gate or RL >= 8 dB.
-        min_pts_req = max(15, 2 * est_order + 5)
+        min_pts_req = max(9, 2 * (n_order if n_order is not None else 2) + 3)
         for om_cap in (4.0, 3.0, 2.5):
             sub_mask = np.abs(omega) <= om_cap
             if int(np.sum(sub_mask)) < min_pts_req:
@@ -882,10 +882,15 @@ def audit_filter_network(
             om_sub = omega[sub_mask]
             if float(np.min(om_sub)) > -0.9 or float(np.max(om_sub)) < 0.9:
                 continue
+            sub_max_ord = (
+                min(8, max(2, n_order))
+                if n_order is not None
+                else min(8, max(2, min(est_order, int(om_sub.size) // 4)))
+            )
             cand_sub = _extract_cameron_transversal(
                 om_sub,
                 ren.s[sub_mask],
-                max_order=min(8, max(2, est_order)),
+                max_order=sub_max_ord,
                 fit_rmse_gate=fit_rmse_gate,
                 cond_gate=cond_gate,
                 explicit_order=n_order,
@@ -898,8 +903,14 @@ def audit_filter_network(
                 break
             prev_rmse = cameron.get("fit_rel_rmse")
             new_rmse = cand_sub.get("fit_rel_rmse")
-            if isinstance(new_rmse, (int, float)) and (
-                not isinstance(prev_rmse, (int, float)) or float(new_rmse) < float(prev_rmse)
+            if (
+                isinstance(new_rmse, (int, float))
+                and math.isfinite(float(new_rmse))
+                and (
+                    not isinstance(prev_rmse, (int, float))
+                    or not math.isfinite(float(prev_rmse))
+                    or float(new_rmse) < float(prev_rmse)
+                )
             ):
                 cameron = cand_sub
                 fit_win_mask = sub_mask
@@ -919,7 +930,7 @@ def audit_filter_network(
                 (fit_omega_cap, fit_win_mask)
             ]
             if not cameron["extracted"]:
-                min_pts_req = max(15, 2 * est_order + 5)
+                min_pts_req = max(9, 2 * (n_order if n_order is not None else 2) + 3)
                 for om_cap in (6.0, 4.0, 3.0, 2.5):
                     if abs(om_cap - fit_omega_cap) < 1e-9:
                         continue
@@ -999,6 +1010,21 @@ def audit_filter_network(
 
     f_fit_arr = freqs[fit_win_mask]
     fit_window_hz = [round(float(f_fit_arr[0]), 2), round(float(f_fit_arr[-1]), 2)]
+
+    # Sync est_order and Cohn Q_u estimate to the extracted Cameron order when auto-detected,
+    # preventing spurious OOB poles inside |Omega| <= 6 from inflating Q_u several-fold.
+    if (
+        cameron.get("extracted")
+        and n_order is None
+        and isinstance(cameron.get("order"), int)
+        and int(cameron["order"]) >= 1
+        and int(cameron["order"]) != est_order
+    ):
+        est_order = int(cameron["order"])
+        if midband_il_db > 0.02 and fbw > 0.0:
+            sum_g = _CHEBY_01DB_SUM_G.get(max(1, min(12, est_order)), 1.45 * est_order)
+            qu_est = round(4.342944819 * sum_g / (fbw * midband_il_db), 2)
+            qu_note = "cohn_1959_cheby_0p1db_estimate"
 
     proto_diag = _compute_prototype_diagnostics(
         freqs,

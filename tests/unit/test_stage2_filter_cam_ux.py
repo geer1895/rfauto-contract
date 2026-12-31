@@ -131,6 +131,67 @@ def test_filter_audit_near_passband_window_rescues_wideband_spur() -> None:
     assert res.details["fit_window_hz"][0] < f0 < res.details["fit_window_hz"][1]
 
 
+def test_filter_audit_round2_narrow_fbw_spur_does_not_inflate_order_or_qu() -> None:
+    # Exact #471 counterexample: 8% FBW 2-pole BPF with passive 1.45*f0 OOB spur on 251-pt sweep.
+    f0 = 2.0e9
+    bw = 0.16e9
+    qu = 240.0
+    f_wide = np.linspace(0.2 * f0, 3.0 * f0, 251)
+    f_fine = np.linspace(0.7 * f0, 1.3 * f0, 251)
+    # Build wideband sweep with localized 1.45*f0 parasitic spur (strong enough to break
+    # the |Omega| <= 6.0 window so the retry window |Omega| <= 2.5 MUST engage).
+    base_w = _make_synthetic_2pole_bpf(f_wide, f0_hz=f0, bw_hz=bw, qu=qu, harmonic_bump=False)
+    s_w = base_w.s.copy()
+    fh = 1.45 * f0
+    bwh = 0.08 * f0
+    for k, fk in enumerate(f_wide):
+        h_amp = 0.85 / (1.0 + 1j * ((fk - fh) / bwh))
+        if abs(h_amp) > 0.05:
+            bump = np.array([[0.0, h_amp], [h_amp, 0.0]], dtype=np.complex128)
+            s_mix = s_w[k] + bump * (1.0 - min(abs(s_w[k, 1, 0]), 0.99))
+            sv = np.linalg.svd(s_mix, compute_uv=False)
+            if float(np.max(sv)) > 0.999:
+                s_mix = s_mix * (0.999 / float(np.max(sv)))
+            s_w[k] = s_mix
+    net_wide = NetworkData(freq_hz=f_wide, s=s_w, z0=np.array([50.0, 50.0]))
+    net_fine = _make_synthetic_2pole_bpf(f_fine, f0_hz=f0, bw_hz=bw, qu=qu, harmonic_bump=False)
+
+    r_wide = audit_filter_network(net_wide)
+    r_fine = audit_filter_network(net_fine)
+    assert r_wide.status == CheckStatus.PASS, r_wide.message
+    assert r_fine.status == CheckStatus.PASS, r_fine.message
+    assert r_wide.details["estimated_order"] == 2
+    assert r_wide.details["cameron"]["order"] == 2
+    assert r_wide.details["fit_omega_max"] == 2.5
+    assert r_wide.details["qu_estimate"] is not None
+    assert r_fine.details["qu_estimate"] is not None
+    assert 150.0 < r_wide.details["qu_estimate"] < 350.0
+
+
+def test_cam_signoff_nested_geometric_equiv_hint(tmp_path: Path) -> None:
+    nested = tmp_path / "nested_manifest.json"
+    nested.write_text(
+        json.dumps(
+            {
+                "design_name": "test_nested",
+                "geometric_equiv": {
+                    "ref_copper_layers": 2,
+                    "cand_copper_layers": 2,
+                    "max_hausdorff_um": 0.1,
+                    "xor_area_ratio": 0.0,
+                    "passed": True,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    proc = _RUNNER.invoke(app, ["cam-signoff", str(nested), "--json"])
+    assert proc.exit_code == 3
+    err_doc = json.loads(proc.stdout)
+    assert err_doc["error_code"] == "CAM_EQUIV_PASSED_AS_MANIFEST"
+    assert "--cam-equiv-json" in err_doc["message"]
+
+
 def test_filter_audit_unmodelable_distortion_abstains_with_aux_diagnostics() -> None:
     f0 = 2.0e9
     bw = 0.25e9
