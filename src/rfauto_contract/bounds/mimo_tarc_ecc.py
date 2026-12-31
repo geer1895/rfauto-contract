@@ -277,6 +277,24 @@ class MimoTarcEccRule:
                     ),
                 )
             eff = parse_dimensionless(raw_eff)
+            if not math.isfinite(eff) or eff < 0.0 or eff > 1.0:
+                return CheckResult(
+                    rule_id=self.rule_id,
+                    category="bound",
+                    tier=VerdictTier.HARD_VIOLATION,
+                    status=CheckStatus.FAIL,
+                    measured=eff if math.isfinite(eff) else None,
+                    limit=1.0,
+                    margin=(1.0 - eff) if (math.isfinite(eff) and eff > 1.0) else None,
+                    units="efficiency",
+                    assumptions_checked=[*assumptions, f"radiation_efficiency = {eff!r}"],
+                    provenance=self.provenance,
+                    message=(
+                        f"HARD_VIOLATION: radiation_efficiency={eff!r} is outside "
+                        "physical passive bounds [0.0, 1.0]."
+                    ),
+                    details={"reason_code": "INVALID_RADIATION_EFFICIENCY"},
+                )
             if eff < 0.90:
                 return CheckResult(
                     rule_id=self.rule_id,

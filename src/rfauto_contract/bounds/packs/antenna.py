@@ -31,6 +31,14 @@ def compute_max_aperture_gain_dbi(
     scan_angle_deg: float = 0.0,
 ) -> float:
     """Upper bound on realized planar-aperture gain (dBi) at scan angle theta."""
+    if not (math.isfinite(area_m2) and area_m2 > 0.0):
+        raise ValueError(f"area_m2 must be finite > 0, got {area_m2!r}.")
+    if not (math.isfinite(freq_hz) and freq_hz > 0.0):
+        raise ValueError(f"freq_hz must be finite > 0, got {freq_hz!r}.")
+    if not (math.isfinite(efficiency) and 0.0 < efficiency <= 1.0):
+        raise ValueError(f"efficiency must be in (0, 1], got {efficiency!r}.")
+    if not (math.isfinite(scan_angle_deg) and 0.0 <= abs(scan_angle_deg) <= 90.0):
+        raise ValueError(f"scan_angle_deg must be in [-90, 90], got {scan_angle_deg!r}.")
     lam = _C0 / freq_hz
     cos_t = max(math.cos(math.radians(abs(scan_angle_deg))), 1e-6)
     g_lin = efficiency * (4.0 * math.pi * area_m2 * cos_t) / (lam * lam)
@@ -44,9 +52,18 @@ def compute_max_grating_free_spacing_m(
     lattice: str = "rectangular",
 ) -> float:
     """Maximum element spacing d (m) avoiding grating lobes at highest operating frequency."""
+    if not (math.isfinite(f_max_hz) and f_max_hz > 0.0):
+        raise ValueError(f"f_max_hz must be finite > 0, got {f_max_hz!r}.")
+    if not (math.isfinite(max_scan_deg) and 0.0 <= max_scan_deg <= 90.0):
+        raise ValueError(f"max_scan_deg must be in [0, 90], got {max_scan_deg!r}.")
+    lat = lattice.strip().lower()
+    if lat not in ("rectangular", "triangular"):
+        raise ValueError(
+            f"Unsupported lattice {lattice!r}; expected 'rectangular' or 'triangular'."
+        )
     lam_min = _C0 / f_max_hz
-    sin_t = math.sin(math.radians(abs(max_scan_deg)))
-    factor = 2.0 / math.sqrt(3.0) if lattice == "triangular" else 1.0
+    sin_t = math.sin(math.radians(max_scan_deg))
+    factor = 2.0 / math.sqrt(3.0) if lat == "triangular" else 1.0
     return float(factor * lam_min / (1.0 + sin_t))
 
 
@@ -180,11 +197,24 @@ class ApertureArrayRule:
             and config.get("f_max") is not None
             and config.get("max_scan_deg") is not None
         ):
-            d_m = parse_length_m(config["element_spacing"])
-            f_max = parse_frequency_hz(config["f_max"])
-            scan_max = parse_angle_deg(config["max_scan_deg"])
-            lattice = str(config.get("lattice_type", "rectangular")).lower()
-            d_max_m = compute_max_grating_free_spacing_m(f_max, scan_max, lattice=lattice)
+            try:
+                d_m = parse_length_m(config["element_spacing"])
+                f_max = parse_frequency_hz(config["f_max"])
+                scan_max = parse_angle_deg(config["max_scan_deg"])
+                lattice = str(config.get("lattice_type", "rectangular")).strip().lower()
+                if not (math.isfinite(d_m) and d_m > 0.0):
+                    raise ValueError(f"element_spacing must be > 0, got {d_m!r}.")
+                d_max_m = compute_max_grating_free_spacing_m(f_max, scan_max, lattice=lattice)
+            except ValueError as exc:
+                return CheckResult(
+                    rule_id=self.rule_id,
+                    category="bound",
+                    tier=VerdictTier.CONDITIONAL_BOUND,
+                    status=CheckStatus.ERROR,
+                    assumptions_checked=assumptions,
+                    provenance=self.provenance,
+                    message=f"Invalid array parameters: {exc}",
+                )
             m_mm = (d_max_m - d_m) * 1e3
             details["max_spacing_mm"] = d_max_m * 1e3
             details["spacing_margin_mm"] = m_mm

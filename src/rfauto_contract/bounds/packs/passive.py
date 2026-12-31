@@ -72,9 +72,25 @@ class BalunCmrrRule:
                 message=f"Abstained: {reason}",
             )
 
-        amp_db = abs(parse_db(config["amp_imbalance_db"]))
-        phase_deg = abs(parse_angle_deg(config["phase_imbalance_deg"]))
-        target_cmrr = abs(parse_db(config["target_cmrr_db"]))
+        raw_amp = parse_db(config["amp_imbalance_db"])
+        raw_phase = parse_angle_deg(config["phase_imbalance_deg"])
+        raw_cmrr = parse_db(config["target_cmrr_db"])
+        if raw_amp < 0.0 or raw_phase < 0.0 or raw_cmrr < 0.0:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.ERROR,
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=(
+                    "Invalid balun parameters: amp_imbalance_db, phase_imbalance_deg, "
+                    "and target_cmrr_db must be >= 0."
+                ),
+            )
+        amp_db = raw_amp
+        phase_deg = raw_phase
+        target_cmrr = raw_cmrr
         cmrr_max = compute_balun_cmrr_db(amp_db, phase_deg)
         margin = cmrr_max - target_cmrr
         passed = margin >= 0.0
@@ -738,21 +754,63 @@ class CouplerConservationRule:
                 message=f"Abstained: {reason}",
             )
 
-        coupling_db = abs(parse_db(config["coupling_db"]))
+        raw_coupling = parse_db(config["coupling_db"])
+        if raw_coupling < 0.0:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.ERROR,
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=f"Invalid coupling_db={raw_coupling!r}: must be >= 0 dB.",
+            )
+        coupling_db = raw_coupling
         il_min_db = compute_coupler_min_thru_loss_db(coupling_db)
+        if config.get("max_thru_loss_db") is not None:
+            raw_budget = parse_db(config["max_thru_loss_db"])
+            if raw_budget < 0.0:
+                return CheckResult(
+                    rule_id=self.rule_id,
+                    category="bound",
+                    tier=VerdictTier.HARD_VIOLATION,
+                    status=CheckStatus.FAIL,
+                    measured=raw_budget,
+                    limit=0.0,
+                    margin=raw_budget,
+                    units="dB",
+                    assumptions_checked=assumptions,
+                    provenance=self.provenance,
+                    message=f"HARD_VIOLATION: negative max_thru_loss_db={raw_budget:g} dB.",
+                )
+            budget_db = raw_budget
+        else:
+            raw_s21 = parse_db(config["target_s21_db"])
+            if raw_s21 > 0.0:
+                return CheckResult(
+                    rule_id=self.rule_id,
+                    category="bound",
+                    tier=VerdictTier.HARD_VIOLATION,
+                    status=CheckStatus.FAIL,
+                    measured=raw_s21,
+                    limit=0.0,
+                    margin=-raw_s21,
+                    units="dB",
+                    assumptions_checked=assumptions,
+                    provenance=self.provenance,
+                    message=(
+                        f"HARD_VIOLATION: positive target_s21_db={raw_s21:g} dB "
+                        "implies power gain in a passive coupler."
+                    ),
+                )
+            budget_db = abs(raw_s21)
         if not math.isfinite(il_min_db):
             return CheckResult(
                 rule_id=self.rule_id,
                 category="bound",
                 tier=VerdictTier.HARD_VIOLATION,
                 status=CheckStatus.FAIL,
-                measured=abs(
-                    parse_db(
-                        config["max_thru_loss_db"]
-                        if config.get("max_thru_loss_db") is not None
-                        else config["target_s21_db"]
-                    )
-                ),
+                measured=budget_db,
                 limit=None,
                 margin=None,
                 units="dB",
@@ -767,10 +825,6 @@ class CouplerConservationRule:
                 ),
                 details={"coupling_db": coupling_db, "min_thru_loss_db": None},
             )
-        if config.get("max_thru_loss_db") is not None:
-            budget_db = abs(parse_db(config["max_thru_loss_db"]))
-        else:
-            budget_db = abs(parse_db(config["target_s21_db"]))
 
         margin = budget_db - il_min_db
         passed = margin >= 0.0
@@ -845,7 +899,21 @@ class DiffSkewModeConversionRule:
             )
 
         freq_hz = parse_frequency_hz(config["freq"])
-        skew_s = abs(parse_time_s(config["skew"]))
+        raw_skew_s = parse_time_s(config["skew"])
+        if freq_hz <= 0.0 or raw_skew_s < 0.0:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.ERROR,
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=(
+                    f"Invalid skew parameters: freq={freq_hz!r} (require > 0), "
+                    f"skew={raw_skew_s!r} (require >= 0)."
+                ),
+            )
+        skew_s = raw_skew_s
         s21_db = float(config.get("s21_db", 0.0))
         s21_lin = 10.0 ** (s21_db / 20.0)
         max_scd21_db = parse_db(config["max_scd21_db"])
@@ -949,9 +1017,43 @@ class HarmonicFilterOrderRule:
             )
 
         proto = str(config.get("prototype", "chebyshev"))
-        declared = int(config["declared_order"])
-        ripple_db = abs(parse_db(config["passband_ripple_db"]))
-        atten_db = abs(parse_db(config["stopband_atten_db"]))
+        raw_decl = config["declared_order"]
+        if isinstance(raw_decl, bool):
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.ERROR,
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=f"Invalid declared_order={raw_decl!r}: expected positive integer.",
+            )
+        decl_f = float(raw_decl)
+        if not math.isfinite(decl_f) or decl_f != int(decl_f) or int(decl_f) < 1:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.ERROR,
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=f"Invalid declared_order={raw_decl!r}: expected positive integer >= 1.",
+            )
+        declared = int(decl_f)
+        ripple_db = parse_db(config["passband_ripple_db"])
+        atten_db = parse_db(config["stopband_atten_db"])
+        if ripple_db <= 0.0 or atten_db <= 0.0:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.ERROR,
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=(
+                    "Invalid filter specs: passband_ripple_db and stopband_atten_db must be > 0."
+                ),
+            )
         if config.get("ws_ratio") is not None:
             ws_ratio = float(config["ws_ratio"])
         else:
@@ -1185,7 +1287,29 @@ class MultisectionTransformerRule:
 
         z0 = parse_impedance_ohm(config["z0_ohm"])
         zl = parse_impedance_ohm(config["zl_ohm"])
-        n_sec = int(parse_dimensionless(config["n_sections"]))
+        raw_nsec = config["n_sections"]
+        if isinstance(raw_nsec, bool):
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.ERROR,
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=f"Invalid n_sections={raw_nsec!r}: expected integer >= 1.",
+            )
+        n_sec_f = parse_dimensionless(raw_nsec)
+        if not math.isfinite(n_sec_f) or n_sec_f != int(n_sec_f) or int(n_sec_f) < 1:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.ERROR,
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=f"Invalid n_sections={raw_nsec!r}: expected integer >= 1.",
+            )
+        n_sec = int(n_sec_f)
         proto = str(config.get("prototype", "chebyshev")).lower()
         target_fbw = parse_dimensionless(config["target_fbw"])
         if config.get("max_gamma") is not None:
@@ -1458,10 +1582,24 @@ class SkinEffectLossRule:
             length_m = parse_length_m(config["length"])
             er_eff = parse_dimensionless(config["er_eff"])
             tan_d = parse_dimensionless(config["tan_delta"])
-            max_loss_db = abs(parse_db(config["max_loss_db"]))
-            if freq_hz <= 0.0 or length_m < 0.0 or er_eff <= 0.0 or tan_d < 0.0:
+            max_loss_db = parse_db(config["max_loss_db"])
+            if freq_hz <= 0.0 or length_m < 0.0 or er_eff < 1.0 or tan_d < 0.0:
                 raise ValueError(
-                    "require freq > 0, length >= 0, er_eff > 0, and tan_delta >= 0."
+                    "require freq > 0, length >= 0, er_eff >= 1.0, and tan_delta >= 0."
+                )
+            if max_loss_db < 0.0:
+                return CheckResult(
+                    rule_id=self.rule_id,
+                    category="bound",
+                    tier=VerdictTier.HARD_VIOLATION,
+                    status=CheckStatus.FAIL,
+                    measured=max_loss_db,
+                    limit=0.0,
+                    margin=max_loss_db,
+                    units="dB",
+                    assumptions_checked=assumptions,
+                    provenance=self.provenance,
+                    message=f"HARD_VIOLATION: negative max_loss_db={max_loss_db:g} dB.",
                 )
             alpha_d = compute_dielectric_loss_db_per_m(freq_hz, er_eff, tan_d)
             loss_diel_db = alpha_d * length_m
@@ -1823,7 +1961,31 @@ class WaveguideWallLossRule:
             config.get("sigma_s_per_m", 5.8e7), "sigma_s_per_m", positive=True
         )
         er = parse_dimensionless(config.get("er", 1.0))
-        max_loss_db = abs(parse_db(config["max_loss_db"]))
+        max_loss_db = parse_db(config["max_loss_db"])
+        if a_m <= 0.0 or b_m <= 0.0 or freq_hz <= 0.0 or length_m < 0.0 or er < 1.0:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.ERROR,
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message="Invalid waveguide parameters: require a,b,freq > 0, length >= 0, er >= 1.",
+            )
+        if max_loss_db < 0.0:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.HARD_VIOLATION,
+                status=CheckStatus.FAIL,
+                measured=max_loss_db,
+                limit=0.0,
+                margin=max_loss_db,
+                units="dB",
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=f"HARD_VIOLATION: negative max_loss_db={max_loss_db:g} dB.",
+            )
         alpha_db_m = compute_rect_wg_te10_alpha_db_per_m(
             a_m, b_m, freq_hz, sigma_s_per_m=sigma, er=er
         )

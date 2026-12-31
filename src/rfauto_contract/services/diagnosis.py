@@ -295,13 +295,28 @@ def diagnose_network(
                 active_summary["nfmin_max_db"] = float(np.nanmax(nfmin_arr))
 
     label = name or (net.source_path.name if net.source_path else net.name or "network")
-    # Corrupt data integrity or corrupt noise blocks fail hard (exit_code=2), while
-    # active-device passivity / non-reciprocal X-Ray findings remain WARN/exit_code=0
-    # with forensics_clean=False so triage of amplifiers/isolators stays non-fatal.
+    # Ruling 1 (C-2): Corrupt data/noise integrity fails hard (exit_code=2, HARD_VIOLATION).
+    # Any other physical check FAIL defaults to overall=FAIL, exit_code=1 unless this is an
+    # auto-detected active amplifier whose only FAILs are active-expected passivity/reciprocity/
+    # intergrid_passivity findings (which remain non-fatal WARN/exit_code=0).
     corrupt_fail = any(
         r.status == CheckStatus.FAIL
         and r.rule_id in ("checks.forensics.integrity", "checks.forensics.noise_integrity")
         for r in results
+    )
+    failed_rules = [r for r in results if r.status == CheckStatus.FAIL]
+    active_expected_only = bool(
+        is_active
+        and failed_rules
+        and all(
+            r.rule_id
+            in (
+                "checks.forensics.passivity",
+                "checks.forensics.reciprocity",
+                "checks.forensics.intergrid_passivity",
+            )
+            for r in failed_rules
+        )
     )
     mask_ignored = any(r.details.get("measured_mask_ignored") for r in results)
     partial_incomplete = any(
@@ -318,7 +333,10 @@ def diagnose_network(
     if corrupt_fail:
         overall = CheckStatus.FAIL
         exit_code = 2
-    elif any(r.status == CheckStatus.FAIL for r in results):
+    elif failed_rules and not active_expected_only:
+        overall = CheckStatus.FAIL
+        exit_code = 1
+    elif active_expected_only:
         overall = CheckStatus.WARN
         exit_code = 1 if evidence_incomplete else 0
     elif evidence_incomplete:

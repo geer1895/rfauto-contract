@@ -238,12 +238,28 @@ class FriisNoiseRule:
             positive=True,
         )
         target_nf_db = parse_db(config["target_system_nf_db"])
+        if target_nf_db < 0.0:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.HARD_VIOLATION,
+                status=CheckStatus.FAIL,
+                measured=target_nf_db,
+                limit=0.0,
+                margin=target_nf_db,
+                units="dB",
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=f"HARD_VIOLATION: negative target_system_nf_db={target_nf_db:g} dB.",
+            )
         if isinstance(config.get("stages"), list) and config["stages"]:
             try:
                 stages = [
                     (parse_db(st["nf_db"]), parse_db(st.get("gain_db", 0.0)))
                     for st in config["stages"]
                 ]
+                if any(nf_s < 0.0 for nf_s, _ in stages):
+                    raise ValueError("stage nf_db must be >= 0 dB.")
                 nf_floor_db = compute_friis_nf_db(stages)
             except (KeyError, TypeError, ValueError) as exc:
                 return CheckResult(
@@ -540,6 +556,18 @@ class PaThermalJunctionRule:
         t_j_max = parse_dimensionless(config["t_j_max_c"])
         gain_db = parse_db(config.get("gain_db", 15.0))
         duty = parse_dimensionless(config.get("duty_cycle", 1.0))
+        if t_amb < -273.15 or t_j_max < -273.15:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.ERROR,
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=(
+                    "Invalid temperature: t_ambient_c and t_j_max_c must be >= -273.15 C (0 K)."
+                ),
+            )
         if not (0.0 < pae < 1.0) or p_out_w <= 0.0 or r_th <= 0.0 or not (0.0 < duty <= 1.0):
             return CheckResult(
                 rule_id=self.rule_id,

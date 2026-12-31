@@ -284,12 +284,23 @@ class MultiportPowerFeasibilityRule:
             for idx, item in enumerate(raw_lb):
                 if not isinstance(item, dict):
                     continue
+                p_out = int(item.get("port_out", idx + 2))
+                p_in = int(item.get("port_in", 1))
+                if not (1 <= p_out <= spec.device.num_ports):
+                    raise ValueError(
+                        f"lower_bounds[{idx}].port_out={p_out} "
+                        f"outside [1, {spec.device.num_ports}]."
+                    )
+                if not (1 <= p_in <= spec.device.num_ports):
+                    raise ValueError(
+                        f"lower_bounds[{idx}].port_in={p_in} outside [1, {spec.device.num_ports}]."
+                    )
                 synth_rules.append(
                     SpecRuleConfig(
                         id=str(item.get("id") or f"lb_{idx + 1}"),
                         metric="s_db",
-                        port_out=int(item.get("port_out", idx + 2)),
-                        port_in=int(item.get("port_in", 1)),
+                        port_out=p_out,
+                        port_in=p_in,
                         band=tuple(item.get("band") or (1.0e9, 2.0e9)),  # type: ignore[arg-type]
                         op=ComparisonOp.GE,
                         limit=float(item["limit_db"]),

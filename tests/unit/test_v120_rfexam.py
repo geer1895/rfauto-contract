@@ -405,9 +405,11 @@ def test_idea36_stateless_batch_verify_api_cli_mcp(tmp_path: Path) -> None:
     p1 = write_touchstone_file(clean, tmp_path / "clean.s2p")
     p2 = write_touchstone_file(bad, tmp_path / "bad.s2p")
     cli_bv = runner.invoke(app, ["batch-verify", str(p1), str(p2), "--stability", "--json"])
-    assert cli_bv.exit_code == 0, cli_bv.output
+    assert cli_bv.exit_code == 1, cli_bv.output
     bv_doc = json.loads(cli_bv.stdout)
-    assert bv_doc["count"] == 2 and bv_doc["verdicts"][1]["forensics_clean"] is False
+    assert bv_doc["count"] == 2 and bv_doc["passed"] == 1 and bv_doc["failed"] == 1
+    assert bv_doc["verdicts"][1]["status"] == "FAIL"
+    assert bv_doc["verdicts"][1]["forensics_clean"] is False
 
     mcp_bv = mcp_server.rf_verify_batch([str(p1), str(p2)], eps_eff=3.5)
     assert mcp_bv["count"] == 2 and mcp_bv["verdicts"][0]["ok"] is True

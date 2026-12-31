@@ -566,7 +566,7 @@ def _compute_pareto_curve_impl(
         tx = float(cfg.get("tx_power_dbm", 20.0))
         gt = float(cfg.get("tx_gain_dbi", 2.0))
         gr = float(cfg.get("rx_gain_dbi", 2.0))
-        nf = float(cfg.get("nf_db", cfg.get("rx_nf_db", 5.0)))
+        nf = float(cfg.get("rx_nf_db", 5.0))
         noise_dbm = 10.0 * math.log10(_K_B * 290.0 * bw_hz * 1e3) + nf
         snrs = np.array(
             [tx + gt + gr - compute_fspl_db(freq_hz, float(d) * 1e3) - noise_dbm for d in dists_km]

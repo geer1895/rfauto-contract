@@ -202,7 +202,14 @@ def _summarize_report(
         or (not cred_states["physics_verified"])
     )
 
-    if has_hard:
+    has_config_error = any(
+        r.status == CheckStatus.ERROR and r.details.get("unknown_keys")
+        for r in results
+    )
+    if has_config_error:
+        overall = CheckStatus.ERROR
+        exit_code = 3
+    elif has_hard:
         overall = CheckStatus.FAIL
         exit_code = 2
     elif has_fail:

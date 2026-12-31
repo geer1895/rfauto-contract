@@ -78,8 +78,8 @@ class AdcEnobJitterRule:
             f_in = parse_frequency_hz(config["f_in"])
             jitter_s = parse_time_s(config["jitter"])
             target_enob = _parse_finite_float(config["target_enob"], "target_enob")
-            if f_in <= 0.0 or jitter_s < 0.0:
-                raise ValueError("require f_in > 0 and jitter >= 0.")
+            if f_in <= 0.0 or jitter_s < 0.0 or target_enob < 0.0:
+                raise ValueError("require f_in > 0, jitter >= 0, and target_enob >= 0.")
         except ValueError as exc:
             return CheckResult(
                 rule_id=self.rule_id,
@@ -256,42 +256,47 @@ class Iip3SfdrCascadeRule:
         iip3_tot = compute_cascaded_iip3_dbm(norm_stages)
         details: dict[str, Any] = {"cascaded_iip3_dbm": iip3_tot}
         if config.get("target_sfdr_db") is not None:
-            try:
-                bw_hz = parse_frequency_hz(config.get("bandwidth", "1 MHz"))
-                nf_db = parse_db(config.get("rx_nf_db", 3.0))
-                temp_k = _parse_finite_float(
-                    config.get("temp_k", 290.0), "temp_k", positive=True
-                )
-                if bw_hz <= 0.0:
-                    raise ValueError("bandwidth must be > 0.")
-            except ValueError as exc:
-                return CheckResult(
-                    rule_id=self.rule_id,
-                    category="bound",
-                    tier=VerdictTier.CONDITIONAL_BOUND,
-                    status=CheckStatus.OUT_OF_SCOPE,
-                    assumptions_checked=assumptions,
-                    provenance=self.provenance,
-                    message=f"Abstained: {exc}",
-                )
-            if nf_db < 0.0:
-                return CheckResult(
-                    rule_id=self.rule_id,
-                    category="bound",
-                    tier=VerdictTier.HARD_VIOLATION,
-                    status=CheckStatus.FAIL,
-                    measured=nf_db,
-                    limit=0.0,
-                    margin=nf_db,
-                    units="dB",
-                    assumptions_checked=assumptions,
-                    provenance=self.provenance,
-                    message=f"HARD_VIOLATION: negative rx_nf_db={nf_db:g} dB (require >= 0 dB).",
-                    details=details,
-                )
-            f_lin = 10.0 ** (nf_db / 10.0)
-            t_eff = temp_k + (f_lin - 1.0) * 290.0
-            n_floor = 10.0 * math.log10(_K_BOLTZMANN * t_eff * bw_hz * 1e3)
+            if config.get("noise_floor_dbm") is not None:
+                n_floor = parse_power_dbm(config["noise_floor_dbm"])
+            else:
+                try:
+                    bw_hz = parse_frequency_hz(config.get("bandwidth", "1 MHz"))
+                    nf_db = parse_db(config.get("rx_nf_db", 3.0))
+                    temp_k = _parse_finite_float(
+                        config.get("temp_k", 290.0), "temp_k", positive=True
+                    )
+                    if bw_hz <= 0.0:
+                        raise ValueError("bandwidth must be > 0.")
+                except ValueError as exc:
+                    return CheckResult(
+                        rule_id=self.rule_id,
+                        category="bound",
+                        tier=VerdictTier.CONDITIONAL_BOUND,
+                        status=CheckStatus.OUT_OF_SCOPE,
+                        assumptions_checked=assumptions,
+                        provenance=self.provenance,
+                        message=f"Abstained: {exc}",
+                    )
+                if nf_db < 0.0:
+                    return CheckResult(
+                        rule_id=self.rule_id,
+                        category="bound",
+                        tier=VerdictTier.HARD_VIOLATION,
+                        status=CheckStatus.FAIL,
+                        measured=nf_db,
+                        limit=0.0,
+                        margin=nf_db,
+                        units="dB",
+                        assumptions_checked=assumptions,
+                        provenance=self.provenance,
+                        message=(
+                            f"HARD_VIOLATION: negative rx_nf_db={nf_db:g} dB (require >= 0 dB)."
+                        ),
+                        details=details,
+                    )
+                f_lin = 10.0 ** (nf_db / 10.0)
+                t_eff = temp_k + (f_lin - 1.0) * 290.0
+                n_floor = 10.0 * math.log10(_K_BOLTZMANN * t_eff * bw_hz * 1e3)
             sfdr = compute_sfdr_db(iip3_tot, n_floor)
             tgt = parse_db(config["target_sfdr_db"])
             margin = sfdr - tgt
@@ -460,8 +465,10 @@ class LinkBudgetShannonRule:
             nf_db = parse_db(config.get("rx_nf_db", 0.0))
             temp_k = _parse_finite_float(config.get("temp_k", 290.0), "temp_k", positive=True)
             misc_loss_db = parse_db(config.get("misc_loss_db", 0.0))
-            if freq_hz <= 0.0 or dist_m <= 0.0 or bw_hz <= 0.0:
-                raise ValueError("require freq > 0, distance > 0, and bandwidth > 0.")
+            if freq_hz <= 0.0 or dist_m <= 0.0 or bw_hz <= 0.0 or misc_loss_db < 0.0:
+                raise ValueError(
+                    "require freq > 0, distance > 0, bandwidth > 0, and misc_loss_db >= 0."
+                )
         except ValueError as exc:
             return CheckResult(
                 rule_id=self.rule_id,
@@ -502,7 +509,19 @@ class LinkBudgetShannonRule:
         }
 
         if config.get("target_data_rate_bps") is not None:
-            target_bps = float(config["target_data_rate_bps"])
+            target_bps = _parse_finite_float(
+                config["target_data_rate_bps"], "target_data_rate_bps"
+            )
+            if target_bps < 0.0:
+                return CheckResult(
+                    rule_id=self.rule_id,
+                    category="bound",
+                    tier=VerdictTier.CONDITIONAL_BOUND,
+                    status=CheckStatus.ERROR,
+                    assumptions_checked=assumptions,
+                    provenance=self.provenance,
+                    message=f"Invalid target_data_rate_bps={target_bps!r}: must be >= 0.",
+                )
             margin_mbps = (capacity_bps - target_bps) / 1e6
             passed = capacity_bps >= target_bps
             return CheckResult(
@@ -992,8 +1011,10 @@ class RadarRangeEquationRule:
             nf_db = parse_db(config.get("rx_nf_db", 0.0))
             losses_db = parse_db(config.get("losses_db", 0.0))
             temp_k = _parse_finite_float(config.get("temp_k", 290.0), "temp_k", positive=True)
-            if freq_hz <= 0.0 or rng_m <= 0.0 or bw_hz <= 0.0:
-                raise ValueError("require freq > 0, range > 0, and bandwidth > 0.")
+            if freq_hz <= 0.0 or rng_m <= 0.0 or bw_hz <= 0.0 or losses_db < 0.0:
+                raise ValueError(
+                    "require freq > 0, range > 0, bandwidth > 0, and losses_db >= 0."
+                )
         except ValueError as exc:
             return CheckResult(
                 rule_id=self.rule_id,

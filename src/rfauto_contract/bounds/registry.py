@@ -266,6 +266,325 @@ _BUILTIN_RULE_SPECS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
 
 _BUILTIN_PACK_EP_NAMES: frozenset[str] = frozenset({"passive", "active", "antenna", "system"})
 
+# Ruling 2 (C-1 Option A): strict per-rule allowed config keys for all 41 built-in rules.
+_ALLOWED_BOUND_KEYS: dict[str, frozenset[str]] = {
+    "bounds.active_two_port": frozenset(
+        {
+            "external_neutralization",
+            "single_stage_device",
+            "target_band",
+            "target_gain_db",
+            "transistor_sparam",
+        }
+    ),
+    "bounds.antenna_far_field_distance": frozenset({"aperture_d", "chamber_distance", "freq"}),
+    "bounds.aperture_array": frozenset(
+        {
+            "aperture_area_m2",
+            "element_spacing",
+            "f_max",
+            "freq",
+            "lattice_type",
+            "max_scan_deg",
+            "radiation_efficiency",
+            "scan_angle_deg",
+            "superdirective_exempt",
+            "target_gain_dbi",
+        }
+    ),
+    "bounds.balun_phase_amp_balance": frozenset(
+        {"amp_imbalance_db", "phase_imbalance_deg", "target_cmrr_db"}
+    ),
+    "bounds.bode_fano_canonical": frozenset(
+        {
+            "c",
+            "c_f",
+            "f_high",
+            "f_low",
+            "l",
+            "l_h",
+            "load_type",
+            "matching_network_lossless",
+            "r",
+            "r_ohm",
+            "target_s11_db",
+        }
+    ),
+    "bounds.bondwire_via_inductance": frozenset(
+        {
+            "diameter",
+            "freq",
+            "length",
+            "max_inductance_nh",
+            "max_s11_db",
+            "rf_skin_limit",
+            "structure",
+            "z0_ohm",
+        }
+    ),
+    "bounds.chu_harrington": frozenset(
+        {
+            "center_freq",
+            "dual_mode",
+            "enclosing_sphere_radius",
+            "f0",
+            "ground_plane_included_in_radius",
+            "ground_plane_mode",
+            "matching_stages",
+            "min_radiation_efficiency",
+            "non_foster",
+            "radiation_efficiency_min",
+            "radius",
+            "single_mode_linear_pol",
+            "target_bandwidth",
+            "target_fbw",
+            "target_s11_db",
+        }
+    ),
+    "bounds.coax_te11_cutoff": frozenset({"er", "freq_max", "inner_r", "outer_r"}),
+    "bounds.cohn_filter_loss": frozenset(
+        {"estimated_qu", "f_high", "f_low", "order", "prototype", "qu", "ripple_db"}
+    ),
+    "bounds.coupled_line_directivity": frozenset(
+        {"coupling_db", "max_thru_loss_db", "target_s21_db"}
+    ),
+    "bounds.diff_skew_mode_conversion": frozenset(
+        {"freq", "max_scd21_db", "s21_db", "skew"}
+    ),
+    "bounds.doherty_backoff_efficiency": frozenset(
+        {"doherty_peak_obo_db", "obo_db", "target_drain_efficiency"}
+    ),
+    "bounds.evm_snr_phase_noise": frozenset(
+        {"rms_phase_noise_deg", "snr_db", "target_evm_pct"}
+    ),
+    "bounds.foster_reactance": frozenset({"load_sparam", "lossless", "slope_tol"}),
+    "bounds.friis_noise": frozenset(
+        {
+            "ambient_temp_k",
+            "physical_temp_k",
+            "pre_loss_db",
+            "stage1_nf_min_db",
+            "stages",
+            "target_system_nf_db",
+        }
+    ),
+    "bounds.harmonic_filter_order": frozenset(
+        {
+            "declared_order",
+            "f_pass_edge",
+            "f_stop_edge",
+            "passband_ripple_db",
+            "prototype",
+            "stopband_atten_db",
+            "ws_ratio",
+        }
+    ),
+    "bounds.iip3_sfdr_cascade": frozenset(
+        {
+            "bandwidth",
+            "noise_floor_dbm",
+            "rx_nf_db",
+            "stages",
+            "target_iip3_dbm",
+            "target_sfdr_db",
+            "temp_k",
+        }
+    ),
+    "bounds.image_rejection_irr": frozenset(
+        {"amp_imbalance_db", "phase_imbalance_deg", "target_irr_db"}
+    ),
+    "bounds.link_budget_shannon": frozenset(
+        {
+            "bandwidth",
+            "distance",
+            "freq",
+            "misc_loss_db",
+            "rx_gain_dbi",
+            "rx_nf_db",
+            "target_data_rate_bps",
+            "target_snr_db",
+            "temp_k",
+            "tx_gain_dbi",
+            "tx_power_dbm",
+        }
+    ),
+    "bounds.lossless_reciprocal_3port": frozenset(
+        {
+            "all_ports_matched",
+            "internal_absorptive_elements",
+            "lossless_ideal",
+            "min_eigenmode_sigma",
+            "target_s11_db",
+            "target_s22_db",
+            "target_s33_db",
+            "target_sii_db",
+        }
+    ),
+    "bounds.microstrip_dispersion_mode": frozenset(
+        {"er", "freq_max", "substrate_height", "trace_width"}
+    ),
+    "bounds.mimo_capacity_svd": frozenset(
+        {
+            "bandwidth",
+            "frob_norm_sq",
+            "n_rx",
+            "n_tx",
+            "singular_values",
+            "snr_db",
+            "target_rate_bps",
+        }
+    ),
+    "bounds.mimo_tarc_ecc": frozenset(
+        {
+            "blindness_gamma",
+            "check_s_param_ecc",
+            "element_positions_m",
+            "max_active_gamma",
+            "radiation_efficiency",
+            "scan_angles_deg",
+            "sparam",
+            "tarc_tol",
+        }
+    ),
+    "bounds.multiport_power_feasibility": frozenset({"lower_bounds", "tol"}),
+    "bounds.multisection_transformer": frozenset(
+        {"max_gamma", "n_sections", "prototype", "target_fbw", "target_s11_db", "z0_ohm", "zl_ohm"}
+    ),
+    "bounds.nevanlinna_pick": frozenset(
+        {
+            "f_high",
+            "f_low",
+            "load_sparam",
+            "matching_network_lossless",
+            "passive_lti_matching",
+            "rhp_points",
+            "rhp_values",
+            "skip_sampling_guard",
+            "target_s11_db",
+            "vna_noise_floor",
+        }
+    ),
+    "bounds.noise_circles_match": frozenset(
+        {"band", "gamma_opt", "load_sparam", "nfmin_db", "rn_ohm", "target_nf_db", "z0"}
+    ),
+    "bounds.p1db_iip3_cubic_relation": frozenset(
+        {"iip3_dbm", "ip1db_dbm", "memoryless_cubic_compressive", "tol_db"}
+    ),
+    "bounds.pa_efficiency": frozenset(
+        {
+            "half_conduction_angle_deg",
+            "large_signal_gain_db",
+            "pa_mode",
+            "target_drain_efficiency",
+            "target_pae",
+        }
+    ),
+    "bounds.pa_thermal_junction": frozenset(
+        {
+            "duty_cycle",
+            "gain_db",
+            "p_out_dbm",
+            "p_out_w",
+            "pae",
+            "r_th_c_per_w",
+            "t_ambient_c",
+            "t_j_max_c",
+        }
+    ),
+    "bounds.phase_noise_leeson_jitter": frozenset(
+        {
+            "dbc_per_hz",
+            "f0",
+            "max_jitter",
+            "nf_db",
+            "offset_freq",
+            "offsets_hz",
+            "p_sig_dbm",
+            "q_loaded",
+            "target_pn_dbc_hz",
+        }
+    ),
+    "bounds.power_handling_breakdown": frozenset(
+        {
+            "a",
+            "b",
+            "e_max_v_per_m",
+            "er",
+            "freq",
+            "geometry",
+            "inner_r",
+            "outer_r",
+            "target_power_w",
+        }
+    ),
+    "bounds.q_factor_resonator_cavity": frozenset(
+        {
+            "a",
+            "b",
+            "d",
+            "er",
+            "geometry",
+            "height",
+            "radius",
+            "sigma_s_per_m",
+            "tan_delta",
+            "target_qu",
+        }
+    ),
+    "bounds.radar_range_equation": frozenset(
+        {
+            "bandwidth",
+            "freq",
+            "losses_db",
+            "range",
+            "rcs_m2",
+            "rx_gain_dbi",
+            "rx_nf_db",
+            "target_snr_db",
+            "temp_k",
+            "tx_gain_dbi",
+            "tx_power_dbm",
+        }
+    ),
+    "bounds.rozanov_absorber": frozenset(
+        {
+            "f_high",
+            "f_low",
+            "metal_backed",
+            "mu_static",
+            "normal_incidence",
+            "target_reflection_db",
+            "thickness",
+        }
+    ),
+    "bounds.skin_effect_loss": frozenset(
+        {
+            "er_eff",
+            "freq",
+            "length",
+            "max_loss_db",
+            "rms_roughness",
+            "sigma_s_per_m",
+            "tan_delta",
+            "trace_width",
+            "z0",
+        }
+    ),
+    "bounds.stability_circles": frozenset(
+        {"band", "load_sparam", "require_unconditional", "z_ref_ohm"}
+    ),
+    "bounds.thermal_mds_sensitivity": frozenset(
+        {"bandwidth", "nf_db", "snr_min_db", "target_sensitivity_dbm", "temp_k"}
+    ),
+    "bounds.thermal_noise_adc_enob": frozenset({"f_in", "jitter", "n_bits", "target_enob"}),
+    "bounds.waveguide_cutoff_mode": frozenset(
+        {"a", "b", "er", "freq", "freq_max", "geometry", "mode", "radius"}
+    ),
+    "bounds.waveguide_wall_loss": frozenset(
+        {"a", "b", "er", "freq", "length", "max_loss_db", "sigma_s_per_m"}
+    ),
+}
+
 
 def _make_rule_factory(module_name: str, class_name: str) -> Callable[[], BoundRule]:
     def _factory() -> BoundRule:
@@ -479,6 +798,29 @@ class BoundRegistry:
                     )
                 )
                 continue
+
+            if rule.rule_id in _ALLOWED_BOUND_KEYS:
+                allowed = _ALLOWED_BOUND_KEYS[rule.rule_id] | {"enabled"}
+                unknown_keys = sorted(k for k in cfg if k not in allowed)
+                if unknown_keys:
+                    results.append(
+                        CheckResult(
+                            rule_id=rule.rule_id,
+                            category="bound",
+                            tier=VerdictTier.CONDITIONAL_BOUND,
+                            status=CheckStatus.ERROR,
+                            message=(
+                                f"Unknown configuration key(s) for {rule.rule_id}: "
+                                f"{', '.join(repr(k) for k in unknown_keys)}."
+                            ),
+                            remediation_hint=f"Allowed keys: {', '.join(sorted(allowed))}.",
+                            details={
+                                "unknown_keys": unknown_keys,
+                                "allowed_keys": sorted(allowed),
+                            },
+                        )
+                    )
+                    continue
 
             try:
                 results.append(rule.evaluate(spec, cfg, base_dir))

@@ -171,7 +171,8 @@ def test_golden_5_noisy_vna_minus50db_passivity_reciprocity_helton(tmp_path: Pat
                 "nevanlinna_pick": {
                     "matching_network_lossless": True,
                     "load_sparam": p_s1p.name,
-                    "band": ["2 GHz", "4 GHz"],
+                    "f_low": "2 GHz",
+                    "f_high": "4 GHz",
                     "target_s11_db": -6.0,
                     "vna_noise_floor": "-50 dB",
                 }

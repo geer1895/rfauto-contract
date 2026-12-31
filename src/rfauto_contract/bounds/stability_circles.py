@@ -794,12 +794,19 @@ def compute_ndf_loop_stability(
             f"low_imag_ratio={low_imag_ratio:.3f})"
         )
 
+    margin_missing = (
+        (min_gain_margin_db is not None and gain_margin_db is None)
+        or (min_phase_margin_deg is not None and phase_margin_deg is None)
+    )
     if hard_violations:
         status = "HARD_VIOLATION"
         exit_code = 2
     elif tier2_failures:
         status = "FAIL"
         exit_code = 1
+    elif margin_missing:
+        status = "OUT_OF_SCOPE"
+        exit_code = 0
     elif open_contour:
         status = "WARN"
         exit_code = 0

@@ -14,6 +14,7 @@ from rfauto_contract.core.text_io import read_text_auto
 from rfauto_contract.integrations.cli_commands._common import (
     _apply_undersampling_guard,
     _fail_cli,
+    _finalize_analysis_payload,
     _load_json_dict,
     _parse_complex_weights,
     _parse_diff_pairs,
@@ -93,7 +94,8 @@ def feasibility(
         )
 
     feasible = bool(result.get("feasible", True))
-    result["exit_code"] = 0 if feasible else 1
+    f_ec = 0 if feasible else 1
+    result = _finalize_analysis_payload(result, f_ec)
     rendered = json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False)
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -231,16 +233,14 @@ def budget(
         typer.echo(f"Emitted {len(written)} stage contract(s) to {emit_contracts_dir}", err=True)
 
     if as_json:
+        payload = res.model_dump(mode="json")
         if bb_res is not None:
-            payload = res.model_dump(mode="json")
             payload["broadband"] = bb_res
-            payload["exit_code"] = eff_exit
             if eff_exit != int(res.exit_code):
                 payload["overall_status"] = eff_status
                 payload["broadband_escalated"] = True
-            typer.echo(json.dumps(payload, indent=2, allow_nan=False))
-        else:
-            typer.echo(res.model_dump_json(indent=2))
+        payload = _finalize_analysis_payload(payload, eff_exit)
+        typer.echo(json.dumps(payload, indent=2, allow_nan=False))
     elif markdown:
         md_txt = render_budget_markdown(res)
         if bb_res is not None and eff_exit != int(res.exit_code):
@@ -341,6 +341,7 @@ def fixture_cmd(
     )
     payload["exit_code"] = ec
     payload, ec = _apply_undersampling_guard(net, payload, strict=strict)
+    payload = _finalize_analysis_payload(payload, ec)
     if as_json:
         typer.echo(json.dumps(payload, indent=2, allow_nan=False))
     else:
@@ -472,6 +473,7 @@ def si_pi_cmd(
             net_ch = None
         if net_ch is not None:
             payload, ec = _apply_undersampling_guard(net_ch, payload, strict=strict)
+    payload = _finalize_analysis_payload(payload, ec)
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)
         out_doc = (
@@ -554,6 +556,7 @@ def pdn_cmd(
         net_pdn = None
     if net_pdn is not None:
         payload, ec = _apply_undersampling_guard(net_pdn, payload, strict=strict)
+    payload = _finalize_analysis_payload(payload, ec)
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)
         out_doc = (
@@ -670,7 +673,7 @@ def spurious_cmd(
             exc=exc,
         )
     sp_ec = 1 if res["status"] == "FAIL" else 0
-    res["exit_code"] = sp_ec
+    res = _finalize_analysis_payload(res, sp_ec)
     if as_json:
         typer.echo(json.dumps(res, indent=2, allow_nan=False))
     else:
@@ -756,6 +759,7 @@ def stability_cmd(
 
     res["exit_code"] = 1 if res["status"] == "FAIL" else 0
     res, ec = _apply_undersampling_guard(net, res, strict=strict)
+    res = _finalize_analysis_payload(res, ec)
     if as_json:
         typer.echo(json.dumps(res, indent=2, allow_nan=False))
     elif res.get("status") == "OUT_OF_SCOPE":
@@ -844,6 +848,7 @@ def tdr_cmd(
     )
     payload["exit_code"] = ec
     payload, ec = _apply_undersampling_guard(net, payload, strict=strict)
+    payload = _finalize_analysis_payload(payload, ec)
     if as_json:
         typer.echo(json.dumps(payload, indent=2, allow_nan=False))
     else:
@@ -907,6 +912,7 @@ def filter_audit_cmd(
     )
     payload["exit_code"] = ec
     payload, ec = _apply_undersampling_guard(net, payload, strict=strict)
+    payload = _finalize_analysis_payload(payload, ec)
     if as_json:
         typer.echo(json.dumps(payload, indent=2, allow_nan=False))
     else:
@@ -977,6 +983,7 @@ def vna_12term_cmd(
     )
     payload["exit_code"] = ec
     if as_json:
+        payload = _finalize_analysis_payload(payload, ec)
         typer.echo(json.dumps(payload, indent=2, allow_nan=False))
     else:
         typer.echo(f"{res.status.value}: {res.message}")
@@ -1036,6 +1043,7 @@ def trl_kit_cmd(
         payload, ec = _apply_undersampling_guard(std_net, payload, strict=strict)
         if payload.get("status") == CheckStatus.OUT_OF_SCOPE.value:
             break
+    payload = _finalize_analysis_payload(payload, ec)
     if as_json:
         typer.echo(json.dumps(payload, indent=2, allow_nan=False))
     else:
@@ -1166,6 +1174,7 @@ def array_scan_cmd(
         )
 
     res, ec = _apply_undersampling_guard(net, res, strict=strict)
+    res = _finalize_analysis_payload(res, ec)
     if as_json:
         typer.echo(json.dumps(res, indent=2, allow_nan=False))
     elif res.get("status") == "OUT_OF_SCOPE":
@@ -1255,7 +1264,9 @@ def ndf_stability_cmd(
             exc=exc,
         )
 
+    ndf_ec = int(res["exit_code"])
     if as_json:
+        res = _finalize_analysis_payload(res, ndf_ec)
         typer.echo(json.dumps(res, indent=2, allow_nan=False))
     else:
         typer.echo(
@@ -1263,8 +1274,8 @@ def ndf_stability_cmd(
             f"RHP={res['rhp_poles_estimated']}, GM={res['gain_margin_db']} dB, "
             f"PM={res['phase_margin_deg']} deg"
         )
-    if int(res["exit_code"]) != 0:
-        raise typer.Exit(code=int(res["exit_code"]))
+    if ndf_ec != 0:
+        raise typer.Exit(code=ndf_ec)
 
 
 def large_signal_cmd(
@@ -1319,7 +1330,9 @@ def large_signal_cmd(
             exc=exc,
         )
 
+    ls_ec = int(res["exit_code"])
     if as_json:
+        res = _finalize_analysis_payload(res, ls_ec)
         typer.echo(json.dumps(res, indent=2, allow_nan=False))
     else:
         typer.echo(
@@ -1327,8 +1340,8 @@ def large_signal_cmd(
             f"opt_PAE={res['opt_pae']}, opt_Pout={res['opt_pout_dbm']} dBm, "
             f"hard={len(res['hard_violations'])}, tier2={len(res['tier2_failures'])}"
         )
-    if int(res["exit_code"]) != 0:
-        raise typer.Exit(code=int(res["exit_code"]))
+    if ls_ec != 0:
+        raise typer.Exit(code=ls_ec)
 
 
 def cam_signoff_cmd(
@@ -1397,7 +1410,9 @@ def cam_signoff_cmd(
             exc=exc,
         )
 
+    cam_ec = int(report["exit_code"])
     if as_json:
+        report = _finalize_analysis_payload(report, cam_ec)
         typer.echo(json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False))
     else:
         typer.echo(
@@ -1405,8 +1420,8 @@ def cam_signoff_cmd(
             f"(pass={report['passed_count']}, fail={report['failed_count']}, "
             f"oos={report['out_of_scope_count']})"
         )
-    if int(report["exit_code"]) != 0:
-        raise typer.Exit(code=int(report["exit_code"]))
+    if cam_ec != 0:
+        raise typer.Exit(code=cam_ec)
 
 
 def register(app: typer.Typer) -> None:

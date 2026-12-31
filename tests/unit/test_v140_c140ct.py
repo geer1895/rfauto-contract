@@ -459,6 +459,7 @@ def test_ipc356_via_blank_pin_and_nc_isolation_and_spice_continuation(tmp_path: 
                 "design_name": "via_nc_ok",
                 "lvs": {
                     "expected_nets": {
+                        "GND": ["VIA@X+010000,Y+020000", "VIA@X+030000,Y+020000"],
                         "RF_IN": ["J1.1", "U1.1"],
                         "MH1": ["H1.1"],
                         "MH2": ["H2.1"],

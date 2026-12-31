@@ -123,6 +123,31 @@ class NoiseCirclesMatchRule:
 
         target_nf_db = parse_db(config["target_nf_db"])
         z0 = parse_impedance_ohm(config.get("z0", 50.0))
+        if not math.isfinite(z0) or z0 <= 0.0:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.HARD_VIOLATION,
+                status=CheckStatus.ERROR,
+                provenance=self.provenance,
+                message=f"Invalid noise reference impedance z0={z0!r} (require finite > 0 Ohm).",
+                details={"reason_code": "INVALID_Z0"},
+            )
+        if not math.isfinite(target_nf_db) or target_nf_db < 0.0:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.HARD_VIOLATION,
+                status=CheckStatus.FAIL,
+                measured=target_nf_db if math.isfinite(target_nf_db) else None,
+                limit=0.0,
+                margin=target_nf_db if math.isfinite(target_nf_db) else None,
+                units="dB",
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=f"HARD_VIOLATION: target_nf_db={target_nf_db!r} must be finite >= 0 dB.",
+                details={"reason_code": "NEGATIVE_TARGET_NF"},
+            )
 
         if config.get("load_sparam") is not None:
             sp_path = resolve_relative_path(str(config["load_sparam"]), base_dir)
@@ -196,11 +221,43 @@ class NoiseCirclesMatchRule:
             gopt_w = complex(config["gamma_opt"])
             rn_w = parse_impedance_ohm(config["rn_ohm"])
             worst_f = None
+            bad_noise: list[str] = []
+            if not math.isfinite(fmin_worst) or fmin_worst < 0.0:
+                bad_noise.append(f"nfmin_db={fmin_worst!r} < 0 dB")
+            if (
+                not (math.isfinite(gopt_w.real) and math.isfinite(gopt_w.imag))
+                or abs(gopt_w) >= 1.0
+            ):
+                bad_noise.append(f"|gamma_opt|={abs(gopt_w):.4g} >= 1.0")
+            if not math.isfinite(rn_w) or rn_w <= 0.0:
+                bad_noise.append(f"rn_ohm={rn_w!r} <= 0 Ohm")
+            if bad_noise:
+                return CheckResult(
+                    rule_id=self.rule_id,
+                    category="bound",
+                    tier=VerdictTier.HARD_VIOLATION,
+                    status=CheckStatus.FAIL,
+                    assumptions_checked=assumptions,
+                    provenance=self.provenance,
+                    message=f"HARD_VIOLATION: invalid noise parameters ({'; '.join(bad_noise)}).",
+                    details={"reason_code": "INVALID_NOISE_PARAMS", "issues": bad_noise},
+                )
 
         # 50-Ohm source mapped into the noise reference frame z0 (Moebius; 0 iff z0 == 50).
-        nf_50_lin = compute_noise_factor_at_gamma(
-            fmin_worst, gopt_w, rn_w, source_gamma_in_noise_frame(50.0, z0), z0_ohm=z0
-        )
+        try:
+            nf_50_lin = compute_noise_factor_at_gamma(
+                fmin_worst, gopt_w, rn_w, source_gamma_in_noise_frame(50.0, z0), z0_ohm=z0
+            )
+        except ValueError as exc:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.HARD_VIOLATION,
+                status=CheckStatus.ERROR,
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=f"Noise circle error: {exc}",
+            )
         nf_50_db = 10.0 * math.log10(max(nf_50_lin, 1e-12))
         margin = target_nf_db - fmin_worst
         if margin < 0.0:

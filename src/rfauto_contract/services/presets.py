@@ -146,7 +146,10 @@ BOUND_PRESETS: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
             "topology_class": "lna",
             "linear_small_signal": True,
         },
-        {"load_sparam": "BFU520_05V0_010mA_NF_SP.s2p", "require_unconditional": True},
+        {
+            "load_sparam": "BFU520_05V0_010mA_NF_SP.s2p",
+            "require_unconditional": True,
+        },
     ),
     "skin_effect_loss": (
         {"passive": True, "reciprocal": True, "num_ports": 2, "topology_class": "interconnect"},
@@ -165,7 +168,7 @@ BOUND_PRESETS: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
             "ws_ratio": 1.5,
             "passband_ripple_db": 0.1,
             "stopband_atten_db": 40.0,
-            "declared_order": 5,
+            "declared_order": 8,
         },
     ),
     "link_budget_shannon": (
@@ -177,7 +180,7 @@ BOUND_PRESETS: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
             "tx_power_dbm": 20.0,
             "tx_gain_dbi": 2.0,
             "rx_gain_dbi": 2.0,
-            "nf_db": 5.0,
+            "rx_nf_db": 5.0,
             "target_snr_db": 15.0,
         },
     ),
@@ -226,7 +229,7 @@ BOUND_PRESETS: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
                 {"gain_db": 12.0, "iip3_dbm": 10.0},
             ],
             "noise_floor_dbm": -100.0,
-            "target_iip3_dbm": -5.0,
+            "target_iip3_dbm": -6.0,
         },
     ),
     "radar_range_equation": (
@@ -240,7 +243,7 @@ BOUND_PRESETS: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
             "range": "10 km",
             "bandwidth": "10 MHz",
             "rx_nf_db": 4.0,
-            "target_snr_db": 10.0,
+            "target_snr_db": -5.0,
         },
     ),
     "mimo_capacity_svd": (

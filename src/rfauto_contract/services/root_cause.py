@@ -125,7 +125,7 @@ def summarize_root_causes(report: ContractReport) -> list[dict[str, Any]]:
         )
     elif r_cau is not None and r_cau.status in (CheckStatus.FAIL, CheckStatus.WARN):
         tdr_note = ""
-        if r_tdr is not None and r_tdr.status == CheckStatus.WARN:
+        if r_tdr is not None and r_tdr.status in (CheckStatus.FAIL, CheckStatus.WARN):
             tdr_note = f" TDR precursor confirmed: {r_tdr.message}"
         causes.append(
             {
@@ -139,6 +139,56 @@ def summarize_root_causes(report: ContractReport) -> list[dict[str, Any]]:
                 ],
             }
         )
+
+    if (
+        r_tdr is not None
+        and r_tdr.status in (CheckStatus.FAIL, CheckStatus.WARN)
+        and not (r_cau is not None and r_cau.status in (CheckStatus.FAIL, CheckStatus.WARN))
+    ):
+        causes.append(
+            {
+                "code": "TDR_PRECURSOR_OR_DISCONTINUITY",
+                "severity": "high" if r_tdr.status == CheckStatus.FAIL else "warn",
+                "summary": "TDR detected a precursor or impedance discontinuity.",
+                "evidence": r_tdr.message,
+                "next_actions": [
+                    "Inspect launch/via transitions and de-embedding planes in TDR profile.",
+                    "Check sweep bandwidth and dielectric dispersion if precursor energy is high.",
+                ],
+            }
+        )
+
+    r_bosma = by_id.get("checks.forensics.bosma_noise")
+    if r_bosma is not None and r_bosma.status in (CheckStatus.FAIL, CheckStatus.WARN):
+        causes.append(
+            {
+                "code": "BOSMA_NOISE_EQUILIBRIUM_MISMATCH",
+                "severity": "high" if r_bosma.status == CheckStatus.FAIL else "warn",
+                "summary": "Passive noise parameters deviate from Bosma thermodynamic equilibrium.",
+                "evidence": r_bosma.message,
+                "next_actions": [
+                    "Verify noise-parameter temperature reference (290 K) and de-embedding loss.",
+                ],
+            }
+        )
+
+    for r_fix in report.results:
+        if r_fix.rule_id.startswith("checks.fixture.") and r_fix.status in (
+            CheckStatus.FAIL,
+            CheckStatus.WARN,
+        ):
+            causes.append(
+                {
+                    "code": "FIXTURE_DEEMBED_ANOMALY",
+                    "severity": "high" if r_fix.status == CheckStatus.FAIL else "warn",
+                    "summary": f"Fixture / calibration check flagged {r_fix.rule_id}.",
+                    "evidence": r_fix.message,
+                    "next_actions": [
+                        r_fix.remediation_hint
+                        or "Inspect fixture symmetry, calibration standards, and de-embedding.",
+                    ],
+                }
+            )
 
     r_ref = by_id.get("checks.forensics.reference_consistency")
     if r_ref is not None and r_ref.status == CheckStatus.FAIL:

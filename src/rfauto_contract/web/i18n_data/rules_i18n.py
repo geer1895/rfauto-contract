@@ -515,7 +515,7 @@ RULE_FORMS: dict[str, list[dict[str, Any]]] = {
         {"key": "tx_power_dbm", "type": "number", "zh": "发射功率 (dBm)", "en": "Tx Power (dBm)"},
         {"key": "tx_gain_dbi", "type": "number", "zh": "发射增益 (dBi)", "en": "Tx Gain (dBi)"},
         {"key": "rx_gain_dbi", "type": "number", "zh": "接收增益 (dBi)", "en": "Rx Gain (dBi)"},
-        {"key": "nf_db", "type": "number", "zh": "接收 NF (dB)", "en": "Rx NF (dB)"},
+        {"key": "rx_nf_db", "type": "number", "zh": "接收 NF (dB)", "en": "Rx NF (dB)"},
         {"key": "target_snr_db", "type": "number", "zh": "目标 SNR (dB)", "en": "Target SNR (dB)"},
     ],
     "microstrip_dispersion_mode": [

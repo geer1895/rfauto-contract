@@ -601,11 +601,16 @@ def _check_ipc356_lvs(
         if is_nc:
             nc_counter += 1
         prev = actual_pin_to_net.get(rec.endpoint_id)
-        if prev is not None and prev != net_key and not (is_nc and prev.startswith("N/C#")):
-            conflicts.append(
-                f"Endpoint {rec.endpoint_id} assigned to multiple IPC nets: "
-                f"{prev!r} vs {rec.net_name!r}."
-            )
+        if prev is not None and not (is_nc and prev.startswith("N/C#")):
+            if prev != net_key:
+                conflicts.append(
+                    f"Endpoint {rec.endpoint_id} assigned to multiple IPC nets: "
+                    f"{prev!r} vs {rec.net_name!r}."
+                )
+            else:
+                conflicts.append(
+                    f"Duplicate endpoint assignment for {rec.endpoint_id} on net {rec.net_name!r}."
+                )
         actual_pin_to_net[rec.endpoint_id] = net_key
         actual_net_to_pins.setdefault(net_key, set()).add(rec.endpoint_id)
     named_net_count = sum(1 for k in actual_net_to_pins if not k.startswith("N/C#"))
@@ -647,9 +652,11 @@ def _check_ipc356_lvs(
         if len(exp_nets) > 1:
             shorts.append({"actual_net": act_net, "merged_expected_nets": exp_nets})
 
-    # Detect opens: expected pins missing or split across multiple actual nets.
+    # Detect opens and extra pins attached to expected nets.
+    extra_pins: list[dict[str, Any]] = []
     for exp_net, exp_pins_list in sorted(lvs.expected_nets.items()):
         exp_pins = [p.strip() for p in exp_pins_list]
+        exp_pin_set = set(exp_pins)
         missing = sorted(p for p in exp_pins if p not in actual_pin_to_net)
         present_nets = sorted({actual_pin_to_net[p] for p in exp_pins if p in actual_pin_to_net})
         if missing or len(present_nets) > 1:
@@ -660,6 +667,17 @@ def _check_ipc356_lvs(
                     "split_actual_nets": present_nets,
                 }
             )
+        act_on_net = actual_net_to_pins.get(exp_net, set())
+        unexpected = sorted(p for p in act_on_net if p not in exp_pin_set)
+        if unexpected:
+            extra_pins.append({"expected_net": exp_net, "extra_pins": unexpected})
+
+    # Detect unlisted extra named nets not declared in expected_nets.
+    extra_nets = sorted(
+        net_name
+        for net_name in actual_net_to_pins
+        if not net_name.startswith("N/C#") and net_name not in lvs.expected_nets
+    )
 
     # Detect swapped RF ports: rf_ports maps port_label -> expected net or endpoint.
     if lvs.rf_ports:
@@ -725,7 +743,14 @@ def _check_ipc356_lvs(
                                 }
                             )
 
-    total_faults = len(shorts) + len(opens) + len(swapped_ports) + len(conflicts)
+    total_faults = (
+        len(shorts)
+        + len(opens)
+        + len(swapped_ports)
+        + len(conflicts)
+        + len(extra_pins)
+        + len(extra_nets)
+    )
     details = {
         "record_count": len(records),
         "actual_net_count": named_net_count,
@@ -734,6 +759,8 @@ def _check_ipc356_lvs(
         "opens": opens,
         "swapped_rf_ports": swapped_ports,
         "conflicts": conflicts,
+        "extra_pins": extra_pins,
+        "extra_nets": extra_nets,
     }
     if total_faults > 0:
         return CheckResult(
@@ -748,7 +775,8 @@ def _check_ipc356_lvs(
             message=(
                 f"Bare-board IPC-D-356A LVS HARD_VIOLATION: "
                 f"shorts={len(shorts)}, opens={len(opens)}, "
-                f"swapped_rf_ports={len(swapped_ports)}, conflicts={len(conflicts)}."
+                f"swapped_rf_ports={len(swapped_ports)}, conflicts={len(conflicts)}, "
+                f"extra_pins={len(extra_pins)}, extra_nets={len(extra_nets)}."
             ),
             remediation_hint=(
                 "Resolve all shorts, opens, and swapped RF port nets before releasing "

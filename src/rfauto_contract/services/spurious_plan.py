@@ -145,7 +145,7 @@ def _evaluate_side(
 
     hits: list[dict[str, Any]] = []
     nearest_miss_hz = float("inf")
-    nearest_miss_dbc = -120.0
+    nearest_miss_dbc: float | None = None
 
     for m in range(spec.max_m + 1):
         for n in range(spec.max_n + 1):
@@ -218,24 +218,34 @@ def _evaluate_side(
 
     hits.sort(key=lambda h: (-float(h["est_level_dbc"]), int(h["order"])))
     crit_cnt = sum(1 for h in hits if h["severity"] == "CRITICAL")
-    worst_dbc = float(hits[0]["est_level_dbc"]) if hits else -120.0
+    worst_dbc: float | None = float(hits[0]["est_level_dbc"]) if hits else None
 
     # Deterministic IF filter rejection advice based on nearest-miss spur
-    req_rej_db = max(0.0, nearest_miss_dbc + spec.target_sfdr_dbc)
+    req_rej_db = (
+        max(0.0, nearest_miss_dbc + spec.target_sfdr_dbc)
+        if nearest_miss_dbc is not None
+        else 0.0
+    )
     filter_advice = (
         f"Require >= {req_rej_db:.1f} dB rejection at {nearest_miss_hz / 1e6:.2f} MHz offset "
         f"from IF guard band."
-        if math.isfinite(nearest_miss_hz) and req_rej_db > 0.0
+        if math.isfinite(nearest_miss_hz) and nearest_miss_dbc is not None and req_rej_db > 0.0
         else "No critical out-of-band adjacent spur requires extra IF selectivity."
     )
-    score = crit_cnt * 1000.0 + max(0.0, worst_dbc + 120.0) * 5.0 + len(hits)
+    score = (
+        crit_cnt * 1000.0
+        + (max(0.0, worst_dbc + 120.0) * 5.0 if worst_dbc is not None else 0.0)
+        + len(hits)
+    )
     return {
         "injection": side,
         "f_lo_range_hz": [round(lo_min, 2), round(lo_max, 2)],
         "f_rf_mid_hz": round(f_rf_mid, 2),
         "in_band_hit_count": len(hits),
         "critical_hit_count": crit_cnt,
-        "worst_spur_dbc": round(worst_dbc, 2),
+        "worst_spur_dbc": round(worst_dbc, 2) if worst_dbc is not None else None,
+        "nearest_miss_hz": round(nearest_miss_hz, 2) if math.isfinite(nearest_miss_hz) else None,
+        "nearest_miss_dbc": round(nearest_miss_dbc, 2) if nearest_miss_dbc is not None else None,
         "score": round(score, 3),
         "filter_advice": filter_advice,
         "hits": hits,

@@ -210,7 +210,7 @@ def test_multiport_tdr_hermitian_dc_and_rfproof_ui_polish(tmp_path: Path) -> Non
     )
     html_out = tmp_path / "w2_proof.html"
     r_cli = runner.invoke(app, ["rfpack-inspect", str(bundle), "--html", str(html_out)])
-    assert r_cli.exit_code == 0, r_cli.output
+    assert r_cli.exit_code == 1, r_cli.output
     html_doc = html_out.read_text(encoding="utf-8")
     assert "http://" not in html_doc
     assert "https://" not in html_doc

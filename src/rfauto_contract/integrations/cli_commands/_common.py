@@ -232,6 +232,35 @@ def _apply_undersampling_guard(
     return updated, cur_ec
 
 
+def _finalize_analysis_payload(payload: dict[str, Any], exit_code: int) -> dict[str, Any]:
+    """Attach unified top-level exit_code, classification, and reason_code to analysis JSON."""
+    ec = int(exit_code)
+    out = dict(payload)
+    out["exit_code"] = ec
+    raw_status = str(out.get("status") or out.get("overall_status") or "").upper()
+    raw_tier = str(out.get("tier") or "").upper()
+    if raw_status == "FAIL" and (raw_tier == "HARD_VIOLATION" or ec == 2):
+        classification = "HARD_VIOLATION"
+    elif raw_status in ("PASS", "WARN", "OUT_OF_SCOPE", "FAIL", "ERROR", "HARD_VIOLATION"):
+        classification = raw_status
+    elif ec == 2:
+        classification = "HARD_VIOLATION"
+    elif ec == 3:
+        classification = "ERROR"
+    elif ec == 1:
+        classification = "FAIL"
+    else:
+        classification = "PASS"
+    out.setdefault("classification", classification)
+    if out.get("reason_code") is None:
+        details = out.get("details")
+        if isinstance(details, dict) and details.get("reason_code") is not None:
+            out["reason_code"] = details["reason_code"]
+        else:
+            out["reason_code"] = None
+    return out
+
+
 def _load_json_dict(path: Path, label: str, *, as_json: bool = False) -> dict[str, Any]:
     """Load and validate a JSON object from disk."""
     try:
