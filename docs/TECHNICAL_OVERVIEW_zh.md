@@ -67,8 +67,8 @@ flowchart LR
 工具把检查规则分成三个等级，避免把“经验参考”和“硬物理定律”混为一谈：
 
 - **硬物理定律（Tier-1）**：能量守恒（无源性）、互易性、Foster 电抗正斜率、无耗互易三端口不可能同时全匹配。一旦违背，直接报 `HARD_VIOLATION`（退出码 `2`）。
-- **带前提条件的理论极限（Tier-2）**：Bode-Fano、Nevanlinna-Pick、Chu-Harrington、Friis 级联噪声、稳定圆、波导/微带高次模截止、功放热结温与 Doherty 效率等。违背返回 `FAIL`（退出码 `1`）；如果没给全前提条件，就诚实返回 `OUT_OF_SCOPE`（退出码 `0`）。
-- **经验提醒（Tier-3）**：比如 Cohn 窄带近似这类提示，只给 `WARN`（退出码 `0`），不阻断流程。
+- **带前提条件的理论极限（Tier-2）**：Bode-Fano、Nevanlinna-Pick、Chu-Harrington、Friis 级联噪声、稳定圆、波导/微带高次模截止、功放热结温与 Doherty 效率等。违背返回 `FAIL`（退出码 `1`）；缺失必要证据或全部规则弃权时诚实返回 `OUT_OF_SCOPE`（退出码 `1`）。
+- **经验提醒（Tier-3）**：如 Cohn 窄带近似在适用域内（`FBW <= 15%`、`FBW * Q_u > 1.0`、`order <= 64`）仅给 `WARN`（退出码 `0`），越界返回 `OUT_OF_SCOPE`（`COHN_LOW_QU_OUT_OF_SCOPE`）。
 
 这 41 条规则里，`6` 条直接读 `.sNp` 数据（`B3`、`B5`、`B8`、`B11`、`B13`、`B14`），其余 `35` 条只需要填设计参数就能预估（含 `B41` `multiport_power_feasibility`），另外配合 `27` 条可交互曲线和逐规则独立的 4 轴可行域评估（`feasibility`）。
 
@@ -82,7 +82,7 @@ flowchart LR
 - **不只是逐点查无源**：除了向量化逐频点检查最大奇异值（`sigma_max`），还会扫哈密顿矩阵的虚轴特征值，抓出躲在两个采样频点*中间*的非无源尖峰。工具里内置了 `9` 种确定性故障注入脚本（`inject-fault`），专门用来给这些检查项做压力测试。
 - **噪声数据和阻抗换算不丢信息**：用 Pospieszalski / Rothe-Dahlke 和 Bosma 条件核验 `[Noise Data]`。在把端口参考阻抗重换算到 50 Ω 时，`core/renorm.py` 会把最佳噪声反射系数 `Gamma_opt` 一起做 Möbius 变换，不会再把噪声表悄悄丢掉。
 - **多端口差分与稳定度**：`K`、`B1`、`mu1`、`mu2`、`mu_DD`、`mu_CC`、`MAG/MSG` 和 Mason `U` 已扩展到 `2K` 端口（`4 / 8 / 12+` 端口都能跑）。
-- **因果性与滤波器耦合矩阵**：用向量化 Triverio-FDR 和 Bode-Blaschke 过剩相位检查非因果提前量，遇到滚降很陡的低通/带通滤波器截断时自动暂不判断，避免误报。`filter-audit` 会提取极零点和 `Q_u`，只有在通带回波损耗够好（`RL >= 8 dB`）、矩阵病态程度和拟合残差都达标时，才输出 Cameron `N+2` 耦合矩阵。
+- **因果性与滤波器耦合矩阵**：用向量化 Triverio-FDR 和 Bode-Blaschke 过剩相位检查非因果提前量，遇到滚降很陡的低通/带通滤波器截断时自动暂不判断，避免误报。`filter-audit` 会提取极零点和 `Q_u`，只有在通带回波损耗够好（`RL >= 8 dB`）、矩阵病态程度和拟合残差（`RMSE <= 0.05`）都达标时，才输出 Cameron `N+2` 耦合矩阵（支持闭左半平面无源极点上的有界确定性 TRF 局部精修）。
 
 <p align="center">
   <img alt="深色主题下的单文件 S 参数体检界面" src="../assets/workbench-inspect-dark.png" width="100%" />
@@ -104,7 +104,8 @@ flowchart LR
 - **多级放大器内部环路稳定（`ndf-stability`）**：基于 Platzker/Nyquist 归一化行列式函数（`NDF`），支持单环、多级阵列和开环矩阵；用相邻频点相位差算精确 Cauchy 绕数，避开相位卷绕跳变；如果频点太稀会直说 `OUT_OF_SCOPE`。
 - **X 参数与 Load-Pull 大信号检查（`large-signal`）**：只读检查 `.xnp`、`.lp`、`.csv`、`.tsv`、`.json`，看有没有 `NaN/Inf`、负载是否在无源圆内、输出功率是否超过输入功率加直流功耗、`PAE` 是否超过 `100.1%` 或漏极效率、上报值和物理公式算出来的 `PAE` 对不对得上、小信号段和 `.s2p` 是否吻合，以及结温是否超标。
 - **VNA 夹具与校准（`fixture` / `trl-kit` / `vna-12term`）**：检查 `2x-thru`（2/4 端口）、`1x-reflect`、`4n` 夹具、TRL 校准件奇异点和 12 项误差盒，把夹具问题和被测件本身问题分开。
-- **投板前加工文件核对（`cam-signoff`）**：检查图形 XOR/Hausdorff 偏差、单位缩放和镜像翻反（`det = -1` 直接退出码 `2`）、标准 80 列 `IPC-D-356A` 网表开短路（含空引脚过孔和 `N/C` 隔离）、背钻残桩谐振、蚀刻和铜箔粗糙度引起的阻抗偏移、缝合地孔间距，以及设计版图与加工版图两份 `.sNp` 的差异。
+- **投板前加工文件核对（`cam-signoff`）**：支持不传 manifest 单独传入 `--cam-equiv-json` 回执；检查图形 XOR/Hausdorff 偏差、单位缩放和镜像翻反（`det = -1` 直接退出码 `2`）、标准 80 列 `IPC-D-356A` 网表开短路（`lvs.expected_nets` 须列出全部连通命名网络，含 `GND`）、背钻残桩谐振、蚀刻和铜箔粗糙度引起的阻抗偏移、缝合地孔间距，以及设计版图与加工版图两份 `.sNp` 的差异。
+- **零信任误差棒认证（`--accuracy-cert`）**：读取中性 `zero_trust_error_bars_v1` JSON（或自动读取 `.rfpack.zip` 内嵌 `accuracy_certificate.json`），按精确非线性 `|S| +/- dS` 包络判定四态（`CERTIFIED_PASS`、`AMBIGUOUS_WITHIN_ERROR_BAR`、`CERTIFIED_FAIL`、`UNESTIMATED_ERROR_BAR`），非 `CERTIFIED_PASS` 一律阻断签核（`exit_code >= 1`、`signoff_eligible = false`）。
 - **实用小计算器与打包交换**：带级联链路 `budget`、混频杂散区间规划 `spurious`、PDN 目标阻抗检查、简化版 SI/PI 眼图/COM/ERL 近似，以及 `.rfpack.zip`（`v1.0`）的 SHA-256 完整性校验。
 
 ---
@@ -121,9 +122,11 @@ flowchart TD
   Q2 -- "是" --> E2["退出码 2（硬错误）<br/>立刻停下来查模型、网格或导出设置"]
   Q2 -- "否" --> Q1{"指标/良率没过，<br/>或超过带条件理论极限？"}
   Q1 -- "是" --> E1["退出码 1（未达标）<br/>看 root_causes 和 margin 继续调参"]
-  Q1 -- "否" --> E0["退出码 0<br/>逐条确认 status：区分 PASS、WARN 与 OUT_OF_SCOPE"]
+  Q1 -- "否" --> QO{"缺失必要证据 /<br/>全部规则 OUT_OF_SCOPE？"}
+  QO -- "是" --> EO["退出码 1（OUT_OF_SCOPE）<br/>补全证据或前置假设后重跑"]
+  QO -- "否" --> E0["退出码 0<br/>PASS 或有源预期 WARN"]
 ```
-<p align="center"><em>图 6. 退出码判断流程。记住一条最重要的习惯：退出码为 <code>0</code> 时也顺手看一眼是不是 <code>OUT_OF_SCOPE</code>，前提没给全不等于已经验证通过。</em></p>
+<p align="center"><em>图 6. 退出码判断流程。缺失必要证据、核心取证不全及全部规则 <code>OUT_OF_SCOPE</code> 均统一返回退出码 <code>1</code>——弃权绝不等于已经验证通过。</em></p>
 
 | 退出码 | 含义 | 常见原因 | 建议怎么做 |
 | :--- | :--- | :--- | :--- |
@@ -144,7 +147,7 @@ flowchart TD
 | 故障注入检出率（`inject-fault`） | **`9/9`** 全部抓出 | 包括躲在采样点中间的非无源尖峰和混模参考阻抗错配 |
 | 16 端口 `.s16p` 体检耗时 | **`0.0438 s`**（提速 **`8.19×`**） | 批量矩阵计算替代逐频点 Python 循环 |
 | 真实工程 `.s2p/.s4p` 卫生回归 | **`252/252`** 读取成功，`0` 告警 | 已清理上游库误导性的无源强制提示 |
-| 测试、类型与代码规范 | **`628 passed, 0 failed, 0 skipped`**、`mypy 0/117`、`ruff 0` | 含 `25` 个 MCP 工具（`24` 只读 + `rf_inject_fault`）和 `29` 项指标 |
+| 测试、类型与代码规范 | **`668 passed, 0 failed, 0 skipped`**、`mypy 0/118`、`ruff 0` | 含 `25` 个 MCP 工具（`24` 只读 + `rf_inject_fault`）和 `29` 项指标 |
 | 有源与无源区分 | 精确区分有源增益和未收敛无源网格 | 不会把算坏的 2 端口无源网格误说成放大器 |
 
 ---

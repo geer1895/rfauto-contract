@@ -67,8 +67,8 @@ flowchart LR
 Rules are split into three tiers so hard physics and rough design guidance never get blurred together:
 
 - **Hard laws (Tier-1)**: passivity, reciprocity, positive Foster reactance slope, and lossless reciprocal 3-port impossibility. Breaches return `HARD_VIOLATION` (`exit_code = 2`).
-- **Conditional theoretical bounds (Tier-2)**: Bode-Fano, Nevanlinna-Pick, Chu-Harrington, Friis cascaded noise, stability circles, waveguide/microstrip cutoffs, and PA thermal/Doherty efficiency. Breaches return `FAIL` (`1`); missing preconditions honestly return `OUT_OF_SCOPE` (`0`).
-- **Design cues (Tier-3)**: narrowband rules of thumb such as Cohn's approximation return `WARN` (`0`) without breaking CI.
+- **Conditional theoretical bounds (Tier-2)**: Bode-Fano, Nevanlinna-Pick, Chu-Harrington, Friis cascaded noise, stability circles, waveguide/microstrip cutoffs, and PA thermal/Doherty efficiency. Breaches return `FAIL` (`1`); missing preconditions honestly return `OUT_OF_SCOPE` (`exit_code = 1` when required evidence is missing or all bounds abstain).
+- **Design cues (Tier-3)**: narrowband rules of thumb such as Cohn's approximation return `WARN` (`0`) within validity (`FBW <= 15%`, `FBW * Q_u > 1.0`, `order <= 64`) and `OUT_OF_SCOPE` (`COHN_LOW_QU_OUT_OF_SCOPE`) outside it.
 
 Six bounds consume `.sNp` data directly (`B3`, `B5`, `B8`, `B11`, `B13`, `B14`); the other 35 run analytically before any solver starts (incl. `B41` `multiport_power_feasibility`), backed by 27 interactive trade-off curves and an independent per-rule 4-axis feasibility evaluation (`feasibility`).
 
@@ -82,7 +82,7 @@ Six bounds consume `.sNp` data directly (`B3`, `B5`, `B8`, `B11`, `B13`, `B14`);
 - **Passivity between frequency points**: alongside vectorized pointwise `sigma_max` SVD, a Hamiltonian pencil imaginary-axis scan catches narrow passivity violations hiding *between* discrete sweep points. A deterministic 9-fault injector (`inject-fault`) stress-tests every detector.
 - **Noise data that survives renormalization**: `[Noise Data]` is checked against Pospieszalski / Rothe-Dahlke and Bosma conditions. When renormalizing ports to 50 Ω, `core/renorm.py` preserves and Möbius-transforms `Gamma_opt` instead of silently dropping the noise table.
 - **Multi-port stability**: `K`, `B1`, `mu1`, `mu2`, `mu_DD`, `mu_CC`, `MAG/MSG`, and Mason `U` work cleanly across `2K`-port networks (`4 / 8 / 12+` ports).
-- **Causality and filter coupling checks**: vectorized Triverio-FDR and Bode-Blaschke checks flag non-causal advances while honestly abstaining on sharply truncated causal filters. `filter-audit` extracts poles, zeros, and `Q_u`, and only outputs a Cameron `N+2` coupling matrix when passband return loss (`RL >= 8 dB`), conditioning, and residual error clear the gates.
+- **Causality and filter coupling checks**: vectorized Triverio-FDR and Bode-Blaschke checks flag non-causal advances while honestly abstaining on sharply truncated causal filters. `filter-audit` extracts poles, zeros, and `Q_u`, and only outputs a Cameron `N+2` coupling matrix (with optional bounded deterministic TRF local polish over passive closed-LHP poles) when passband return loss (`RL >= 8 dB`), conditioning, and residual error (`RMSE <= 0.05`) clear the gates.
 
 <p align="center">
   <img alt="Bench Dark Inspect View with Smith Chart stability and noise circles" src="../assets/workbench-inspect-dark.png" width="100%" />
@@ -104,7 +104,8 @@ When HFSS and ADS (or simulation and VNA data) disagree, the cause is often a sm
 - **Multi-stage internal loop stability (`ndf-stability`)**: evaluates Platzker/Nyquist Normalized Determinant Functions (`NDF`) for single-loop, multi-stage, and loop-matrix inputs using branch-cut-free adjacent phase deltas and exact Cauchy winding, abstaining with `OUT_OF_SCOPE` when sampling is too coarse.
 - **Raw X-parameter & Load-Pull checks (`large-signal`)**: reads `.xnp`, `.lp`, `.csv`, `.tsv`, and `.json` files to check non-finite entries, passive load circles (`|Gamma_L| <= 1`), energy conservation (`Pout <= Pin + Pdc + tol`), `PAE <= 100.1%`, `PAE <= DrainEff`, reported-vs-physical PAE consistency, small-signal agreement with `.s2p`, and junction-temperature SOA.
 - **VNA fixtures & calibration (`fixture`, `trl-kit`, `vna-12term`)**: checks `2x-thru` (2P/4P), `1x-reflect`, `4n` fixtures, TRL kit singularities, and 12-term error boxes to separate fixture issues from the DUT itself.
-- **Pre-fabrication checks (`cam-signoff`)**: audits geometric XOR/Hausdorff drift, unit scaling and mirror flips (`det = -1` -> `exit_code = 2`), standard 80-column `IPC-D-356A` open/short netlist LVS (including blank-pin `VIA` rows and `N/C` isolation), backdrill stub resonances, etch/roughness impedance shifts, stitching-via pitch, and CAD-vs-CAM `.sNp` differences.
+- **Pre-fabrication checks (`cam-signoff`)**: accepts standalone `--cam-equiv-json` receipts without a manifest and audits geometric XOR/Hausdorff drift, unit scaling and mirror flips (`det = -1` -> `exit_code = 2`), standard 80-column `IPC-D-356A` open/short netlist LVS (`lvs.expected_nets` must enumerate all connected named nets incl. `GND`), backdrill stub resonances, etch/roughness impedance shifts, stitching-via pitch, and CAD-vs-CAM `.sNp` differences.
+- **Zero-trust error-bar certification (`--accuracy-cert`)**: consumes neutral `zero_trust_error_bars_v1` JSON (or embedded `.rfpack.zip` `accuracy_certificate.json`) and evaluates exact nonlinear `|S| +/- dS` envelopes into 4 states (`CERTIFIED_PASS`, `AMBIGUOUS_WITHIN_ERROR_BAR`, `CERTIFIED_FAIL`, `UNESTIMATED_ERROR_BAR`), blocking signoff (`exit_code >= 1`, `signoff_eligible = false`) unless `CERTIFIED_PASS`.
 - **System helpers & exchange bundles**: cascaded RF link `budget`, interval mixer `spurious` planning, PDN target-impedance checks, simplified analytical SI/PI eye/COM/ERL estimates, and SHA-256 verification for `.rfpack.zip` (`v1.0`) bundles.
 
 ---
@@ -121,9 +122,11 @@ flowchart TD
   Q2 -- "Yes" --> E2["Exit 2 (Hard Error)<br/>Stop optimizing; fix model, mesh, or export"]
   Q2 -- "No" --> Q1{"Spec/yield missed, or<br/>conditional bound exceeded?"}
   Q1 -- "Yes" --> E1["Exit 1 (Fail)<br/>Read root_causes and margin to adjust design"]
-  Q1 -- "No" --> E0["Exit 0<br/>Check per-rule status: PASS, WARN, or OUT_OF_SCOPE"]
+  Q1 -- "No" --> QO{"Missing evidence /<br/>all-bounds OUT_OF_SCOPE?"}
+  QO -- "Yes" --> EO["Exit 1 (OUT_OF_SCOPE)<br/>Supply missing evidence or preconditions"]
+  QO -- "No" --> E0["Exit 0<br/>PASS or active-expected WARN"]
 ```
-<p align="center"><em>Fig. 6. Exit-code decision flow. Important habit: an exit code of <code>0</code> can include <code>OUT_OF_SCOPE</code> rules — always inspect <code>status</code> rather than treating an abstention as a proven pass.</em></p>
+<p align="center"><em>Fig. 6. Exit-code decision flow. Missing required evidence, incomplete core forensics, and all-bounds <code>OUT_OF_SCOPE</code> return <code>exit_code = 1</code> — abstention is never treated as a proven pass.</em></p>
 
 | Exit Code | Meaning | Typical Trigger | What to Do Next |
 | :--- | :--- | :--- | :--- |
@@ -144,7 +147,7 @@ flowchart TD
 | Fault injector detection (`inject-fault`) | **`9/9`** detected | Includes inter-grid passivity & mixed-mode mismatch |
 | 16-port `.s16p` check time | **`0.0438 s`** (`8.19x` faster) | Batched SVD, TDR, and 2K-port stability |
 | Real-world `.s2p/.s4p` hygiene corpus | **`252/252`** parsed, `0` warnings | Silenced misleading upstream enforcement warning |
-| Tests, types & lint | **`628 passed, 0 failed, 0 skipped`**, `mypy 0/117`, `ruff 0` | Plus `25` MCP tools (`24` read-only + `rf_inject_fault`) & `29` plugin metrics |
+| Tests, types & lint | **`668 passed, 0 failed, 0 skipped`**, `mypy 0/118`, `ruff 0` | Plus `25` MCP tools (`24` read-only + `rf_inject_fault`) & `29` plugin metrics |
 | Active vs passive attribution | Cleanly separated | Never labels unconverged passive meshes as active gain |
 
 ---

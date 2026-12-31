@@ -192,10 +192,10 @@ print(report.overall_status.value, report.exit_code)
 
 - **文件读取**：纯 NumPy 快速 Touchstone 1.0/2.0 读取器（`io/touchstone_fast.py`）+ `.cti` / `.mdf` / TS 2.1 统一入口（`io/touchstone.py`）。
 - **规则与指标**：41 条内置物理极限（`31` 基础 + `10` 系统；`6` 条读 `.sNp` + `35` 条解析计算；`41/41` 严格未知键校验）、27 条实时权衡曲线与 29 项指标（含免解卷绕群时延和相位线性度）。全部 spec 结果 `details` 均显式输出 `band_hz`。
-- **分析与计量模块**：哈密顿矩阵网格间无源检查、Pospieszalski/Bosma 噪声公理、向量化 Triverio-FDR 与带截断保护的 Bode-Blaschke 因果分析、去时延 AAA 欠采样检查、批处理全端口 TDR、只读 `filter-audit`（Cameron `N+2` 严格受 RL/条件数/RMSE 门槛控制）、`fixture`（2P/4P `2x-thru`、`1x-reflect`、`4n`、`deembed`）、`vna-12term` 与 `trl-kit`。
+- **分析与计量模块**：哈密顿矩阵网格间无源检查、Pospieszalski/Bosma 噪声公理、向量化 Triverio-FDR 与带截断保护的 Bode-Blaschke 因果分析、去时延 AAA 欠采样检查、批处理全端口 TDR、只读 `filter-audit`（Cameron `N+2` 严格受 RL/条件数/RMSE 门槛控制，含闭左半平面有界确定性 TRF 精修）、`check --accuracy-cert`（`zero_trust_error_bars_v1`）、可独立运行的 `cam-signoff --cam-equiv-json`（`lvs.expected_nets` 须列出含 `GND` 的全部连通网络）、`fixture`（2P/4P `2x-thru`、`1x-reflect`、`4n`、`deembed`）、`vna-12term` 与 `trl-kit`。
 - **2,581 份回归样本库**（`datasets/`）：`241` 份真实开源文件（来自 `scikit-rf`、`kit370`、`SQualCheck`，BSD-3-Clause / MIT，全部解析通过且 `0` 例因果假阳性）+ `2,340` 份确定性合成测试文件（Apache-2.0）。署名明细见 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)。
 - **良率统计**：支持多工艺角良率、单侧 95% Clopper-Pearson 置信下界（`LCB95`）与 `Cpk`。
-- **可选 MCP 服务**：源码安装 `pip install -e ".[mcp]"` 后提供 25 个工具（24 个只读 + 1 个写夹具工具 `rf_inject_fault`）与 2 个目录资源。当前测试基线：`628 passed, 0 failed, 0 skipped`（`ruff 0`、`mypy 0/117`、`self-test 6/6`）。
+- **可选 MCP 服务**：源码安装 `pip install -e ".[mcp]"` 后提供 25 个工具（24 个只读 + 1 个写夹具工具 `rf_inject_fault`）与 2 个目录资源。当前测试基线：`668 passed, 0 failed, 0 skipped`（`ruff 0`、`mypy 0/118`、`self-test 6/6`）。
 
 </details>
 

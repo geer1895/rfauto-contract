@@ -15,6 +15,8 @@ All models use `pydantic` v2 with `ConfigDict(extra="forbid")`. Paths resolve re
 - `forensics.check_undersampling`: Nyquist guard + median-delay peel + capped AAA barycentric gap & pole FWHM
 - `forensics.min_freq_points` / `max_freq_step`: Contract-locked minimum sweep density
 - `arbitration.max_port_delay_calibration` (default `"10 ps"`), `allow_port_polarity_flip_detect` (default `true`)
+- **Zero-trust error-bar certification (`zero_trust_error_bars_v1`)**: pass `--accuracy-cert cert.json` to `check` (or embed `accuracy_certificate.json` in `.rfpack.zip`, nested or flat schema) for exact nonlinear `|S| +/- dS` certification (`CERTIFIED_PASS`, `AMBIGUOUS_WITHIN_ERROR_BAR`, `CERTIFIED_FAIL`, `UNESTIMATED_ERROR_BAR`); non-`CERTIFIED_PASS` blocks signoff (`exit_code >= 1`, `signoff_eligible=false`).
+- **CAM signoff**: `cam-signoff` accepts standalone `--cam-equiv-json <receipt.json>` without a manifest; `lvs.expected_nets` must enumerate all connected named nets present in IPC-D-356A (including ground/power nets such as `GND`).
 
 ## Local Web Workbench API (`rfauto-contract web`)
 

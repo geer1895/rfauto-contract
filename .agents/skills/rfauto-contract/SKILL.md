@@ -13,10 +13,10 @@ Use `rfauto-contract` as a read-only, deterministic physics compiler when planni
    ```bash
    rfauto-contract diagnose <file.sNp|.ts|.cti|.mdf> --origin em_simulation|vna_measurement --eps-eff 3.48 --stability [--z-ref 50] [--diff-pairs 1,2;3,4] --json --html rf_reports/xray.html
    rfauto-contract inject-fault <in.sNp> --fault intergrid_non_passive --out rf_reports/fault.s2p --manifest rf_reports/manifest.json --json
-   rfauto-contract filter-audit <filter.s2p> --json
+   rfauto-contract filter-audit <filter.s2p> --json         # bounded deterministic TRF polish; strict RL>=8 dB, RMSE<=0.05
    rfauto-contract vna-12term <error_terms.json> --json
    rfauto-contract trl-kit <thru.s2p> <reflect.s1p> <line.s2p> --json
-   rfauto-contract cam-signoff <cam_manifest.json> [--ipc356 test.d356] [--cad-snp cad.s2p --cam-snp cam.s2p] --json
+   rfauto-contract cam-signoff [<cam_manifest.json>] [--cam-equiv-json receipt.json] [--ipc356 test.d356] [--cad-snp cad.s2p --cam-snp cam.s2p] --json  # lvs.expected_nets must list all connected nets incl. GND
    rfauto-contract array-scan <array.sNp> --positions <pos.json> [--weights w.json] [--scan-angles-deg a.json] --theta-max-deg 60 --json
    rfauto-contract ndf-stability <ndf.json> --json
    rfauto-contract large-signal <data.xnp|.lp|.csv|.json> [--small-signal-s2p ref.s2p] [--rth R --tj-max T] --json
@@ -36,7 +36,7 @@ Use `rfauto-contract` as a read-only, deterministic physics compiler when planni
    ```bash
    rfauto-contract inspect <file.sNp> --init -o rf_reports/rf-contract.yaml
    rfauto-contract bounds <rf-contract.yaml> --json
-   rfauto-contract check <rf-contract.yaml> --format cli,json,markdown,html,junit,sarif --out-dir rf_reports/
+   rfauto-contract check <rf-contract.yaml> [--accuracy-cert cert.json] --format cli,json,markdown,html,junit,sarif --out-dir rf_reports/
    ```
    (Never name report/cache directories `contract/`; use `rf_reports/` and `.rfauto_contract_cache/`.)
 4. **Diffs, tamper lock, benchmark suite validation & judge self-test**:

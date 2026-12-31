@@ -10,7 +10,7 @@ All **41** built-in rules (`31 core_rf` + `10 rf_system`, with `27` live Pareto 
 | B4 | `bounds.chu_harrington` | `core_rf` | `chu`, `esa_q`, `small_antenna` | Tier 2 | Chu/McLean `Q` (`ka <= 1.0`). Defaults to dual-mode; requires `ground_plane_mode` and `min_radiation_efficiency`. |
 | B5 | `bounds.active_two_port` | `core_rf` | `active_2port`, `mason_u` | Tier 1 | `mu > 1` / `mu' > 1`, `MAG`/`MSG`, singularity-free Mason `U` (`Re(S21*conj(S12))`). |
 | B6 | `bounds.friis_noise` | `rf_system` | `friis` | Tier 1/2 | Cascaded Friis noise floor using available power gain `G_a`; supports cryogenic `physical_temp_k`. |
-| B7 | `bounds.cohn_filter_loss` | `core_rf` | `cohn_loss` | Tier 3 | Narrowband finite-`Qu` center IL reference (`WARN` only, never `FAIL`). |
+| B7 | `bounds.cohn_filter_loss` | `core_rf` | `cohn_loss` | Tier 3 | Narrowband finite-`Qu` center IL reference (`WARN` only when `FBW <= 15%`, `FBW * Qu > 1.0`, `order <= 64`; otherwise `OUT_OF_SCOPE` / `COHN_LOW_QU_OUT_OF_SCOPE`). |
 | B8 | `bounds.foster_reactance` | `core_rf` | `foster` | Tier 1 | `dX/dw > |X|/w >= 0` and `dB/dw > |B|/w >= 0` for lossless passive LTI 1-ports. |
 | B9 | `bounds.rozanov_absorber` | `core_rf` | `rozanov` | Tier 1/2 | Metal-backed absorber thickness-bandwidth causal limit; requires `mu_static`. |
 | B10 | `bounds.aperture_array` | `core_rf` | `aperture`, `grating_lobe` | Tier 2 | Planar aperture gain ceiling & highest-frequency grating-lobe spacing bound. |

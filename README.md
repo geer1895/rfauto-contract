@@ -192,10 +192,10 @@ Built in plain HTML/CSS/Canvas JS (zero external CDN calls, strict offline CSP h
 
 - **File loading**: pure-NumPy fast Touchstone 1.0/2.0 loader (`io/touchstone_fast.py`) plus unified `.cti` / `.mdf` / TS 2.1 dispatch (`io/touchstone.py`).
 - **Bounds & metrics**: 41 built-in rules (`31` core RF + `10` system; `6` reading `.sNp` + `35` analytical; strict unknown-key rejection `ERROR/rc=3`), 27 live trade-off curves, and 29 metrics (including wrap-free group delay and phase linearity). Explicit `band_hz` is emitted on every spec `CheckResult.details`.
-- **Checks & metrology**: Hamiltonian pencil inter-grid passivity, Pospieszalski/Bosma noise axioms, vectorized Triverio-FDR and truncation-safe Bode-Blaschke causality, de-delayed AAA undersampling, batched all-port TDR, read-only `filter-audit` (T-10 gated Cameron `N+2`), `fixture` (2P/4P `2x-thru`, `1x-reflect`, `4n`, `deembed`), `vna-12term`, and `trl-kit`.
+- **Checks & metrology**: Hamiltonian pencil inter-grid passivity, Pospieszalski/Bosma noise axioms, vectorized Triverio-FDR and truncation-safe Bode-Blaschke causality, de-delayed AAA undersampling, batched all-port TDR, read-only `filter-audit` (T-10 gated Cameron `N+2` with bounded deterministic TRF polish), `check --accuracy-cert` (`zero_trust_error_bars_v1`), standalone `cam-signoff --cam-equiv-json` (`lvs.expected_nets` lists all connected nets incl. `GND`), `fixture` (2P/4P `2x-thru`, `1x-reflect`, `4n`, `deembed`), `vna-12term`, and `trl-kit`.
 - **2,581-file Touchstone corpus** (`datasets/`): `241` real open-source files (`scikit-rf`, `kit370`, `SQualCheck`; BSD-3-Clause / MIT; all parsed with `0` causality false positives) + `2,340` deterministic synthetic controls (Apache-2.0). Full attribution in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
 - **Corner statistics**: PVT yield, exact one-sided 95% Clopper-Pearson lower bound (`LCB95`), and `Cpk`.
-- **Optional MCP Server**: `pip install -e ".[mcp]"` exposes 25 tools (24 read-only + 1 fixture-writing `rf_inject_fault`) and 2 catalog resources. Current suite: `628 passed, 0 failed, 0 skipped` (`ruff 0`, `mypy 0/117`, `self-test 6/6`).
+- **Optional MCP Server**: `pip install -e ".[mcp]"` exposes 25 tools (24 read-only + 1 fixture-writing `rf_inject_fault`) and 2 catalog resources. Current suite: `668 passed, 0 failed, 0 skipped` (`ruff 0`, `mypy 0/118`, `self-test 6/6`).
 
 </details>
 

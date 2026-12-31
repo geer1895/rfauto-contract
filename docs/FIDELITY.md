@@ -27,7 +27,7 @@
 | B4 | `bounds.chu_harrington` | `core_rf` | `CONDITIONAL_THEOREM` | `Tier 2` | SymPy 已证 | `ground_plane_mode`、`min_radiation_efficiency`、`ka <= 1.0` | 默认双模下界；无匹配用精确 RLC 根，多阶匹配用 Bode-Fano 上限 |
 | B5 | `bounds.active_two_port` | `core_rf` | `AXIOM_VERIFIED` | `Tier 1` | SymPy 已证 | 小信号线性、2 端口单级偏置 `.s2p` | `μ > 1` 充要判定；无奇点共轭 Mason `U`；`K < 1` 时 `MAG` 返回 `NaN` |
 | B6 | `bounds.friis_noise` | `core_rf` | `CONDITIONAL_THEOREM` | `Tier 1/2` | SymPy 已证 | 资用功率增益 `G_a`、显式 `physical_temp_k` | 支持低温无源损耗精确热辐射折算 |
-| B7 | `bounds.cohn_filter_loss` | `core_rf` | `IDEAL_BENCHMARK` | `Tier 3` | SymPy 已证 | 窄带 `FBW <= 15%`、均匀 `Q_u` | 仅 `WARN`，永不判失败 |
+| B7 | `bounds.cohn_filter_loss` | `core_rf` | `IDEAL_BENCHMARK` | `Tier 3` | SymPy 已证 | 窄带 `FBW <= 15%`、均匀 `Q_u`、`FBW * Q_u > 1.0`、`order <= 64` | 仅 `WARN`；`FBW * Q_u <= 1.0` 返回 `OUT_OF_SCOPE`（`COHN_LOW_QU_OUT_OF_SCOPE`） |
 | B8 | `bounds.foster_reactance` | `core_rf` | `AXIOM_VERIFIED` | `Tier 1` | SymPy 已证 | `lossless: true`、`passive_lti: true` | 有耗谐振体允许合法反常色散负斜率 |
 | B9 | `bounds.rozanov_absorber` | `core_rf` | `CONDITIONAL_THEOREM` | `Tier 1/2` | SymPy 已证 | `metal_backed: true`、`normal_incidence: true`、显式 `mu_static` | 非正入射或透射型吸波体需推广公式 |
 | B10 | `bounds.aperture_array` | `core_rf` | `CONDITIONAL_THEOREM` | `Tier 2` | SymPy 已证 | `superdirective_exempt: false`、`lattice_type` | 按最高工作频率 `λ_min` 判栅瓣间距 |
