@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.metadata
+import math
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, cast
@@ -823,7 +824,7 @@ class BoundRegistry:
                     continue
 
             try:
-                results.append(rule.evaluate(spec, cfg, base_dir))
+                res = rule.evaluate(spec, cfg, base_dir)
             except (ValueError, TypeError, ZeroDivisionError, OverflowError) as exc:
                 results.append(
                     CheckResult(
@@ -834,6 +835,36 @@ class BoundRegistry:
                         message=f"Invalid bound parameters: {exc}",
                     )
                 )
+                continue
+            nonfinite_fields = [
+                fname
+                for fname, fval in (
+                    ("measured", res.measured),
+                    ("limit", res.limit),
+                    ("margin", res.margin),
+                    ("worst_freq_hz", res.worst_freq_hz),
+                )
+                if fval is not None and not math.isfinite(fval)
+            ]
+            if nonfinite_fields:
+                results.append(
+                    CheckResult(
+                        rule_id=rule.rule_id,
+                        category="bound",
+                        tier=VerdictTier.CONDITIONAL_BOUND,
+                        status=CheckStatus.ERROR,
+                        message=(
+                            f"Non-finite bound result in {', '.join(nonfinite_fields)} "
+                            "(numerical overflow or invalid input)."
+                        ),
+                        details={
+                            "reason_code": "NON_FINITE_BOUND_RESULT",
+                            "nonfinite_fields": nonfinite_fields,
+                        },
+                    )
+                )
+            else:
+                results.append(res)
 
         # Auto-run Gold-1 passive power-conservation pre-flight when spec.specs has rules
         # unless the caller already configured or explicitly disabled it in spec.bounds.

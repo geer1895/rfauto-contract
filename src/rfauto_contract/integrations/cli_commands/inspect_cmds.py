@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import tempfile
 import zipfile
@@ -102,6 +103,16 @@ def diff(
             help="Run decoupled dual-solver arbitration (renorm -> delay/polarity -> freq shift).",
         ),
     ] = False,
+    mag_floor_db: Annotated[
+        float | None,
+        typer.Option(
+            "--mag-floor-db",
+            help=(
+                "Opt-in arbitration magnitude floor (dB): ignore dB-difference blowup below "
+                "floor while still enforcing complex relative error everywhere."
+            ),
+        ),
+    ] = None,
     markdown: Annotated[
         bool, typer.Option("--markdown", help="Emit PR-friendly Markdown diff.")
     ] = False,
@@ -173,6 +184,15 @@ def diff(
             arb_kw["max_mag_diff_db"] = max_delta_db
         if max_rel_err is not None:
             arb_kw["max_complex_rel_err"] = max_rel_err
+        if mag_floor_db is not None:
+            if not math.isfinite(mag_floor_db):
+                _fail_cli(
+                    f"Invalid --mag-floor-db {mag_floor_db!r}: must be finite.",
+                    code=3,
+                    error_code="INVALID_MAG_FLOOR_DB",
+                    as_json=as_json,
+                )
+            arb_kw["mag_floor_db"] = mag_floor_db
         arb = arbitrate_solvers(net_base, net_cand, **arb_kw)
         ec = (
             2

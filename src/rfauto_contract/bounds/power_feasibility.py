@@ -274,9 +274,11 @@ class MultiportPowerFeasibilityRule:
     ) -> CheckResult:
         _ = base_dir
         raw_tol = config.get("tol", _DEFAULT_POWER_TOL)
-        tol = float(raw_tol) if not isinstance(raw_tol, bool) else _DEFAULT_POWER_TOL
+        if isinstance(raw_tol, bool):
+            raise ValueError(f"tol={raw_tol!r} must be a finite number >= 0.")
+        tol = float(raw_tol)
         if not math.isfinite(tol) or tol < 0.0:
-            tol = _DEFAULT_POWER_TOL
+            raise ValueError(f"tol={raw_tol!r} must be a finite number >= 0.")
         eff_spec = spec
         raw_lb = config.get("lower_bounds")
         if not spec.specs and isinstance(raw_lb, list) and raw_lb:

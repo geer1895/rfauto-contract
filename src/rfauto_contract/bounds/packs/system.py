@@ -261,9 +261,18 @@ class Iip3SfdrCascadeRule:
         ]
         iip3_tot = compute_cascaded_iip3_dbm(norm_stages)
         details: dict[str, Any] = {"cascaded_iip3_dbm": iip3_tot}
+        if config.get("noise_floor_dbm") is not None:
+            n_floor_explicit = parse_power_dbm(config["noise_floor_dbm"])
+            if not math.isfinite(n_floor_explicit):
+                raise ValueError(
+                    f"noise_floor_dbm={config['noise_floor_dbm']!r} must be finite."
+                )
+            details["noise_floor_dbm"] = n_floor_explicit
+        else:
+            n_floor_explicit = None
         if config.get("target_sfdr_db") is not None:
-            if config.get("noise_floor_dbm") is not None:
-                n_floor = parse_power_dbm(config["noise_floor_dbm"])
+            if n_floor_explicit is not None:
+                n_floor = n_floor_explicit
             else:
                 try:
                     bw_hz = parse_frequency_hz(config.get("bandwidth", "1 MHz"))
@@ -894,7 +903,10 @@ class PhaseNoiseLeesonJitterRule:
             )
 
         fm = parse_frequency_hz(config["offset_freq"])
-        q_l = float(config["q_loaded"])
+        raw_q = config["q_loaded"]
+        if isinstance(raw_q, bool):
+            raise ValueError(f"q_loaded={raw_q!r} must be finite > 0.")
+        q_l = float(raw_q)
         p_sig = parse_power_dbm(config["p_sig_dbm"])
         nf_db = parse_db(config.get("nf_db", 3.0))
         if nf_db < 0.0:
@@ -914,7 +926,12 @@ class PhaseNoiseLeesonJitterRule:
                     "Leeson's thermal noise bound (NF >= 0 dB)."
                 ),
             )
-        if q_l <= 0.0 or f0 <= 0.0 or fm <= 0.0:
+        if (
+            not (math.isfinite(q_l) and math.isfinite(f0) and math.isfinite(fm))
+            or q_l <= 0.0
+            or f0 <= 0.0
+            or fm <= 0.0
+        ):
             return CheckResult(
                 rule_id=self.rule_id,
                 category="bound",
@@ -922,7 +939,9 @@ class PhaseNoiseLeesonJitterRule:
                 status=CheckStatus.OUT_OF_SCOPE,
                 assumptions_checked=assumptions,
                 provenance=self.provenance,
-                message="Abstained: require f0 > 0, offset_freq > 0, and q_loaded > 0.",
+                message=(
+                    "Abstained: require finite f0 > 0, offset_freq > 0, and q_loaded > 0."
+                ),
             )
         pn_floor = compute_leeson_phase_noise_dbc_hz(f0, fm, q_l, p_sig, nf_db=nf_db)
         target_pn = parse_dbc_hz(config["target_pn_dbc_hz"])

@@ -642,7 +642,28 @@ class CohnFilterLossRule:
 
         order = int(config["order"])
         prototype = str(config.get("prototype", "butterworth"))
-        ripple_db = float(config.get("ripple_db", 0.1))
+        raw_ripple = config.get("ripple_db", 0.1)
+        if isinstance(raw_ripple, bool):
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.ERROR,
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=f"Invalid ripple_db={raw_ripple!r}: must be finite > 0 dB.",
+            )
+        ripple_db = float(raw_ripple)
+        if not math.isfinite(ripple_db) or ripple_db <= 0.0:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.ERROR,
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=f"Invalid ripple_db={raw_ripple!r}: must be finite > 0 dB.",
+            )
         raw_qu = config.get("estimated_qu", config.get("qu"))
         assert raw_qu is not None
         qu = float(raw_qu)
@@ -919,7 +940,28 @@ class DiffSkewModeConversionRule:
                 ),
             )
         skew_s = raw_skew_s
-        s21_db = float(config.get("s21_db", 0.0))
+        raw_s21 = config.get("s21_db", 0.0)
+        if isinstance(raw_s21, bool):
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.ERROR,
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=f"Invalid s21_db={raw_s21!r}: must be a finite dB value.",
+            )
+        s21_db = float(raw_s21)
+        if not math.isfinite(s21_db):
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.ERROR,
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=f"Invalid s21_db={raw_s21!r}: must be a finite dB value.",
+            )
         s21_lin = 10.0 ** (s21_db / 20.0)
         max_scd21_db = parse_db(config["max_scd21_db"])
         sdd, scd = compute_skew_mode_conversion(freq_hz, skew_s, s21_lin=s21_lin)
@@ -1060,11 +1102,24 @@ class HarmonicFilterOrderRule:
                 ),
             )
         if config.get("ws_ratio") is not None:
-            ws_ratio = float(config["ws_ratio"])
+            raw_ws = config["ws_ratio"]
+            if isinstance(raw_ws, bool):
+                raise ValueError(f"ws_ratio={raw_ws!r} must be finite > 1.0.")
+            ws_ratio = float(raw_ws)
         else:
             fp = parse_frequency_hz(config["f_pass_edge"])
             fs = parse_frequency_hz(config["f_stop_edge"])
             ws_ratio = max(fs / fp, fp / fs)
+        if not math.isfinite(ws_ratio) or ws_ratio <= 1.0:
+            return CheckResult(
+                rule_id=self.rule_id,
+                category="bound",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.ERROR,
+                assumptions_checked=assumptions,
+                provenance=self.provenance,
+                message=f"Invalid ws_ratio={ws_ratio!r}: must be finite > 1.0.",
+            )
 
         try:
             n_min = compute_min_filter_order(proto, ws_ratio, ripple_db, atten_db)

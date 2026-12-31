@@ -543,8 +543,15 @@ def arbitrate_solvers(
     max_port_delay_s: float = 10e-12,
     allow_polarity_flip_detect: bool = True,
     noise_floor_db: float = -45.0,
+    mag_floor_db: float | None = None,
 ) -> CheckResult:
     """Compare primary & secondary solvers with renorm, port delay/polarity check, & freq shift."""
+    if mag_floor_db is not None and (
+        isinstance(mag_floor_db, bool) or not math.isfinite(float(mag_floor_db))
+    ):
+        raise ValueError(f"mag_floor_db must be a finite number or None, got {mag_floor_db!r}.")
+    diag_floor_db = -25.0 if mag_floor_db is None else float(mag_floor_db)
+    diag_floor_lin = 10.0 ** (diag_floor_db / 20.0)
     if primary.n_ports != secondary.n_ports:
         return CheckResult(
             rule_id="checks.arbitration",
@@ -683,10 +690,21 @@ def arbitrate_solvers(
     active = (raw_mag1_db > noise_floor_db) | (raw_mag2_db > noise_floor_db)
     mag1_db = np.maximum(raw_mag1_db, noise_floor_db)
     mag2_db = np.maximum(raw_mag2_db, noise_floor_db)
+    diff_db = np.where(active, np.abs(mag1_db - mag2_db), 0.0)
+    above_floor = active & (np.maximum(np.abs(s_pri), np.abs(s_sec)) >= diag_floor_lin)
+    max_mag_diff_db_above_floor: float | None = (
+        float(np.max(diff_db[above_floor])) if np.any(above_floor) else None
+    )
+    deep_notch_pairs: list[str] = []
+    if np.any(active):
+        for i in range(n):
+            for j in range(n):
+                exc_ij = active[:, i, j] & (diff_db[:, i, j] > max_mag_diff_db)
+                if np.any(exc_ij) and not np.any(exc_ij & above_floor[:, i, j]):
+                    deep_notch_pairs.append(f"S{i + 1}{j + 1}")
     per_pair_max_mag_diff_db: dict[str, float] = {}
     worst_mag_diff_pair: str | None = None
     if np.any(active):
-        diff_db = np.where(active, np.abs(mag1_db - mag2_db), 0.0)
         mean_mag_diff_db = float(np.mean(diff_db[active]))
         per_freq_db = np.max(diff_db, axis=(1, 2))
         worst_db_idx = int(np.argmax(per_freq_db))
@@ -710,6 +728,11 @@ def arbitrate_solvers(
             for j in range(n):
                 per_pair_max_mag_diff_db[f"S{i + 1}{j + 1}"] = 0.0
     max_complex_abs_diff = float(np.max(np.abs(s_pri - s_sec)))
+    db_exceeded = bool(np.any(active & (diff_db > max_mag_diff_db)))
+    above_floor_exceeded = bool(np.any(above_floor & (diff_db > max_mag_diff_db)))
+    deep_notch_only_db_divergence = bool(
+        max_rel <= max_complex_rel_err and db_exceeded and not above_floor_exceeded
+    )
 
     # Step 3: Decoupled center-frequency shift (absolute Hz and symmetric percentage).
     cf_row, cf_col, cf_channel = _select_center_freq_channel(s_pri, s_sec)
@@ -723,10 +746,20 @@ def arbitrate_solvers(
     )
 
     failures: list[str] = []
-    if max_db > max_mag_diff_db:
-        failures.append(
-            f"max |ΔS| = {max_db:.2f} dB > {max_mag_diff_db:.2f} dB at {worst_db_freq/1e9:.4g} GHz"
-        )
+    if mag_floor_db is None:
+        eval_db: float | None = max_db
+        if max_db > max_mag_diff_db:
+            failures.append(
+                f"max |ΔS| = {max_db:.2f} dB > {max_mag_diff_db:.2f} dB "
+                f"at {worst_db_freq/1e9:.4g} GHz"
+            )
+    else:
+        eval_db = max_mag_diff_db_above_floor
+        if eval_db is not None and eval_db > max_mag_diff_db:
+            failures.append(
+                f"max |ΔS| (above {diag_floor_db:g} dB floor) = {eval_db:.2f} dB > "
+                f"{max_mag_diff_db:.2f} dB"
+            )
     if max_rel > max_complex_rel_err:
         failures.append(
             f"max complex rel err = {max_rel:.3f} > {max_complex_rel_err:.3f} "
@@ -750,7 +783,7 @@ def arbitrate_solvers(
         diag_code = "PORT_REFERENCE_OFFSET_OR_FLIP"
     else:
         diag_code = "ALIGNED" if not failures else "SOLVER_DIVERGENCE"
-    margin_db = max_mag_diff_db - max_db
+    margin_db = (max_mag_diff_db - eval_db) if eval_db is not None else None
     passed = len(failures) == 0
 
     hint = None
@@ -796,7 +829,11 @@ def arbitrate_solvers(
         category="arbitration",
         tier=VerdictTier.SPEC_ASSERTION,
         status=CheckStatus.PASS if passed else CheckStatus.FAIL,
-        measured=max_db if math.isfinite(max_db) else None,
+        measured=(
+            eval_db
+            if (eval_db is not None and math.isfinite(eval_db))
+            else None
+        ),
         limit=max_mag_diff_db,
         margin=margin_db,
         units="dB",
@@ -815,6 +852,11 @@ def arbitrate_solvers(
         details={
             "diagnostic_code": diag_code,
             "max_mag_diff_db": max_db,
+            "mag_floor_db": diag_floor_db,
+            "mag_floor_db_applied": mag_floor_db is not None,
+            "max_mag_diff_db_above_floor": max_mag_diff_db_above_floor,
+            "deep_notch_only_db_divergence": deep_notch_only_db_divergence,
+            "deep_notch_pairs": deep_notch_pairs,
             "mean_mag_diff_db": mean_mag_diff_db,
             "worst_mag_diff_pair": worst_mag_diff_pair,
             "per_pair_max_mag_diff_db": per_pair_max_mag_diff_db,
