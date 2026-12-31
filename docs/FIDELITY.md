@@ -1,10 +1,10 @@
 # 验证保真度、适用域与已知盲区说明书（FIDELITY, v1.9.1）
 
-借鉴开源硬件 CI 标杆项目的透明工程哲学，本文档如实披露 `rfauto-contract` 中全部 **40 条 `RF-Bounds` 规则（`30 core_rf` + `10 rf_system`；其中 6 条读取 `.sNp` 数据、34 条为解析型事前估算）+ 27 条动态 Pareto 权衡曲线 + 29 项插件指标 + 取证/哈密顿网格间无源/滤波 T-10 取证/夹具/TRL/TDR/仲裁/统计良率/SI-PI/PDN 模块**的验证等级、裁决层级、SymPy 符号证明覆盖、强制前置假设与已知盲区。核心信条：**宁可诚实返回 `OUT_OF_SCOPE`，绝不制造一起冤假错案。**
+借鉴开源硬件 CI 标杆项目的透明工程哲学，本文档如实披露 `rfauto-contract` 中全部 **41 条内置 `RF-Bounds` 规则（`31 core_rf` + `10 rf_system`；其中 6 条读取 `.sNp` 数据、35 条为解析型事前估算；41/41 启用严格未知键拦截 `ERROR/rc=3`）+ 27 条动态 Pareto 权衡曲线 + 29 项插件指标 + 取证/哈密顿网格间无源/滤波 T-10 取证/夹具/TRL/TDR/仲裁/统计良率/SI-PI/PDN 模块**的验证等级、裁决层级、SymPy 符号证明覆盖、强制前置假设与已知盲区。核心信条：**宁可诚实返回 `OUT_OF_SCOPE`，绝不制造一起冤假错案。**
 
-> **数据驱动（6 条 `.sNp`）vs 解析型事前估算（34 条）**：
+> **数据驱动（6 条 `.sNp`）vs 解析型事前估算（35 条）**：
 > - 直接读取 `.sNp` 网络数据的 6 条规则：`B3 nevanlinna_pick`、`B5 active_two_port`、`B8 foster_reactance`、`B11 mimo_tarc_ecc`、`B13 noise_circles_match`、`B14 stability_circles`。
-> - 其余 34 条为基于显式物理参数的解析型事前极限计算器（无须 `.sNp` 即可执行）。
+> - 其余 35 条为基于显式物理参数的解析型事前极限计算器（含 `B41 multiport_power_feasibility`，无须 `.sNp` 即可执行）。
 
 ---
 
@@ -17,7 +17,7 @@
 
 ---
 
-## 表 1：规则保真度矩阵（B1–B40，SymPy 40/40 已证）
+## 表 1：规则保真度矩阵（B1–B41；B1–B40 SymPy 已证 + B41 代数能量守恒单测验证）
 
 | 编号 | 规则 ID | 包归属 | 验证等级 | 裁决层级 | SymPy 证明 | 强制前置前提 | 已知盲区与局限 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -61,6 +61,7 @@
 | B38 | `bounds.thermal_mds_sensitivity` | `rf_system` | `AXIOM_VERIFIED` | `Tier 1` | SymPy 已证 | 噪声带宽、接收 NF、最小 SNR 与温度 | `kTB + NF + SNRmin` 热噪声底灵敏度下限 |
 | B39 | `bounds.evm_snr_phase_noise` | `rf_system` | `CONDITIONAL_THEOREM` | `Tier 1/2` | SymPy 已证 | 链路 SNR 与 LO RMS 相位抖动 | AWGN + 残余相位噪声联合 RMS EVM 下限 |
 | B40 | `bounds.p1db_iip3_cubic_relation` | `rf_system` | `IDEAL_BENCHMARK` | `Tier 3` | SymPy 已证 | 无记忆三次压缩非线性假设 | `IIP3 - IP1dB ≈ 9.636 dB` 理想基准（仅 `WARN`） |
+| B41 | `bounds.multiport_power_feasibility` | `core_rf` | `AXIOM_VERIFIED` | `Tier 1` | 代数能量守恒 / 单测已证 | 无源多端口器件、显式合法端口索引与有限 `tol >= 0` | 检查同输入端口下界功率和 `sum \|S_ij\|^2 <= 1 + tol`（不含内部损耗分布模型） |
 
 ---
 
@@ -73,7 +74,7 @@
 | `checks.causality` | `PROXY_HEURISTIC` | `WARN/FAIL` | 足够宽的测量带宽（含 `f=0` 安全过滤） | 一级 Triverio 5 阶 Cheby-I FDR + 降采样最差单通道 LHP VF 复核 |
 | `checks.undersampling` | `PROXY_HEURISTIC` | `WARN/FAIL` | 单调递增频点 | Nyquist + 中位时延去趋势 + 封顶 AAA 间隙与箭头矩阵极点 FWHM |
 | `checks.tdr` | `PROXY_HEURISTIC` | `WARN` | `>= 8` 个有限递增频点 | 支持非 DC 截断抗伪影重建（Blackman-Harris 窗 + C1 外推） |
-| `checks.arbitration` | `AXIOM_VERIFIED` | `FAIL` | 主/次求解器存在重叠频段 | IEEE 1597.1 FSV + `K >= 3` 共识仲裁 + ±10 ps / 180° 标定 |
+| `checks.arbitration` | `AXIOM_VERIFIED` | `FAIL` | 主/次求解器存在重叠频段 | IEEE 1597.1 FSV + `K >= 3` 共识仲裁 + ±10 ps / 180° 标定；默认严格，含深陷波诊断遥测与可选 `--mag-floor-db`（`<= 0 dB`） |
 | `checks.fixture.*` | `AXIOM_VERIFIED` | `Tier 1/2` | 源数据只读，`>= 8` 升序频点 | `fixture` CLI / `rf_audit_fixture` MCP 覆盖 `2x-thru` / `1x-reflect` / `4n` / `deembed`；12-term 含 TRL 奇点告警 |
 | `checks.si_pi_channel` | `PROXY_HEURISTIC` | `Tier 1/2` | 覆盖 Nyquist 的 `.s2p`/`.s4p`/`.subckt` | **简化解析 COM/ERL 近似**（非完整 IEEE 802.3ck/dj 认证仿真器）；带外诚实 `OUT_OF_SCOPE` |
 | `checks.pdn_signoff` | `AXIOM_VERIFIED` | `Tier 1/2` | 真实 1/2 端口无源 PDN Touchstone 文件 | 宽带目标阻抗与反谐振峰核验；非无源硬返 `exit_code == 2` |
