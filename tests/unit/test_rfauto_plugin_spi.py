@@ -177,3 +177,47 @@ def test_spi_top_level_accuracy_cert_path_supported(tmp_path: Path) -> None:
     )
     assert res["ok"] is False and res["error_bar_status"] == CERT_AMBIGUOUS
     assert res["signoff_eligible"] is False
+
+
+def test_spi_no_contract_diagnose_bounds_only_and_empty_cert_string() -> None:
+    freqs = np.linspace(1e9, 5e9, 21)
+    hook = RfAutoContractHook()
+    gate = RfAutoContractCandidateGate()
+    op = RfAutoContractOperation()
+
+    # 1) Clean no-contract diagnose (signoff_eligible=False by design) must stay ok/passed=True
+    rec_clean = _make_receipt(freqs, cert=None)
+    h_diag = hook.on_event("post_solve", {"receipt": rec_clean})
+    assert h_diag["exit_code"] == 0
+    assert h_diag["signoff_eligible"] is False
+    assert h_diag["ok"] is True and h_diag["passed"] is True and h_diag["blocked"] is False
+
+    o_diag = op.execute(receipt=rec_clean)
+    assert o_diag["exit_code"] == 0
+    assert o_diag["ok"] is True and o_diag["passed"] is True and o_diag["blocked"] is False
+
+    # 2) Passing bounds_only preflight (no nominal -> signoff_eligible=False) must stay PASS
+    yml_bounds = (
+        'schema_version: "0.1"\n'
+        'name: "bounds_preflight"\n'
+        "device:\n  passive: true\n  reciprocal: true\n  num_ports: 2\n"
+        "bounds:\n"
+        "  balun_phase_amp_balance:\n"
+        "    amp_imbalance_db: 0.2\n"
+        "    phase_imbalance_deg: 2.0\n"
+        "    target_cmrr_db: 20.0\n"
+    )
+    g_b = gate.check({"contract_yaml": yml_bounds})
+    assert g_b == {"rfauto_contract_pass": True, "rfauto_contract_forensics_clean": True}
+    o_b = op.execute(contract_yaml=yml_bounds, bounds_only=True)
+    assert o_b["exit_code"] == 0
+    assert o_b["ok"] is True and o_b["passed"] is True and o_b["blocked"] is False
+
+    # 3) Empty/whitespace accuracy_certificate string must be ignored (no PermissionError on '.')
+    rec_empty = _make_receipt(freqs, cert="")
+    h_empty = hook.on_event(
+        "post_solve", {"contract_yaml": _contract_yaml("-20 dB"), "receipt": rec_empty}
+    )
+    assert h_empty["exit_code"] == 0
+    assert h_empty["ok"] is True and h_empty["passed"] is True
+    assert h_empty["error_bar_status"] is None

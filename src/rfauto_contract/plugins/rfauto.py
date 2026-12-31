@@ -103,7 +103,9 @@ def _extract_accuracy_cert_from_mapping(
     """Extract optional zero-trust accuracy_certificate dict/path via duck typing."""
 
     def _coerce(val: Any) -> Mapping[str, Any] | str | Path | None:
-        if isinstance(val, (Mapping, str, Path)):
+        if isinstance(val, str):
+            return val if val.strip() else None
+        if isinstance(val, (Mapping, Path)):
             return val
         return None
 
@@ -180,7 +182,9 @@ def _run_contract_if_present(
     return None
 
 
-def _extract_credibility_summary(rep: ContractReport) -> dict[str, Any]:
+def _extract_credibility_summary(
+    rep: ContractReport, *, require_signoff: bool = True
+) -> dict[str, Any]:
     cred = dict(rep.metadata.get("credibility_states") or {})
     eb_eval = rep.metadata.get("error_bar_certification")
     eb_status: str | None = (
@@ -195,12 +199,13 @@ def _extract_credibility_summary(rep: ContractReport) -> dict[str, Any]:
     ev_complete = cred.get("evidence_complete")
     signoff_eligible = cred.get("signoff_eligible")
     eb_ok = (eb_status == "CERTIFIED_PASS") if eb_status is not None else True
+    signoff_ok = (signoff_eligible is not False) if require_signoff else True
     passed = bool(
         rep.exit_code == 0
         and rep.forensics_clean
         and rep.overall_status != CheckStatus.OUT_OF_SCOPE
         and ev_complete is not False
-        and signoff_eligible is not False
+        and signoff_ok
         and eb_ok
     )
     return {
@@ -242,12 +247,13 @@ class RfAutoContractHook:
             rep = _run_contract_if_present(
                 payload, nominal=net, bounds_only=False, measured_mask=mask
             )
+            has_contract = bool(payload.get("contract_yaml") or payload.get("contract_path"))
             if rep is None:
                 if net is None:
                     return {"event": ev, "ok": True, "skipped": True, "reason": "no_sparam"}
                 origin = str(payload.get("artifact_origin") or "em_simulation")
                 rep = diagnose_network(net, origin=origin, measured_mask=mask)
-            csum = _extract_credibility_summary(rep)
+            csum = _extract_credibility_summary(rep, require_signoff=has_contract)
             passed_post = bool(csum["passed"])
             return {
                 "event": ev,
@@ -348,11 +354,12 @@ class RfAutoContractCandidateGate:
             return {"rfauto_contract_applicable": True}
 
         if has_contract:
+            is_bounds_only = net is None
             rep = _run_contract_if_present(
-                candidate, nominal=net, bounds_only=(net is None), measured_mask=mask
+                candidate, nominal=net, bounds_only=is_bounds_only, measured_mask=mask
             )
             assert rep is not None
-            csum = _extract_credibility_summary(rep)
+            csum = _extract_credibility_summary(rep, require_signoff=not is_bounds_only)
             return {
                 "rfauto_contract_pass": bool(csum["passed"]),
                 "rfauto_contract_forensics_clean": bool(rep.forensics_clean),
@@ -398,12 +405,15 @@ class RfAutoContractOperation:
         rep = _run_contract_if_present(
             kwargs, nominal=net, bounds_only=bounds_only, measured_mask=mask
         )
+        has_contract = bool(kwargs.get("contract_yaml") or kwargs.get("contract_path"))
         if rep is None:
             if net is None:
                 raise ValueError("Provide 'contract_path', 'contract_yaml', or a network.")
             origin = str(kwargs.get("artifact_origin") or "em_simulation")
             rep = diagnose_network(net, origin=origin, measured_mask=mask)
-        csum = _extract_credibility_summary(rep)
+        csum = _extract_credibility_summary(
+            rep, require_signoff=(has_contract and not bounds_only)
+        )
         return {
             "ok": bool(csum["passed"]),
             "passed": bool(csum["passed"]),
