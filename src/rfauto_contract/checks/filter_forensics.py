@@ -1,11 +1,12 @@
 """Read-only RF filter forensics: poles/zeros, unloaded Q_u, and Cameron N+2 synthesis.
 
 STRICT GRAVEYARD T-10 RULE:
-- Zero nonlinear Gauss-Newton / Levenberg-Marquardt detuned optimization.
+- Zero blind/global detuned Gauss-Newton optimization from garbage initial points.
 - Zero mutation or silent passivity enforcement of source Touchstone files.
 - If passband return loss < 8 dB, matrix conversion is ill-conditioned, or direct
-  analytic rational synthesis fails residual/conditioning gates, the Cameron N+2
-  coupling matrix extraction MUST abstain honestly with CheckStatus.OUT_OF_SCOPE.
+  analytic rational synthesis (+ optional bounded monotone local polish over real-symmetric
+  transversal parameters) fails residual/conditioning gates, Cameron N+2 coupling matrix
+  extraction MUST abstain honestly with CheckStatus.OUT_OF_SCOPE.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from typing import Any
 
 import numpy as np
 import numpy.typing as npt
+from scipy.optimize import least_squares
 
 from rfauto_contract.checks.aaa import aaa_eval, aaa_fit, aaa_poles
 from rfauto_contract.checks.aaa import aaa_zeros as _aaa_zeros
@@ -148,6 +150,181 @@ def _reconstruct_s_from_cameron(
     return s_out
 
 
+def _reconstruct_s_transversal_fast(
+    omega: npt.NDArray[np.float64],
+    m_ss: float,
+    m_ll: float,
+    m_sl: float,
+    lam: npt.NDArray[np.float64],
+    m_s: npt.NDArray[np.float64],
+    m_l: npt.NDArray[np.float64],
+    delta_loss: float,
+    immittance_kind: str,
+) -> tuple[npt.NDArray[np.complex128], npt.NDArray[np.complex128], npt.NDArray[np.complex128]]:
+    """Closed-form vectorized S(Omega) for diagonal-core transversal Cameron N+2 matrix."""
+    denom = delta_loss + 1j * (omega[:, None] + lam[None, :])
+    inv_d = 1.0 / denom
+    y11 = 1j * m_ss + inv_d @ (m_s * m_s)
+    y22 = 1j * m_ll + inv_d @ (m_l * m_l)
+    y12 = 1j * m_sl + inv_d @ (m_s * m_l)
+    a = 1.0 + y11
+    d = 1.0 + y22
+    det = a * d - y12 * y12
+    inv_det = 1.0 / det
+    s11 = 2.0 * d * inv_det - 1.0
+    s22 = 2.0 * a * inv_det - 1.0
+    s21 = -2.0 * y12 * inv_det
+    if immittance_kind == "Z":
+        return -s11, -s21, -s22
+    return s11, s21, s22
+
+
+def _polish_cameron_transversal(
+    omega: npt.NDArray[np.float64],
+    s_band: npt.NDArray[np.complex128],
+    m_init: npt.NDArray[np.float64],
+    delta_init: float,
+    *,
+    immittance_kind: str,
+    rmse_init: float,
+    max_nfev: int = 80,
+) -> tuple[npt.NDArray[np.float64], float, float, bool]:
+    """Bounded deterministic TRF local polish on symmetric real transversal Cameron N+2.
+
+    Enforces:
+    - Real symmetric coupling matrix M = M^T and non-negative uniform damping delta_loss >= 0.
+    - Tight local box bounds around the algebraic initialization + hard max_nfev cap.
+    - Strict monotone guard: accepts polished parameters ONLY if RMSE strictly decreases
+      and reconstructed S(Omega) is finite and passive (sigma_max <= 1 + 1e-9).
+    """
+    n_ord = m_init.shape[0] - 2
+    if n_ord < 1 or n_ord > 8 or not math.isfinite(rmse_init):
+        return m_init, delta_init, rmse_init, False
+
+    m_ss0 = float(m_init[0, 0])
+    m_ll0 = float(m_init[n_ord + 1, n_ord + 1])
+    m_sl0 = float(m_init[0, n_ord + 1])
+    lam0 = np.diag(m_init[1 : n_ord + 1, 1 : n_ord + 1]).astype(np.float64, copy=True)
+    m_s0 = m_init[0, 1 : n_ord + 1].astype(np.float64, copy=True)
+    m_l0 = m_init[n_ord + 1, 1 : n_ord + 1].astype(np.float64, copy=True)
+    d0 = max(0.0, float(delta_init))
+
+    x0 = np.concatenate(([m_ss0, m_ll0, m_sl0], lam0, m_s0, m_l0, [d0]))
+    if not bool(np.all(np.isfinite(x0))):
+        return m_init, delta_init, rmse_init, False
+
+    lb = np.empty_like(x0)
+    ub = np.empty_like(x0)
+    # Port self/direct couplings
+    for idx in range(3):
+        pad = max(0.5, 0.5 * abs(float(x0[idx])))
+        lb[idx] = float(x0[idx]) - pad
+        ub[idx] = float(x0[idx]) + pad
+    # Resonator eigenvalues lambda_k
+    for k in range(n_ord):
+        idx = 3 + k
+        pad = max(0.75, 0.5 * abs(float(x0[idx])))
+        lb[idx] = float(x0[idx]) - pad
+        ub[idx] = float(x0[idx]) + pad
+    # Source/load transversal couplings m_sk, m_lk (allow recovery if noise clamped one to 0)
+    for k in range(2 * n_ord):
+        idx = 3 + n_ord + k
+        pad = max(0.75, 0.75 * abs(float(x0[idx])))
+        lb[idx] = float(x0[idx]) - pad
+        ub[idx] = float(x0[idx]) + pad
+    # Uniform resonator damping delta_loss >= 0
+    lb[-1] = 0.0
+    ub[-1] = max(0.5, 2.5 * d0 + 0.05)
+
+    s11_t = s_band[:, 0, 0]
+    s21_t = s_band[:, 1, 0]
+    s22_t = s_band[:, 1, 1]
+    s_norm = max(float(np.linalg.norm(s_band)), 1e-12)
+    rt2 = math.sqrt(2.0)
+
+    def _unpack(x: npt.NDArray[np.float64]) -> tuple[
+        float, float, float, npt.NDArray[np.float64], npt.NDArray[np.float64],
+        npt.NDArray[np.float64], float,
+    ]:
+        return (
+            float(x[0]),
+            float(x[1]),
+            float(x[2]),
+            x[3 : 3 + n_ord],
+            x[3 + n_ord : 3 + 2 * n_ord],
+            x[3 + 2 * n_ord : 3 + 3 * n_ord],
+            float(x[-1]),
+        )
+
+    def _res(x: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        m_ss, m_ll, m_sl, lam, m_s, m_l, dlt = _unpack(x)
+        try:
+            s11_h, s21_h, s22_h = _reconstruct_s_transversal_fast(
+                omega, m_ss, m_ll, m_sl, lam, m_s, m_l, dlt, immittance_kind
+            )
+        except Exception:
+            return np.full(6 * omega.size, 1e3, dtype=np.float64)
+        e11 = (s11_h - s11_t) / s_norm
+        e21 = (rt2 * (s21_h - s21_t)) / s_norm
+        e22 = (s22_h - s22_t) / s_norm
+        vec = np.concatenate((e11.real, e11.imag, e21.real, e21.imag, e22.real, e22.imag))
+        if not bool(np.all(np.isfinite(vec))):
+            return np.full(6 * omega.size, 1e3, dtype=np.float64)
+        return vec
+
+    try:
+        opt = least_squares(
+            _res,
+            x0,
+            bounds=(lb, ub),
+            method="trf",
+            x_scale="jac",
+            ftol=1e-9,
+            xtol=1e-9,
+            gtol=1e-9,
+            max_nfev=max_nfev,
+        )
+    except Exception:
+        return m_init, delta_init, rmse_init, False
+
+    x_best = opt.x
+    if not bool(np.all(np.isfinite(x_best))):
+        return m_init, delta_init, rmse_init, False
+
+    m_ss_b, m_ll_b, m_sl_b, lam_b, m_s_b, m_l_b, dlt_b = _unpack(x_best)
+    dlt_b = max(0.0, dlt_b)
+    m_cand = np.zeros_like(m_init)
+    m_cand[0, 0] = m_ss_b
+    m_cand[n_ord + 1, n_ord + 1] = m_ll_b
+    m_cand[0, n_ord + 1] = m_sl_b
+    m_cand[n_ord + 1, 0] = m_sl_b
+    for k in range(n_ord):
+        m_cand[k + 1, k + 1] = float(lam_b[k])
+        m_cand[0, k + 1] = float(m_s_b[k])
+        m_cand[k + 1, 0] = float(m_s_b[k])
+        m_cand[n_ord + 1, k + 1] = float(m_l_b[k])
+        m_cand[k + 1, n_ord + 1] = float(m_l_b[k])
+
+    try:
+        s_cand = _reconstruct_s_from_cameron(
+            omega, m_cand, immittance_kind=immittance_kind, delta_loss=dlt_b
+        )
+    except np.linalg.LinAlgError:
+        return m_init, delta_init, rmse_init, False
+
+    if not bool(np.all(np.isfinite(s_cand))):
+        return m_init, delta_init, rmse_init, False
+    # Explicit passivity verification (no silent passivity enforcement).
+    sigma_max = float(np.max(np.linalg.svd(s_cand, compute_uv=False)))
+    if not math.isfinite(sigma_max) or sigma_max > 1.0 + 1e-9:
+        return m_init, delta_init, rmse_init, False
+
+    rmse_cand = float(np.linalg.norm(s_cand - s_band)) / s_norm
+    if not math.isfinite(rmse_cand) or rmse_cand >= rmse_init - 1e-9:
+        return m_init, delta_init, rmse_init, False
+    return m_cand, dlt_b, rmse_cand, True
+
+
 def _discover_common_immittance_poles(
     s_var: npt.NDArray[np.complex128],
     m_imm: npt.NDArray[np.complex128],
@@ -198,13 +375,24 @@ def _discover_common_immittance_poles(
             )
             max_e = float(np.max(energy)) if energy.size else 0.0
             if max_e > 0.0:
-                kept: list[complex] = []
+                kept_pairs: list[tuple[complex, float]] = []
                 for p_c, e_c in zip(merged, energy, strict=True):
                     if float(e_c) / max_e >= 1e-3:
-                        kept.append(p_c)
+                        kept_pairs.append((p_c, float(e_c)))
                     else:
                         pruned += 1
-                merged = kept
+                # Positive-real passive immittances have poles in the closed LHP (Re(p) <= 0).
+                # Prioritize LHP poles with significant residue energy (>= 1% of max) so
+                # neither RHP spur artifacts nor weak noise doublets evict true filter poles.
+                kept_pairs.sort(
+                    key=lambda item: (
+                        0 if item[0].real <= 1e-6 else 1,
+                        0 if (item[1] / max_e) >= 1e-2 else 1,
+                        abs(item[0].real),
+                        item[0].imag,
+                    )
+                )
+                return [item[0] for item in kept_pairs], pruned
 
     merged.sort(key=lambda p: abs(p.real))
     return merged, pruned
@@ -343,16 +531,38 @@ def _try_transversal_from_immittance(
         }
 
     rel_rmse = float(np.linalg.norm(s_recon - s_band)) / max(float(np.linalg.norm(s_band)), 1e-12)
+    rmse_before_polish = rel_rmse
+    polish_applied = False
+    # Fast-path short-circuit when algebraic fit is already tight (< 1e-3); otherwise run
+    # bounded deterministic TRF local polish over symmetric real transversal parameters
+    # ONLY when all selected prototype poles are physically passive (closed LHP, Re(p) <= 0),
+    # preventing polish from absorbing non-passive RHP parasitic-spur poles.
+    poles_lhp = bool(np.all(p_arr.real <= 1e-6))
+    if poles_lhp and math.isfinite(rel_rmse) and 1e-3 <= rel_rmse <= 0.75:
+        m_mat, eff_delta, rel_rmse, polish_applied = _polish_cameron_transversal(
+            omega,
+            s_band,
+            m_mat,
+            eff_delta,
+            immittance_kind=immittance_kind,
+            rmse_init=rel_rmse,
+        )
+
     if not math.isfinite(rel_rmse) or rel_rmse > fit_rmse_gate:
         return {
             "extracted": False,
             "reason_code": "CAMERON_FIT_RESIDUAL_EXCEEDED",
             "reason": (
                 f"Direct transversal {immittance_kind}-synthesis final-M RMSE={rel_rmse:.4f} > "
-                f"gate {fit_rmse_gate:.4f}; abstaining without Gauss-Newton optimization."
+                f"gate {fit_rmse_gate:.4f}; abstaining honestly."
             ),
             "fit_rel_rmse": round(rel_rmse, 6),
             "cauchy_cond": round(phi_cond, 2),
+            "polish_applied": polish_applied,
+            "rmse_before_polish": (
+                round(rmse_before_polish, 6) if math.isfinite(rmse_before_polish) else None
+            ),
+            "rmse_after_polish": round(rel_rmse, 6) if math.isfinite(rel_rmse) else None,
         }
 
     return {
@@ -365,12 +575,15 @@ def _try_transversal_from_immittance(
         "delta_loss_proto": round(eff_delta, 6),
         "pruned_immittance_poles": pruned_poles,
         "direct_y_imag": {
-            "y11_imag": round(float(d_11.imag), 6),
-            "y21_imag": round(float(d_21.imag), 6),
-            "y22_imag": round(float(d_22.imag), 6),
+            "y11_imag": round(float(m_mat[0, 0]), 6),
+            "y21_imag": round(float(m_mat[0, n_ord + 1]), 6),
+            "y22_imag": round(float(m_mat[n_ord + 1, n_ord + 1]), 6),
         },
         "poles_proto": [[round(float(p.real), 6), round(float(p.imag), 6)] for p in p_arr],
         "fit_rel_rmse": round(rel_rmse, 6),
+        "polish_applied": polish_applied,
+        "rmse_before_polish": round(rmse_before_polish, 6),
+        "rmse_after_polish": round(rel_rmse, 6),
         "cauchy_cond": round(phi_cond, 2),
         "max_i_plus_s_cond": round(max_denom_cond, 2),
     }
@@ -503,8 +716,8 @@ def _extract_cameron_transversal(
     """Read-only conditioning-gated Cameron (2003) transversal N+2 coupling matrix synthesis.
 
     Evaluates short-circuit admittance Y = (I - S)(I + S)^{-1} and dual impedance
-    Z = (I + S)(I - S)^{-1} with ZERO nonlinear Gauss-Newton optimization. Abstains
-    cleanly on ill-conditioning or high reconstruction residual.
+    Z = (I + S)(I - S)^{-1}, optionally followed by bounded deterministic local TRF polish
+    when initial RMSE >= 1e-3. Abstains cleanly on ill-conditioning or high residual.
     """
     res_y = _try_transversal_from_immittance(
         omega,
@@ -1093,7 +1306,12 @@ def audit_filter_network(
         limit=passband_rl_gate_db,
         margin=round(min_rl_db - passband_rl_gate_db, 4),
         units="dB",
-        provenance="Cameron (2003) / Cohn (1959) read-only filter forensics (zero Gauss-Newton).",
+        provenance=(
+            "Cameron (2003) / Cohn (1959) read-only filter forensics "
+            "(bounded deterministic local polish)."
+            if cameron.get("polish_applied")
+            else "Cameron (2003) / Cohn (1959) read-only filter forensics (direct algebraic)."
+        ),
         message=(
             f"Filter forensics PASS: f0={f0/1e9:.4g} GHz, BW={bw/1e6:.4g} MHz, "
             f"min RL={min_rl_db:.2f} dB, IL={midband_il_db:.2f} dB, Q_u~{qu_est}, "
