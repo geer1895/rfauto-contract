@@ -600,11 +600,17 @@ class CohnFilterLossRule:
         try:
             if isinstance(raw_order, bool):
                 raise ValueError(f"order={raw_order!r} must be a positive integer (not bool).")
+            if isinstance(raw_qu, bool):
+                raise ValueError(
+                    f"estimated_qu={raw_qu!r} must be a finite positive number (not bool)."
+                )
             order_f = float(raw_order)  # type: ignore[arg-type]
             if not math.isfinite(order_f) or order_f != int(order_f) or int(order_f) < 1:
                 raise ValueError(f"order={raw_order!r} must be a positive integer >= 1.")
             order = int(order_f)
             qu = float(raw_qu)  # type: ignore[arg-type]
+            if not math.isfinite(qu):
+                raise ValueError(f"estimated_qu={raw_qu!r} must be finite.")
             f_low = parse_frequency_hz(raw_f_low)  # type: ignore[arg-type]
             f_high = parse_frequency_hz(raw_f_high)  # type: ignore[arg-type]
         except (TypeError, ValueError) as exc:

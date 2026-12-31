@@ -507,6 +507,12 @@ RULE_FORMS: dict[str, list[dict[str, Any]]] = {
             "zh": "目标 IIP3 (dBm)",
             "en": "Target IIP3 (dBm)",
         },
+        {
+            "key": "target_sfdr_db",
+            "type": "number",
+            "zh": "目标 SFDR (dB)",
+            "en": "Target SFDR (dB)",
+        },
     ],
     "link_budget_shannon": [
         {"key": "freq", "type": "text", "zh": "载波频率", "en": "Carrier Freq"},

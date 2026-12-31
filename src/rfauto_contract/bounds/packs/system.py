@@ -314,17 +314,46 @@ class Iip3SfdrCascadeRule:
                 n_floor = 10.0 * math.log10(_K_BOLTZMANN * t_eff * bw_hz * 1e3)
             sfdr = compute_sfdr_db(iip3_tot, n_floor)
             tgt = parse_db(config["target_sfdr_db"])
-            margin = sfdr - tgt
+            sfdr_margin = sfdr - tgt
             details["noise_floor_dbm"] = n_floor
             details["achievable_sfdr_db"] = sfdr
+            if config.get("target_iip3_dbm") is not None:
+                tgt_iip3 = parse_power_dbm(config["target_iip3_dbm"])
+                iip3_margin = iip3_tot - tgt_iip3
+                details["target_iip3_dbm"] = tgt_iip3
+                details["iip3_margin_db"] = iip3_margin
+                details["target_sfdr_db"] = tgt
+                details["sfdr_margin_db"] = sfdr_margin
+                both_pass = sfdr_margin >= 0.0 and iip3_margin >= 0.0
+                if iip3_margin < sfdr_margin:
+                    meas, lim, margin, units = iip3_tot, tgt_iip3, iip3_margin, "dBm"
+                else:
+                    meas, lim, margin, units = sfdr, tgt, sfdr_margin, "dB"
+                return CheckResult(
+                    rule_id=self.rule_id,
+                    category="bound",
+                    tier=VerdictTier.HARD_VIOLATION,
+                    status=CheckStatus.PASS if both_pass else CheckStatus.FAIL,
+                    measured=meas,
+                    limit=lim,
+                    margin=margin,
+                    units=units,
+                    assumptions_checked=assumptions,
+                    provenance=self.provenance,
+                    message=(
+                        f"Cascaded IIP3={iip3_tot:.2f} dBm (target {tgt_iip3:.2f} dBm), "
+                        f"SFDR={sfdr:.2f} dB (target {tgt:.2f} dB, N={n_floor:.2f} dBm)."
+                    ),
+                    details=details,
+                )
             return CheckResult(
                 rule_id=self.rule_id,
                 category="bound",
                 tier=VerdictTier.HARD_VIOLATION,
-                status=CheckStatus.PASS if margin >= 0.0 else CheckStatus.FAIL,
+                status=CheckStatus.PASS if sfdr_margin >= 0.0 else CheckStatus.FAIL,
                 measured=sfdr,
                 limit=tgt,
-                margin=margin,
+                margin=sfdr_margin,
                 units="dB",
                 assumptions_checked=assumptions,
                 provenance=self.provenance,
@@ -338,8 +367,10 @@ class Iip3SfdrCascadeRule:
         tgt_iip3 = parse_power_dbm(config["target_iip3_dbm"])
         margin = iip3_tot - tgt_iip3
         if n_floor_explicit is not None:
+            details["achievable_sfdr_db"] = compute_sfdr_db(iip3_tot, n_floor_explicit)
             details["note"] = (
-                "noise_floor_dbm is only evaluated when target_sfdr_db is provided."
+                "noise_floor_dbm is only evaluated against pass/fail when "
+                "target_sfdr_db is provided."
             )
         return CheckResult(
             rule_id=self.rule_id,

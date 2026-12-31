@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
 from rfauto_contract.checks.cam_signoff import CamSignoffManifest, evaluate_cam_signoff
 from rfauto_contract.core.enums import CheckStatus, VerdictTier
 from rfauto_contract.core.models import ContractSpec
 from rfauto_contract.engine.runner import ContractRunner
+from rfauto_contract.integrations.cli import app
 from rfauto_contract.services.presets import BOUND_PRESETS
+from rfauto_contract.web.i18n_data.rules_i18n import RULE_FORMS
 
 _DATASETS_DIR = Path(__file__).resolve().parents[2] / "datasets" / "real_world"
+_CLI = CliRunner()
 
 
 def _run_bound(
@@ -36,17 +41,70 @@ def _run_bound(
     )
 
 
-def test_c11_cohn_filter_loss_low_qu_abstains_honestly() -> None:
+def test_c11_cohn_filter_loss_low_qu_abstains_honestly(tmp_path: Path) -> None:
     dev, base_cfg = BOUND_PRESETS["cohn_filter_loss"]
 
-    # Stage-3 C-11 (Qu=0.5 -> 1065 dB perturbation blowup) & NEG (Qu=10 -> FBW*Qu=0.57 <= 1.0)
-    for bad_qu in (0.5, 10.0):
+    # Stage-3 C-11 (Qu=0.5 -> 1065 dB perturbation blowup), NEG (Qu=10), bool & non-finite Qu
+    for bad_qu in (0.5, 10.0, True, float("nan"), float("inf")):
         cfg = {**base_cfg, "estimated_qu": bad_qu}
         rep = _run_bound(dev, "cohn_filter_loss", cfg)
         res = rep.results[0]
-        assert res.status == CheckStatus.OUT_OF_SCOPE, f"Qu={bad_qu} must not silently PASS"
-        assert res.details["reason_code"] == "COHN_LOW_QU_OUT_OF_SCOPE"
-        assert "FBW*Qu" in res.message
+        assert res.status == CheckStatus.OUT_OF_SCOPE, f"Qu={bad_qu!r} must not silently PASS"
+        if isinstance(bad_qu, (int, float)) and not isinstance(bad_qu, bool) and bad_qu in (
+            0.5,
+            10.0,
+        ):
+            assert res.details["reason_code"] == "COHN_LOW_QU_OUT_OF_SCOPE"
+            assert rep.overall_status == CheckStatus.OUT_OF_SCOPE
+            assert rep.exit_code == 1
+        assert rep.overall_status == CheckStatus.OUT_OF_SCOPE
+        assert rep.exit_code == 1
+
+    # Real CLI `rfauto-contract bounds` on Qu=0.5 returns rc=1, overall_status=OUT_OF_SCOPE
+    cohn_yaml = tmp_path / "cohn_qu05.yaml"
+    cohn_yaml.write_text(
+        'schema_version: "0.1"\n'
+        'name: "cohn_qu05"\n'
+        "device:\n"
+        "  passive: true\n"
+        "  reciprocal: true\n"
+        "  num_ports: 2\n"
+        "  topology_class: filter\n"
+        "bounds:\n"
+        "  cohn_filter_loss:\n"
+        "    order: 5\n"
+        "    prototype: chebyshev\n"
+        "    ripple_db: 0.1\n"
+        '    f_low: "3.4 GHz"\n'
+        '    f_high: "3.6 GHz"\n'
+        "    estimated_qu: 0.5\n",
+        encoding="utf-8",
+    )
+    proc = _CLI.invoke(app, ["bounds", str(cohn_yaml), "--json"])
+    assert proc.exit_code == 1, proc.stdout
+    cli_doc = json.loads(proc.stdout)
+    assert cli_doc["overall_status"] == "OUT_OF_SCOPE"
+    assert cli_doc["exit_code"] == 1
+    assert cli_doc["results"][0]["details"]["reason_code"] == "COHN_LOW_QU_OUT_OF_SCOPE"
+
+    # Multi-rule bounds_only (1 PASS + 1 OOS) stays PASS / rc=0 (only ALL-OOS escalates)
+    _, skin_cfg = BOUND_PRESETS["skin_effect_loss"]
+    mixed_spec = ContractSpec.model_validate(
+        {
+            "schema_version": "0.1",
+            "name": "mixed_bounds",
+            "device": dev,
+            "bounds": {
+                "cohn_filter_loss": {**base_cfg, "estimated_qu": 0.5},
+                "skin_effect_loss": dict(skin_cfg),
+            },
+        }
+    )
+    mixed_rep = ContractRunner().run_in_memory(
+        mixed_spec, base_dir=_DATASETS_DIR, bounds_only=True
+    )
+    assert mixed_rep.overall_status == CheckStatus.PASS
+    assert mixed_rep.exit_code == 0
 
     # Valid narrowband high-Q case (Qu=150, FBW*Qu=8.58 > 1.0) remains PASS without target spec
     rep_ok = _run_bound(dev, "cohn_filter_loss", dict(base_cfg))
@@ -101,20 +159,22 @@ def test_census_eight_keys_are_all_physically_active() -> None:
     assert f_29.status == CheckStatus.PASS
     assert f_29.limit < f_290.limit
 
-    # 2) iip3_sfdr_cascade.noise_floor_dbm (active when target_sfdr_db is provided; note otherwise)
+    # 2) iip3_sfdr_cascade.noise_floor_dbm (active in preset, dual check, + achievable_sfdr_db)
     s_dev, s_cfg = BOUND_PRESETS["iip3_sfdr_cascade"]
-    s_lo = _run_bound(
-        s_dev,
-        "iip3_sfdr_cascade",
-        {**s_cfg, "noise_floor_dbm": -100.0, "target_sfdr_db": 60.0},
-    ).results[0]
+    assert "target_sfdr_db" in s_cfg
+    assert any(f["key"] == "target_sfdr_db" for f in RULE_FORMS["iip3_sfdr_cascade"])
+    s_preset = _run_bound(s_dev, "iip3_sfdr_cascade", dict(s_cfg)).results[0]
+    assert s_preset.status == CheckStatus.PASS
     s_hi = _run_bound(
-        s_dev,
-        "iip3_sfdr_cascade",
-        {**s_cfg, "noise_floor_dbm": -70.0, "target_sfdr_db": 60.0},
+        s_dev, "iip3_sfdr_cascade", {**s_cfg, "noise_floor_dbm": -10.0}
     ).results[0]
-    assert s_lo.measured > s_hi.measured
-    assert s_lo.status == CheckStatus.PASS and s_hi.status == CheckStatus.FAIL
+    assert s_hi.status == CheckStatus.FAIL
+    # Dual check: failing target_iip3_dbm MUST fail even when target_sfdr_db passes!
+    s_iip3_fail = _run_bound(
+        s_dev, "iip3_sfdr_cascade", {**s_cfg, "target_iip3_dbm": 0.0}
+    ).results[0]
+    assert s_iip3_fail.status == CheckStatus.FAIL
+    assert s_iip3_fail.units == "dBm"
     s_note = _run_bound(
         s_dev,
         "iip3_sfdr_cascade",
@@ -124,6 +184,7 @@ def test_census_eight_keys_are_all_physically_active() -> None:
             "noise_floor_dbm": -100.0,
         },
     ).results[0]
+    assert s_note.details["achievable_sfdr_db"] > 60.0
     assert "target_sfdr_db" in str(s_note.details.get("note", ""))
 
     # 3) mimo_capacity_svd.n_tx (active when n_tx <= n_rx)

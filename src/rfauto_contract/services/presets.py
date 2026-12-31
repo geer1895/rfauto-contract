@@ -239,6 +239,7 @@ BOUND_PRESETS: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
             ],
             "noise_floor_dbm": -100.0,
             "target_iip3_dbm": -6.0,
+            "target_sfdr_db": 60.0,
         },
     ),
     "radar_range_equation": (

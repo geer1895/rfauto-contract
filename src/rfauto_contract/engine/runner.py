@@ -240,6 +240,11 @@ def _summarize_report(
         and (r.details.get("unknown_keys") or r.details.get("unknown_rule_key"))
         for r in results
     )
+    all_bounds_oos = (
+        bounds_only
+        and bool(results)
+        and all(r.status == CheckStatus.OUT_OF_SCOPE for r in results)
+    )
     if has_config_error:
         overall = CheckStatus.ERROR
         exit_code = 3
@@ -249,7 +254,7 @@ def _summarize_report(
     elif has_fail:
         overall = CheckStatus.FAIL
         exit_code = 1
-    elif incomplete_evidence:
+    elif incomplete_evidence or all_bounds_oos:
         # Unified with diagnose_network: incomplete required evidence -> OUT_OF_SCOPE, exit 1.
         overall = CheckStatus.OUT_OF_SCOPE
         exit_code = 1
