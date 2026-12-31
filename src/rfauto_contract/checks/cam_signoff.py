@@ -314,7 +314,12 @@ class StackupDfmSpec(BaseModel):
 
 
 class LvsExpectationSpec(BaseModel):
-    """Expected net connectivity and RF port assignments for bare-board LVS."""
+    """Expected net connectivity and RF port assignments for bare-board LVS.
+
+    Note: ``expected_nets`` must enumerate ALL connected named nets present in the
+    IPC-D-356A file (including ground and power nets such as ``GND``); unlisted
+    connected nets are flagged as ``extra_nets`` (HARD_VIOLATION).
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -763,6 +768,18 @@ def _check_ipc356_lvs(
         "extra_nets": extra_nets,
     }
     if total_faults > 0:
+        hint = (
+            "Resolve all shorts, opens, and swapped RF port nets before releasing "
+            "Gerbers/ODB++ to board fabrication."
+        )
+        if extra_nets:
+            hint += (
+                " Unlisted connected nets found in IPC-D-356A ("
+                + ", ".join(extra_nets[:5])
+                + ("" if len(extra_nets) <= 5 else ", ...")
+                + "): expected_nets must enumerate all connected named nets "
+                "(including ground/power nets such as GND)."
+            )
         return CheckResult(
             rule_id="checks.cam.ipc356_lvs",
             category="cam",
@@ -778,10 +795,7 @@ def _check_ipc356_lvs(
                 f"swapped_rf_ports={len(swapped_ports)}, conflicts={len(conflicts)}, "
                 f"extra_pins={len(extra_pins)}, extra_nets={len(extra_nets)}."
             ),
-            remediation_hint=(
-                "Resolve all shorts, opens, and swapped RF port nets before releasing "
-                "Gerbers/ODB++ to board fabrication."
-            ),
+            remediation_hint=hint,
             details=details,
         )
     return CheckResult(

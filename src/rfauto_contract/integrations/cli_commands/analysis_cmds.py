@@ -1358,7 +1358,13 @@ def cam_signoff_cmd(
     ] = None,
     ipc356: Annotated[
         Path | None,
-        typer.Option("--ipc356", help="Optional IPC-D-356A (.d356) bare-board netlist."),
+        typer.Option(
+            "--ipc356",
+            help=(
+                "Optional IPC-D-356A (.d356) bare-board netlist "
+                "(lvs.expected_nets must list all connected nets, incl. GND/power)."
+            ),
+        ),
     ] = None,
     cad_snp: Annotated[
         Path | None,

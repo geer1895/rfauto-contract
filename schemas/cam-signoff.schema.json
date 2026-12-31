@@ -109,7 +109,7 @@
     },
     "LvsExpectationSpec": {
       "additionalProperties": false,
-      "description": "Expected net connectivity and RF port assignments for bare-board LVS.",
+      "description": "Expected net connectivity and RF port assignments for bare-board LVS.\n\nNote: ``expected_nets`` must enumerate ALL connected named nets present in the\nIPC-D-356A file (including ground and power nets such as ``GND``); unlisted\nconnected nets are flagged as ``extra_nets`` (HARD_VIOLATION).",
       "properties": {
         "expected_nets": {
           "additionalProperties": {

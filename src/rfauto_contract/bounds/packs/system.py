@@ -337,6 +337,10 @@ class Iip3SfdrCascadeRule:
 
         tgt_iip3 = parse_power_dbm(config["target_iip3_dbm"])
         margin = iip3_tot - tgt_iip3
+        if n_floor_explicit is not None:
+            details["note"] = (
+                "noise_floor_dbm is only evaluated when target_sfdr_db is provided."
+            )
         return CheckResult(
             rule_id=self.rule_id,
             category="bound",

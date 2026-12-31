@@ -621,8 +621,17 @@ class CohnFilterLossRule:
                 assumptions,
                 f"Fractional bandwidth FBW={fbw:.3f} > 0.15 exceeds Cohn narrowband scope.",
             )
+        if fbw * qu <= 1.0:
+            return (
+                False,
+                assumptions,
+                (
+                    f"Low resonator Q (FBW*Qu={fbw * qu:.4g} <= 1.0; Qu={qu:g}, FBW={fbw:.4f}) "
+                    "exceeds Cohn (1959) first-order high-Q dissipation approximation scope."
+                ),
+            )
         assumptions.append(f"narrowband FBW = {fbw:.4f} <= 0.15")
-        assumptions.append(f"uniform resonator Qu = {qu:g}")
+        assumptions.append(f"uniform resonator Qu = {qu:g} (FBW*Qu = {fbw * qu:.3g} > 1.0)")
         return True, assumptions, ""
 
     def evaluate(
@@ -630,6 +639,11 @@ class CohnFilterLossRule:
     ) -> CheckResult:
         ok, assumptions, reason = self.check_preconditions(spec, config, base_dir)
         if not ok:
+            det = (
+                {"reason_code": "COHN_LOW_QU_OUT_OF_SCOPE"}
+                if "FBW*Qu=" in reason
+                else {}
+            )
             return CheckResult(
                 rule_id=self.rule_id,
                 category="bound",
@@ -638,6 +652,7 @@ class CohnFilterLossRule:
                 assumptions_checked=assumptions,
                 provenance=self.provenance,
                 message=f"Abstained: {reason}",
+                details=det,
             )
 
         order = int(config["order"])
