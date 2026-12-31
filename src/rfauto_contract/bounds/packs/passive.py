@@ -512,10 +512,17 @@ class CoaxTe11CutoffRule:
 _DB_PER_NEPER = 10.0 / math.log(10.0)  # 4.342944819032518
 
 
+_MAX_PROTOTYPE_ORDER = 64
+
+
 def prototype_g_sum(order: int, *, prototype: str = "butterworth", ripple_db: float = 0.1) -> float:
     """Return sum_{i=1..N} g_i for standard normalized Butterworth or Chebyshev prototypes."""
     if order < 1:
         raise ValueError(f"Filter order must be >= 1, got {order}")
+    if order > _MAX_PROTOTYPE_ORDER:
+        raise ValueError(
+            f"Filter order must be <= {_MAX_PROTOTYPE_ORDER}, got {order}"
+        )
     proto = prototype.strip().lower()
     if proto == "butterworth":
         return float(
@@ -618,6 +625,13 @@ class CohnFilterLossRule:
 
         if order < 1 or qu <= 0.0 or f_low <= 0.0 or f_high <= f_low:
             return False, assumptions, "Filter order, Qu, and band must be strictly positive."
+        if order > _MAX_PROTOTYPE_ORDER:
+            return (
+                False,
+                assumptions,
+                f"Filter order={order} exceeds maximum supported prototype order "
+                f"({_MAX_PROTOTYPE_ORDER}).",
+            )
 
         f0 = math.sqrt(f_low * f_high)
         fbw = (f_high - f_low) / f0

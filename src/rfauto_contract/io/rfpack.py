@@ -78,6 +78,10 @@ def _validate_rel_member_path(raw: str) -> str:
     return "/".join(parts)
 
 
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"Non-finite JSON constant {token!r} is forbidden in RFPack bundle.")
+
+
 def _coerce_json_payload(value: Mapping[str, Any] | str | Path, key: str) -> dict[str, Any]:
     """Accept an in-memory JSON mapping or a path to a JSON file."""
     if isinstance(value, Mapping):
@@ -86,7 +90,7 @@ def _coerce_json_payload(value: Mapping[str, Any] | str | Path, key: str) -> dic
         src = Path(value)
         if not src.is_file():
             raise FileNotFoundError(f"Payload file for {key!r} not found: {src}")
-        parsed = json.loads(read_text_auto(src))
+        parsed = json.loads(read_text_auto(src), parse_constant=_reject_json_constant)
         if not isinstance(parsed, dict):
             raise ValueError(f"Payload for {key!r} must be a JSON object.")
         data = parsed
@@ -203,7 +207,10 @@ def load_rfpack(zip_path: str | Path) -> dict[str, Any]:
 
         if "manifest.json" not in safe_names:
             raise ValueError("RFPack bundle missing required 'manifest.json'.")
-        manifest = json.loads(decode_text_bytes(zf.read("manifest.json")))
+        manifest = json.loads(
+            decode_text_bytes(zf.read("manifest.json")),
+            parse_constant=_reject_json_constant,
+        )
         if not isinstance(manifest, dict):
             raise ValueError("RFPack 'manifest.json' must be a JSON object.")
         if manifest.get("bundle_type") != RFPACK_BUNDLE_TYPE:
@@ -265,7 +272,10 @@ def load_rfpack(zip_path: str | Path) -> dict[str, Any]:
                         )
                     verified_sha_keys.add(sha_key)
             if member.lower().endswith(".json"):
-                payloads[str(key)] = json.loads(decode_text_bytes(raw_bytes))
+                payloads[str(key)] = json.loads(
+                    decode_text_bytes(raw_bytes),
+                    parse_constant=_reject_json_constant,
+                )
             else:
                 payloads[str(key)] = {
                     "member": member,
