@@ -61,6 +61,13 @@ def check(
         Path | None,
         typer.Option("--cert", help="Optional solver accuracy_certificate.json."),
     ] = None,
+    accuracy_cert: Annotated[
+        Path | None,
+        typer.Option(
+            "--accuracy-cert",
+            help="Optional zero-trust accuracy_certificate.json with error_bars.",
+        ),
+    ] = None,
     export_mask: Annotated[
         Path | None,
         typer.Option("--export-mask", help="Optional output path for contract_mask.json."),
@@ -106,6 +113,11 @@ def check(
     cert_doc = (
         _load_json_dict(cert, "Certificate", as_json=err_as_json) if cert is not None else None
     )
+    eb_cert_doc = (
+        _load_json_dict(accuracy_cert, "Accuracy certificate", as_json=err_as_json)
+        if accuracy_cert is not None
+        else None
+    )
 
     svg_plot: str | None = None
     smith_svg: str | None = None
@@ -126,12 +138,24 @@ def check(
         except TouchstoneLoadError:
             nom_net = None
 
-    report = ContractRunner().run_loaded(
-        loaded, bounds_only=False, artifact_overrides=artifact_overrides
-    )
+    try:
+        report = ContractRunner().run_loaded(
+            loaded,
+            bounds_only=False,
+            artifact_overrides=artifact_overrides,
+            accuracy_cert=eb_cert_doc,
+        )
+    except ValueError as exc:
+        _fail_cli(
+            f"Invalid accuracy certificate: {exc}",
+            code=3,
+            error_code="INVALID_ERROR_BAR_CERT",
+            as_json=err_as_json,
+            exc=exc,
+        )
     if ts_sha is not None:
         report.metadata["touchstone_sha256"] = ts_sha
-    if cert_doc is not None:
+    if cert_doc is not None and eb_cert_doc is None:
         report.metadata["accuracy_certificate"] = cert_doc
 
     mask_path: Path | None = None
@@ -182,8 +206,23 @@ def check(
         spec=loaded.spec,
         touchstone_sha256=ts_sha,
         touchstone_name=ts_name,
-        accuracy_certificate=cert_doc,
+        accuracy_certificate=eb_cert_doc if eb_cert_doc is not None else cert_doc,
     )
+    eb_eval = report.metadata.get("error_bar_certification")
+    if (
+        isinstance(eb_eval, dict)
+        and out_dir is not None
+        and any(f.strip().lower() in ("md", "markdown") for f in fmt.split(","))
+    ):
+        from rfauto_contract.checks.error_bar_cert import format_error_bar_markdown
+
+        md_path = out_dir / "report.md"
+        if md_path.is_file():
+            existing_md = md_path.read_text(encoding="utf-8")
+            md_path.write_text(
+                existing_md.rstrip() + "\n\n" + format_error_bar_markdown(eb_eval) + "\n",
+                encoding="utf-8",
+            )
     if report.exit_code != 0:
         raise typer.Exit(code=report.exit_code)
 

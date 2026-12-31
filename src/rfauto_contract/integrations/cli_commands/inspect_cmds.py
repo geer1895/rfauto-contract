@@ -910,6 +910,21 @@ def rfpack_inspect(
     }
     if embedded_cr_status is not None:
         summary["embedded_contract_report_status"] = embedded_cr_status
+    emb_cert = payloads.get("accuracy_certificate")
+    if isinstance(emb_cert, dict) and "error_bars" in emb_cert:
+        from rfauto_contract.checks.error_bar_cert import parse_error_bars_cert
+
+        try:
+            eb_parsed = parse_error_bars_cert(emb_cert)
+        except ValueError as exc:
+            _fail_cli(
+                f"Invalid embedded error_bars certificate: {exc}",
+                code=3,
+                error_code="INVALID_ERROR_BAR_CERT",
+                as_json=as_json,
+                exc=exc,
+            )
+        summary["error_bars"] = eb_parsed
 
     if as_json:
         typer.echo(json.dumps(summary, indent=2, ensure_ascii=False, allow_nan=False))

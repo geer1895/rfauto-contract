@@ -623,6 +623,7 @@ class ContractRunner:
         bounds_only: bool = False,
         contract_sha256: str | None = None,
         measured_mask: np.ndarray | None = None,
+        accuracy_cert: Mapping[str, Any] | str | Path | None = None,
     ) -> ContractReport:
         """Run contract verification on already-loaded NetworkData objects."""
         anchor = (base_dir if base_dir is not None else Path.cwd()).resolve()
@@ -865,6 +866,43 @@ class ContractRunner:
             report.metadata["minimal_relaxations"] = compute_report_muc_relaxations(
                 report.results
             )
+        if accuracy_cert is not None:
+            from rfauto_contract.checks.error_bar_cert import (
+                CERT_FAIL,
+                CERT_PASS,
+                evaluate_error_bar_certification,
+                load_error_bars_cert_doc,
+            )
+
+            eb_doc = load_error_bars_cert_doc(accuracy_cert)
+            eb_eval = evaluate_error_bar_certification(spec, nominal, report, eb_doc)
+            report.metadata["accuracy_certificate"] = eb_doc
+            report.metadata["error_bar_certification"] = eb_eval
+            cred = dict(report.metadata.get("credibility_states") or {})
+            eb_status = str(eb_eval["overall_status"])
+            cred["error_bar_status"] = eb_status
+            if eb_status != CERT_PASS:
+                cred["signoff_eligible"] = False
+                reasons = list(cred.get("blocking_reasons") or [])
+                tag = f"error_bar:{eb_status.lower()}"
+                if tag not in reasons:
+                    reasons.append(tag)
+                cred["blocking_reasons"] = reasons
+                new_ec = max(int(report.exit_code), 1)
+                new_overall = report.overall_status
+                if eb_status == CERT_FAIL and new_ec < 2:
+                    new_overall = CheckStatus.FAIL
+                elif new_overall == CheckStatus.PASS:
+                    new_overall = CheckStatus.OUT_OF_SCOPE
+                report = report.model_copy(
+                    update={
+                        "overall_status": new_overall,
+                        "exit_code": new_ec,
+                        "metadata": {**report.metadata, "credibility_states": cred},
+                    }
+                )
+            else:
+                report.metadata["credibility_states"] = cred
         return report
 
     def run_loaded(
@@ -873,6 +911,7 @@ class ContractRunner:
         *,
         bounds_only: bool = False,
         artifact_overrides: Mapping[str, str | Path | list[str | Path]] | None = None,
+        accuracy_cert: Mapping[str, Any] | str | Path | None = None,
     ) -> ContractReport:
         """Load referenced artifacts relative to loaded.base_dir and execute all checks."""
         sha = (
@@ -950,6 +989,7 @@ class ContractRunner:
             corners=corner_nets or None,
             bounds_only=False,
             contract_sha256=sha,
+            accuracy_cert=accuracy_cert,
         )
         if load_errors:
             return _summarize_report(
@@ -995,6 +1035,12 @@ class ContractRunner:
         finally:
             tmp_ts.unlink(missing_ok=True)
 
+        emb_cert_raw = payloads.get("accuracy_certificate")
+        auto_eb_cert: dict[str, Any] | None = (
+            emb_cert_raw
+            if isinstance(emb_cert_raw, dict) and "error_bars" in emb_cert_raw
+            else None
+        )
         if contract is None:
             report = diagnose_network(
                 nominal,
@@ -1008,6 +1054,7 @@ class ContractRunner:
                 base_dir=base_dir or src.parent,
                 nominal=nominal,
                 measured_mask=measured_mask,
+                accuracy_cert=auto_eb_cert,
             )
         else:
             loaded_contract = load_contract(contract)
@@ -1022,6 +1069,7 @@ class ContractRunner:
                 nominal=nominal,
                 contract_sha256=sha,
                 measured_mask=measured_mask,
+                accuracy_cert=auto_eb_cert,
             )
 
         report.metadata["rfpack_verified"] = True

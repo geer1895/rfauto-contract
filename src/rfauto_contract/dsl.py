@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal
 
@@ -252,6 +253,7 @@ class Contract:
         corners: list[NetworkData | Path | str | Any] | None = None,
         bounds_only: bool = False,
         base_dir: Path | None = None,
+        accuracy_cert: Mapping[str, Any] | str | Path | None = None,
     ) -> ContractReport:
         """Execute full verification against NetworkData, skrf.Network, or Touchstone paths."""
         spec = self.build()
@@ -270,4 +272,5 @@ class Contract:
             corners=corner_nets,
             bounds_only=bounds_only,
             measured_mask=nom_mask,
+            accuracy_cert=accuracy_cert,
         )
