@@ -430,3 +430,43 @@ def test_analysis_cli_json_envelope_fields() -> None:
     assert sp_doc["exit_code"] == sp_proc.exit_code
     assert sp_doc["classification"] in ("PASS", "WARN", "FAIL", "OUT_OF_SCOPE", "HARD_VIOLATION")
     assert "reason_code" in sp_doc
+
+
+def test_round2_foreign_cwd_presets_and_strict_int_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 1) All 41 BOUND_PRESETS must resolve bundled samples from any arbitrary CWD / base_dir.
+    monkeypatch.chdir(tmp_path)
+    registry = create_default_bound_registry(load_entry_points=False)
+    for short_key, (dev_kw, cfg) in BOUND_PRESETS.items():
+        spec = _make_spec(dev_kw, {short_key: dict(cfg)})
+        res = registry.evaluate_all(spec, tmp_path)[0]
+        if short_key == "lossless_reciprocal_3port":
+            assert res.status == CheckStatus.FAIL
+            assert res.tier == VerdictTier.HARD_VIOLATION
+        elif short_key == "stability_circles":
+            assert res.status == CheckStatus.FAIL
+        else:
+            assert res.status == CheckStatus.PASS, f"{short_key} @ foreign CWD: {res.message}"
+
+    # 2) cohn_filter_loss.order rejects float truncation (3.9) and bool (True).
+    cohn_dev, cohn_cfg = BOUND_PRESETS["cohn_filter_loss"]
+    for bad_order in (3.9, True):
+        bad_cfg = dict(cohn_cfg)
+        bad_cfg["order"] = bad_order
+        res_cohn = registry.evaluate_all(
+            _make_spec(cohn_dev, {"cohn_filter_loss": bad_cfg}), tmp_path
+        )[0]
+        assert res_cohn.status in (CheckStatus.ERROR, CheckStatus.OUT_OF_SCOPE)
+        assert "order=" in res_cohn.message
+
+    # 3) thermal_noise_adc_enob.n_bits rejects fractional (12.7) and bool (True).
+    adc_dev, adc_cfg = BOUND_PRESETS["thermal_noise_adc_enob"]
+    for bad_bits in (12.7, True):
+        bad_cfg = dict(adc_cfg)
+        bad_cfg["n_bits"] = bad_bits
+        res_adc = registry.evaluate_all(
+            _make_spec(adc_dev, {"thermal_noise_adc_enob": bad_cfg}), tmp_path
+        )[0]
+        assert res_adc.status in (CheckStatus.ERROR, CheckStatus.OUT_OF_SCOPE)
+        assert "n_bits=" in res_adc.message

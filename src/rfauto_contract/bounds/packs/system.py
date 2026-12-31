@@ -74,7 +74,13 @@ class AdcEnobJitterRule:
             )
 
         try:
-            n_bits = _parse_finite_float(config["n_bits"], "n_bits", positive=True)
+            raw_nbits = config["n_bits"]
+            if isinstance(raw_nbits, bool):
+                raise ValueError(f"n_bits={raw_nbits!r} must be a positive integer (not bool).")
+            n_bits_f = _parse_finite_float(raw_nbits, "n_bits", positive=True)
+            if n_bits_f != int(n_bits_f) or int(n_bits_f) < 1:
+                raise ValueError(f"n_bits={raw_nbits!r} must be a positive integer >= 1.")
+            n_bits = int(n_bits_f)
             f_in = parse_frequency_hz(config["f_in"])
             jitter_s = parse_time_s(config["jitter"])
             target_enob = _parse_finite_float(config["target_enob"], "target_enob")

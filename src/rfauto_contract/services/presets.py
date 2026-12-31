@@ -2,7 +2,16 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
+
+_REAL_WORLD_DIR = Path(__file__).resolve().parents[3] / "datasets" / "real_world"
+
+
+def _preset_dataset_path(filename: str) -> str:
+    """Resolve a bundled real_world sample dynamically (zero hardcoded machine path)."""
+    candidate = _REAL_WORLD_DIR / filename
+    return str(candidate.resolve()) if candidate.is_file() else filename
 
 SYSTEM_KEYS: frozenset[str] = frozenset(
     {
@@ -41,7 +50,7 @@ BOUND_PRESETS: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
         {"passive": True, "reciprocal": True, "num_ports": 1},
         {
             "passive_lti_matching": True,
-            "load_sparam": "data_ro_1.s1p",
+            "load_sparam": _preset_dataset_path("data_ro_1.s1p"),
             "f_low": "550 GHz",
             "f_high": "700 GHz",
             "target_s11_db": -10.0,
@@ -69,7 +78,7 @@ BOUND_PRESETS: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
         },
         {
             "single_stage_device": True,
-            "transistor_sparam": "BFU520_05V0_010mA_NF_SP.s2p",
+            "transistor_sparam": _preset_dataset_path("BFU520_05V0_010mA_NF_SP.s2p"),
             "target_gain_db": 14.0,
         },
     ),
@@ -97,7 +106,7 @@ BOUND_PRESETS: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
     ),
     "foster_reactance": (
         {"passive": True, "reciprocal": True, "num_ports": 1},
-        {"lossless": True, "load_sparam": "data_delay_short.s1p"},
+        {"lossless": True, "load_sparam": _preset_dataset_path("data_delay_short.s1p")},
     ),
     "rozanov_absorber": (
         {"passive": True, "reciprocal": True, "num_ports": 1},
@@ -147,7 +156,7 @@ BOUND_PRESETS: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
             "linear_small_signal": True,
         },
         {
-            "load_sparam": "BFU520_05V0_010mA_NF_SP.s2p",
+            "load_sparam": _preset_dataset_path("BFU520_05V0_010mA_NF_SP.s2p"),
             "require_unconditional": True,
         },
     ),
