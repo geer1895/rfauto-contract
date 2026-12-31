@@ -875,7 +875,9 @@ class ContractRunner:
             )
 
             eb_doc = load_error_bars_cert_doc(accuracy_cert)
-            eb_eval = evaluate_error_bar_certification(spec, nominal, report, eb_doc)
+            eb_eval = evaluate_error_bar_certification(
+                spec, nominal, report, eb_doc, measured_mask=measured_mask
+            )
             report.metadata["accuracy_certificate"] = eb_doc
             report.metadata["error_bar_certification"] = eb_eval
             cred = dict(report.metadata.get("credibility_states") or {})
@@ -1003,11 +1005,15 @@ class ContractRunner:
         *,
         bounds_only: bool = False,
         artifact_overrides: Mapping[str, str | Path | list[str | Path]] | None = None,
+        accuracy_cert: Mapping[str, Any] | str | Path | None = None,
     ) -> ContractReport:
         """Load a YAML contract file and execute full or bounds-only verification."""
         loaded = load_contract(contract_path)
         return self.run_loaded(
-            loaded, bounds_only=bounds_only, artifact_overrides=artifact_overrides
+            loaded,
+            bounds_only=bounds_only,
+            artifact_overrides=artifact_overrides,
+            accuracy_cert=accuracy_cert,
         )
 
     def run_rfpack(

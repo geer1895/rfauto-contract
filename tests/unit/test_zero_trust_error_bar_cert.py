@@ -17,6 +17,7 @@ from rfauto_contract.checks.error_bar_cert import (
     CERT_PASS,
     CERT_UNESTIMATED,
     ERROR_BAR_SCHEMA_VERSION,
+    load_error_bars_cert_doc,
     parse_error_bars_cert,
 )
 from rfauto_contract.core.enums import CheckStatus
@@ -272,3 +273,164 @@ def test_w2_c1_cli_accuracy_cert_and_rfpack_autodetect(tmp_path: Path) -> None:
     rep_rfp = ContractRunner().run_rfpack(bundle, contract=c_spec.build())
     assert rep_rfp.exit_code == 1
     assert rep_rfp.metadata["error_bar_certification"]["overall_status"] == CERT_AMBIGUOUS
+
+
+def test_w2_c1_r2_partial_measured_mask_blocks_renorm_and_unmeasured_pair() -> None:
+    freqs = np.linspace(1e9, 5e9, 21)
+    partial_mask = np.array([[True, False], [True, True]], dtype=bool)
+    cert_ok = _make_cert(freqs, 0.005)
+
+    # [P0-1] 75-ohm network with partial measured_mask: varying unmeasured S12 must NOT
+    # affect certification or leak into renormalized S11.
+    def _make_75(s12_val: float) -> NetworkData:
+        s = np.zeros((freqs.size, 2, 2), dtype=np.complex128)
+        s[:, 0, 0] = s[:, 1, 1] = 0.02
+        s[:, 1, 0] = 0.90
+        s[:, 0, 1] = s12_val
+        return NetworkData(
+            freq_hz=freqs, s=s, z0=np.array([75.0, 75.0], dtype=np.complex128)
+        )
+
+    c_s11 = (
+        Contract("partial_mask_75")
+        .passive(2)
+        .expect_s_db("s11", 1, 1, ("2 GHz", "4 GHz"), "<=", "-10 dB")
+    )
+    runner = ContractRunner()
+    rep_0 = runner.run_in_memory(
+        c_s11.build(),
+        nominal=_make_75(0.0),
+        measured_mask=partial_mask,
+        accuracy_cert=cert_ok,
+    )
+    rep_99 = runner.run_in_memory(
+        c_s11.build(),
+        nominal=_make_75(0.99),
+        measured_mask=partial_mask,
+        accuracy_cert=cert_ok,
+    )
+    for rep in (rep_0, rep_99):
+        assert rep.exit_code == 1
+        assert rep.metadata["credibility_states"]["signoff_eligible"] is False
+        eb = rep.metadata["error_bar_certification"]
+        assert eb["overall_status"] == CERT_UNESTIMATED
+        assert eb["signoff_eligible_under_error_bar"] is False
+        assert eb["rules"][0]["reason"] == "partial_measured_mask_renorm_blocked"
+    assert (
+        rep_0.metadata["error_bar_certification"]["rules"][0]
+        == rep_99.metadata["error_bar_certification"]["rules"][0]
+    )
+
+    # 50-ohm network with partial measured_mask checking unmeasured S12 -> unmeasured_port_pair
+    net50 = _make_line(freqs, s11_mag=0.02, s21_mag=0.90)
+    c_s12 = (
+        Contract("partial_mask_50_s12")
+        .passive(2)
+        .expect_s_db("s12", 1, 2, ("2 GHz", "4 GHz"), ">=", "-3 dB")
+    )
+    rep_s12 = runner.run_in_memory(
+        c_s12.build(),
+        nominal=net50,
+        measured_mask=partial_mask,
+        accuracy_cert=cert_ok,
+    )
+    assert rep_s12.exit_code == 1
+    assert rep_s12.metadata["credibility_states"]["signoff_eligible"] is False
+    eb_s12 = rep_s12.metadata["error_bar_certification"]
+    assert eb_s12["overall_status"] == CERT_UNESTIMATED
+    assert eb_s12["rules"][0]["reason"] == "unmeasured_port_pair"
+
+
+def test_w2_c1_r2_partial_error_bar_and_empty_spec_no_nominal_blocked() -> None:
+    freqs = np.linspace(1e9, 5e9, 21)
+    net = _make_line(freqs, s11_mag=0.02, s21_mag=0.90)
+    contract = (
+        Contract("partial_eb_test")
+        .passive(2)
+        .expect_s_db("rl", 1, 1, ("2 GHz", "4 GHz"), "<=", "-15 dB")
+    )
+
+    # [P0-2] partial_error_bar=True with unestimated_discretization=False & non-null bars
+    rep_partial = contract.verify(
+        net, accuracy_cert=_make_cert(freqs, 0.005, unestimated=False, partial=True)
+    )
+    assert rep_partial.exit_code == 1
+    assert rep_partial.metadata["credibility_states"]["signoff_eligible"] is False
+    eb_partial = rep_partial.metadata["error_bar_certification"]
+    assert eb_partial["overall_status"] == CERT_UNESTIMATED
+    assert eb_partial["signoff_eligible_under_error_bar"] is False
+    assert eb_partial["rules"][0]["reason"] == "partial_error_bar"
+
+    # [P1-4] Empty spec.specs=[] with nominal=None, bounds_only=True, valid cert -> UNESTIMATED
+    c_empty = Contract("empty_bounds_only").passive(2).build()
+    rep_empty = ContractRunner().run_in_memory(
+        c_empty,
+        nominal=None,
+        bounds_only=True,
+        accuracy_cert=_make_cert(freqs, 0.005),
+    )
+    assert rep_empty.exit_code == 1
+    assert rep_empty.metadata["credibility_states"]["signoff_eligible"] is False
+    eb_empty = rep_empty.metadata["error_bar_certification"]
+    assert eb_empty["overall_status"] == CERT_UNESTIMATED
+    assert eb_empty["signoff_eligible_under_error_bar"] is False
+
+
+def test_w2_c1_r2_component_floor_nested_nonfinite_and_run_file(tmp_path: Path) -> None:
+    freqs = np.linspace(1e9, 5e9, 21)
+
+    # [P1-3] s_param_error_bar_abs smaller than discrete_amr_delta_s -> ValueError / CLI rc=3
+    forged = _make_cert(freqs, 0.0001)
+    forged["error_bars"]["discrete_amr_delta_s"] = 0.25
+    with pytest.raises(ValueError, match="smaller than declared component bound"):
+        parse_error_bars_cert(forged)
+
+    forged_res = _make_cert(freqs, 1e-6)
+    forged_res["error_bars"]["discrete_amr_delta_s"] = 0.0
+    forged_res["error_bars"]["solver_residual_bound"] = 0.01
+    with pytest.raises(ValueError, match="smaller than declared component bound"):
+        parse_error_bars_cert(forged_res)
+
+    # [P1-5] Nested NaN/Inf in diag dicts rejected in memory and in JSON file
+    for field, key, bad_val in [
+        ("port_mode_diag", "mode1_cutoff_ghz", float("nan")),
+        ("febi_quadrature_diag", "quadrature_err", float("inf")),
+        ("validity_domain", "f_max_hz", float("-inf")),
+    ]:
+        doc = _make_cert(freqs, 0.01)
+        if doc["error_bars"][field] is None:
+            doc["error_bars"][field] = {}
+        doc["error_bars"][field][key] = bad_val
+        with pytest.raises(ValueError, match="non-finite"):
+            parse_error_bars_cert(doc)
+
+    bad_json = tmp_path / "bad_nan.json"
+    bad_json.write_text('{"error_bars": {"extra": NaN}}', encoding="utf-8")
+    with pytest.raises(ValueError, match="Non-finite JSON constant"):
+        load_error_bars_cert_doc(bad_json)
+
+    # [P1-5] ContractRunner.run_file(..., accuracy_cert=...) forwards to run_loaded
+    net = _make_line(freqs, s11_mag=0.03, s21_mag=0.90)
+    write_touchstone_file(net, tmp_path / "line.s2p")
+    c_path = tmp_path / "contract_rf.yaml"
+    (
+        Contract("run_file_cert")
+        .passive(2)
+        .artifacts(nominal="line.s2p")
+        .expect_s_db("rl", 1, 1, ("2 GHz", "4 GHz"), "<=", "-28 dB")
+    ).save(c_path)
+    cert_amb = tmp_path / "cert_amb_rf.json"
+    cert_amb.write_text(json.dumps(_make_cert(freqs, 0.02)), encoding="utf-8")
+    rep_rf = ContractRunner().run_file(c_path, accuracy_cert=cert_amb)
+    assert rep_rf.exit_code == 1
+    assert rep_rf.metadata["error_bar_certification"]["overall_status"] == CERT_AMBIGUOUS
+
+    # CLI rc=3 on forged component bound
+    forged_path = tmp_path / "forged.json"
+    forged_path.write_text(json.dumps(forged), encoding="utf-8")
+    p_forged = _RUNNER.invoke(
+        app, ["check", str(c_path), "--accuracy-cert", str(forged_path), "--format", "json"]
+    )
+    assert p_forged.exit_code == 3
+    err_doc = json.loads(p_forged.stdout)
+    assert err_doc["ok"] is False and err_doc["error_code"] == "INVALID_ERROR_BAR_CERT"

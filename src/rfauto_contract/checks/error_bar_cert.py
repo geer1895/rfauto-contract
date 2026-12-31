@@ -41,10 +41,25 @@ def _require_opt_nonneg(val: Any, name: str) -> float | None:
     return float(val)
 
 
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"Non-finite JSON constant {token!r} is not allowed in accuracy certificate.")
+
+
+def _assert_json_finite(obj: Any, path: str) -> None:
+    if isinstance(obj, float) and not math.isfinite(obj):
+        raise ValueError(f"{path} contains non-finite float {obj!r}.")
+    if isinstance(obj, Mapping):
+        for k, v in obj.items():
+            _assert_json_finite(v, f"{path}.{k}")
+    elif isinstance(obj, (list, tuple)):
+        for idx, v in enumerate(obj):
+            _assert_json_finite(v, f"{path}[{idx}]")
+
+
 def load_error_bars_cert_doc(source: Mapping[str, Any] | str | Path) -> dict[str, Any]:
     """Load an accuracy certificate dict from memory or a JSON file path."""
     if isinstance(source, (str, Path)):
-        raw = json.loads(read_text_auto(Path(source)))
+        raw = json.loads(read_text_auto(Path(source)), parse_constant=_reject_json_constant)
         if not isinstance(raw, dict):
             raise ValueError(f"Expected JSON object in accuracy certificate: {source}")
         return raw
@@ -111,18 +126,26 @@ def parse_error_bars_cert(cert_doc: Mapping[str, Any]) -> dict[str, Any]:
                 f"freqs_hz length ({len(freqs)})."
             )
         bars = []
+        comp_floor = max(discrete_amr or 0.0, solver_res or 0.0, mor_bound or 0.0)
         for idx, bv in enumerate(raw_bars):
             if not _is_finite_non_bool(bv) or float(bv) < 0.0:
                 raise ValueError(
                     f"s_param_error_bar_abs[{idx}] must be finite >= 0, got {bv!r}."
                 )
-            bars.append(float(bv))
+            b_num = float(bv)
+            if b_num < comp_floor - 1e-12:
+                raise ValueError(
+                    f"s_param_error_bar_abs[{idx}]={b_num!r} is smaller than declared "
+                    f"component bound {comp_floor!r}."
+                )
+            bars.append(b_num)
 
     pm_raw = eb.get("port_mode_diag")
     pm_diag: dict[str, Any] | None = None
     if pm_raw is not None:
         if not isinstance(pm_raw, Mapping):
             raise ValueError("port_mode_diag must be null or a JSON object.")
+        _assert_json_finite(pm_raw, "port_mode_diag")
         pm_diag = dict(pm_raw)
         n_modes = pm_diag.get("waveport_n_modes", 1)
         if n_modes != "auto" and (
@@ -138,14 +161,17 @@ def parse_error_bars_cert(cert_doc: Mapping[str, Any]) -> dict[str, Any]:
             )
 
     febi_raw = eb.get("febi_quadrature_diag")
-    if febi_raw is not None and not isinstance(febi_raw, Mapping):
-        raise ValueError("febi_quadrature_diag must be null or a JSON object.")
+    if febi_raw is not None:
+        if not isinstance(febi_raw, Mapping):
+            raise ValueError("febi_quadrature_diag must be null or a JSON object.")
+        _assert_json_finite(febi_raw, "febi_quadrature_diag")
 
     vd_raw = eb.get("validity_domain")
     vd: dict[str, Any] | None = None
     if vd_raw is not None:
         if not isinstance(vd_raw, Mapping):
             raise ValueError("validity_domain must be null or a JSON object.")
+        _assert_json_finite(vd_raw, "validity_domain")
         vd = dict(vd_raw)
         if "z0_ref_ohm" in vd and vd["z0_ref_ohm"] is not None:
             z0v = vd["z0_ref_ohm"]
@@ -201,6 +227,7 @@ def evaluate_error_bar_certification(
     cert_doc: Mapping[str, Any],
     *,
     z_ref_ohm: float = 50.0,
+    measured_mask: np.ndarray | None = None,
 ) -> dict[str, Any]:
     """Certify contract spec rules under exact nonlinear ``|S(f)| +/- delta_s_bar(f)`` bounds."""
     eb = parse_error_bars_cert(cert_doc)
@@ -215,16 +242,30 @@ def evaluate_error_bar_certification(
         and pm_diag.get("higher_order_mode_above_cutoff") is True
         and pm_diag.get("waveport_n_modes") == 1
     )
-    unestimated_global = bool(eb["unestimated_discretization"] or cert_bars is None)
+    is_partial_eb = bool(eb["partial_error_bar"])
+    unestimated_global = bool(
+        eb["unestimated_discretization"] or is_partial_eb or cert_bars is None
+    )
+
+    m_arr: np.ndarray | None = None
+    is_partial_mask = False
+    if measured_mask is not None and nominal is not None:
+        cand_m = np.asarray(measured_mask, dtype=bool)
+        if cand_m.ndim == 2 and cand_m.shape == (nominal.n_ports, nominal.n_ports):
+            m_arr = cand_m
+            is_partial_mask = not bool(np.all(cand_m))
 
     eff_net: NetworkData | None = None
     renorm_error: str | None = None
     if nominal is not None:
         if nominal.is_finite and needs_renormalization(nominal.z0_matrix(), z_ref_ohm):
-            try:
-                eff_net = renormalize_network(nominal, z_ref=z_ref_ohm)
-            except (ValueError, np.linalg.LinAlgError) as exc:
-                renorm_error = str(exc)
+            if is_partial_mask:
+                renorm_error = "partial_measured_mask_renorm_blocked"
+            else:
+                try:
+                    eff_net = renormalize_network(nominal, z_ref=z_ref_ohm)
+                except (ValueError, np.linalg.LinAlgError) as exc:
+                    renorm_error = str(exc)
         else:
             eff_net = nominal
 
@@ -268,7 +309,11 @@ def evaluate_error_bar_certification(
             continue
         if unestimated_global or cert_bars is None:
             entry["status"] = CERT_UNESTIMATED
-            entry["reason"] = "unestimated_discretization"
+            entry["reason"] = (
+                "partial_error_bar"
+                if (is_partial_eb and not eb["unestimated_discretization"])
+                else "unestimated_discretization"
+            )
             rule_certs.append(entry)
             continue
         if eff_net is None:
@@ -299,6 +344,11 @@ def evaluate_error_bar_certification(
         ):
             entry["status"] = CERT_UNESTIMATED
             entry["reason"] = "port_out_of_range"
+            rule_certs.append(entry)
+            continue
+        if m_arr is not None and not bool(m_arr[rule.port_out - 1, rule.port_in - 1]):
+            entry["status"] = CERT_UNESTIMATED
+            entry["reason"] = "unmeasured_port_pair"
             rule_certs.append(entry)
             continue
 
@@ -381,7 +431,9 @@ def evaluate_error_bar_certification(
         overall = CERT_UNESTIMATED
     elif any(s == CERT_AMBIGUOUS for s in statuses):
         overall = CERT_AMBIGUOUS
-    elif not rule_certs and (higher_order_blocked or unestimated_global):
+    elif not rule_certs and (
+        nominal is None or eff_net is None or higher_order_blocked or unestimated_global
+    ):
         overall = CERT_UNESTIMATED
     else:
         overall = CERT_PASS
