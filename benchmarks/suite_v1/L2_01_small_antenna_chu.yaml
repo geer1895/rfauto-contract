@@ -8,12 +8,12 @@ benchmark:
 device: {passive: true, reciprocal: true, num_ports: 1, topology_class: antenna}
 bounds:
   chu_harrington:
-    freq: "2.45 GHz"
+    f0: "2.45 GHz"
     radius: "12 mm"
     ground_plane_mode: free_space_isolated
     min_radiation_efficiency: 0.85
-    target_vswr: 2.0
-    target_fbw_pct: 4.0
+    target_s11_db: -9.5
+    target_fbw: 0.04
     matching_stages: none
 specs:
   - {id: rl, metric: s_db, port_out: 1, port_in: 1, band: ["2.40 GHz", "2.50 GHz"], op: "<=", limit: "-9.5 dB"}

@@ -1,6 +1,6 @@
-# RF-Bounds Rules & Preconditions (`v1.9.1`, B1–B40)
+# RF-Bounds Rules & Preconditions (`v1.9.1`, B1–B41)
 
-All **40** built-in rules (`30 core_rf` + `10 rf_system`, with `27` live Pareto curves) enforce **Assumptions-as-Code**: missing preconditions always return `OUT_OF_SCOPE` rather than guessing and causing a false positive.
+All **41** built-in rules (`31 core_rf` + `10 rf_system`, with `27` live Pareto curves; strict `41/41` unknown-key rejection returning `ERROR/rc=3`) enforce **Assumptions-as-Code**: missing preconditions always return `OUT_OF_SCOPE` rather than guessing and causing a false positive.
 
 | ID | Rule ID | Domain | YAML Aliases | Tier | Summary & Critical Preconditions |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -44,3 +44,4 @@ All **40** built-in rules (`30 core_rf` + `10 rf_system`, with `27` live Pareto 
 | B38 | `bounds.thermal_mds_sensitivity` | `rf_system` | `mds`, `rx_sensitivity` | Tier 1 | Exact thermal `kTB + NF + SNRmin` receiver sensitivity lower bound. |
 | B39 | `bounds.evm_snr_phase_noise` | `rf_system` | `evm_floor`, `evm_snr` | Tier 1/2 | Unavoidable RMS EVM lower bound from link SNR and LO integrated RMS phase jitter. |
 | B40 | `bounds.p1db_iip3_cubic_relation` | `rf_system` | `cubic_ip3`, `p1db_iip3` | Tier 3 | Memoryless cubic consistency benchmark (`IIP3 - IP1dB ≈ 9.636 dB`, `WARN` only). |
+| B41 | `bounds.multiport_power_feasibility` | `core_rf` | `multiport_power`, `power_feasibility` | Tier 1 | Passive multi-port column power-conservation pre-flight (`sum |S_ij|^2 <= 1 + tol`) with strict port-range and finite `tol >= 0` checks. |

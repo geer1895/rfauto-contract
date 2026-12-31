@@ -9,19 +9,19 @@ Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Tou
 | Health check `.sNp`/`.ts`/`.cti`/`.mdf` | `rfauto-contract diagnose <file> --origin vna_measurement --eps-eff 3.48 --stability [--z-ref 50] [--diff-pairs 1,2;3,4] --strict --json` |
 | Generate starter YAML / pre-flight bounds / full check | `rfauto-contract inspect <file.sNp> --init -o rf_reports/contract.yaml` / `bounds <file.yaml> --json` / `check <file.yaml> --format cli,json,markdown --out-dir rf_reports/` |
 | Stability / TDR / Fixture / Filter forensics | `rfauto-contract stability <file.sNp> --json` / `tdr <file.sNp> --eps-eff 3.48 --json` / `fixture <file> --mode 2x-thru --json` / `filter-audit <filter.s2p> --json` |
-| Compare two solver exports (port-delay arbitration) | `rfauto-contract diff <base.sNp> <cand.sNp> [--arbitrate] [--symmetric] [--fail-on-disagreement] --markdown` |
+| Compare two solver exports (port-delay arbitration) | `rfauto-contract diff <base.sNp> <cand.sNp> [--arbitrate [--mag-floor-db -25.0]] [--symmetric] [--fail-on-disagreement] --markdown` |
 | Batch audit / stateless verify / `.rfpack.zip` inspect | `rfauto-contract batch-diagnose <dir> --workers 4 --out rf_reports/batch.json` / `batch-verify <files...> --eps-eff 3.48 --stability --json` / `rfpack-inspect bundle.rfpack.zip --json` |
 | Fault injector / referee self-test / local Web UI | `rfauto-contract inject-fault <in.sNp> --fault intergrid_non_passive --out rf_reports/fault.s2p --manifest rf_reports/manifest.json --json` / `self-test` / `web --host 127.0.0.1 --port 8765` |
-| Domain tools (full flags in `SKILL.md` / `llms.txt`) | `feasibility`, `budget`, `si-pi`, `pdn`, `cam-signoff`, `spurious`, `array-scan`, `ndf-stability`, `large-signal`, `vna-12term`, `trl-kit`, `rules --json` (`40` bounds, `29` metrics), `plugins --json`, `schema --kind contract\|budget\|cam` |
+| Domain tools (full flags in `SKILL.md` / `llms.txt`) | `feasibility`, `budget`, `si-pi`, `pdn`, `cam-signoff`, `spurious`, `array-scan`, `ndf-stability`, `large-signal`, `vna-12term`, `trl-kit`, `rules --json` (`41` bounds, `29` metrics), `plugins --json`, `schema --kind contract\|budget\|cam` |
 
 ## Exit Code Contract
 
 | Exit | Meaning | Agent Action |
 | :--- | :--- | :--- |
-| `0` | `PASS` (or `OUT_OF_SCOPE` / Tier-3 `WARN`) | Inspect per-rule `status` — `OUT_OF_SCOPE` means missing precondition, not proven pass. |
-| `1` | `FAIL` (spec mask, yield, Tier-2 bound) | Read `root_causes`, `worst_freq_hz`, signed `margin`, and `remediation_hint`. |
-| `2` | `HARD_VIOLATION` (Tier-1 axiom) or lock mismatch | Stop optimizing; axiom violated or tamper-lock changed. |
-| `3` | Schema / I/O / parse error | Fix YAML syntax, explicit units, unknown keys (`extra="forbid"`), or path. |
+| `0` | `PASS` (or auto-detected active-expected `WARN`) | Inspect per-rule `status` — never confuse `WARN` with full passive compliance. |
+| `1` | `FAIL` (spec mask, yield, passive/Tier-2 fail) or incomplete-evidence `OUT_OF_SCOPE` | Read `root_causes`, `worst_freq_hz`, signed `margin`, and `remediation_hint` (`OUT_OF_SCOPE` = missing evidence, not proven pass). |
+| `2` | `HARD_VIOLATION` (corrupt data, Tier-1 axiom) or lock mismatch | Stop optimizing; axiom violated, data corrupt, or tamper-lock changed. |
+| `3` | Schema / unknown bound key / I/O / parse error | Fix YAML syntax, explicit units, unknown keys (`41/41` strict allowlist), or path. |
 
 ## Minimal Python API & Optional MCP
 

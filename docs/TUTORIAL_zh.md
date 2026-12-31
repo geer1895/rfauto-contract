@@ -65,10 +65,10 @@ rfauto-contract check rf_reports/ring_slot.yaml --format cli,json,markdown --out
 ```
 
 统一退出码含义：
-- `0`：通过（含 `WARN` 提醒与诚实的 `OUT_OF_SCOPE` 暂不适用弃权）
-- `1`：规格掩模或工艺角良率未达标
-- `2`：Tier 1 硬物理公理违例（如违背能量守恒或无耗互易三端口定理）
-- `3`：YAML Schema 语法错误或文件解析失败
+- `0`：通过（含自动识别的有源器件预期 `WARN`）
+- `1`：规格掩模、工艺角良率、无源/Tier-2 检查未达标，或证据不全 `OUT_OF_SCOPE` 弃权
+- `2`：数据损坏或 Tier 1 硬物理公理违例（如违背能量守恒或无耗互易三端口定理）
+- `3`：YAML Schema 语法错误、未知物理极限字段（`41/41` 严格白名单）或文件解析失败
 
 > **切勿将报告输出目录命名为 `contract/`**，以免误触 `rm -rf contract` 清理脚本。请使用默认目录 `rf_reports/` 与 `.rfauto_contract_cache/`。
 
@@ -82,7 +82,7 @@ rfauto-contract check rf_reports/ring_slot.yaml --format cli,json,markdown --out
 rfauto-contract bounds benchmarks/suite_v1/L1_01_rc_matching.yaml
 ```
 
-*（默认返回 `OUT_OF_SCOPE`，因为契约未显式声明 `passive_lti_matching: true`，体现了“前置假设未满足即诚实弃权”的守卫机制。）*
+*（示例已使用规范字段 `matching_network_lossless: true`、`load_type: parallel_rc` 与 `target_s11_db: -10.0`；若删除 `matching_network_lossless`，规则会返回 `OUT_OF_SCOPE`，体现“前置假设未满足即诚实弃权”的守卫机制。）*
 
 也可以使用 Python 链式 API：
 
@@ -97,7 +97,7 @@ report = (
 print(report.overall_status.value, report.exit_code)
 ```
 
-查看全部 **40 条经过 SymPy 校验的物理极限规则**（`30 core_rf` + `10 rf_system`）与 29 项指标：
+查看全部 **41 条内置物理极限规则**（`31 core_rf` + `10 rf_system`）与 29 项指标：
 
 ```bash
 rfauto-contract rules

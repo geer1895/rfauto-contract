@@ -9,7 +9,7 @@ device: {passive: true, reciprocal: true, num_ports: 4, topology_class: coupler}
 bounds:
   coupled_line_directivity:
     coupling_db: 10.0
-    target_thru_loss_db: 0.9
+    max_thru_loss_db: 0.9
 specs:
   - {id: thru, metric: s_db, port_out: 2, port_in: 1, band: ["2.0 GHz", "4.0 GHz"], op: ">=", limit: "-1.5 dB"}
   - {id: cpl, metric: s_db, port_out: 3, port_in: 1, band: ["2.0 GHz", "4.0 GHz"], op: ">=", limit: "-11.0 dB"}

@@ -6,7 +6,7 @@
 
 `rfauto-contract` is a read-only, zero-solver, zero-LLM checker for RF and microwave engineering files. It does not run electromagnetic simulations; instead, it catches expensive mistakes at the three points where workflows usually go wrong:
 
-1. **Before simulation**: screens target specs against 40 physical bounds—every one checked symbolically with SymPy and numerically cross-checked against the exact Python code that runs in production.
+1. **Before simulation**: screens target specs against 41 physical bounds (`31 core_rf + 10 rf_system`; strict unknown-key rejection `ERROR/rc=3`).
 2. **After simulation or VNA measurement**: inspects Touchstone (`.sNp` / `.ts` 2.1), CITIfile (`.cti`), and MDIF (`.mdf`) files without modifying a single byte. Beyond passivity, reciprocity, causality, and noise checks, it handles phased-array scan blindness (`array-scan`), multi-stage internal loop stability (`ndf-stability`), and raw X-parameter or Load-Pull data (`large-signal`).
 3. **When comparing two tools or preparing for fabrication**: compares two S-parameter exports using IEEE Std 1597.1 FSV (separating harmless port delay offsets from real disagreements), and audits `IPC-D-356A` netlists, Gerber geometry drift, backdrill stubs, and CAD-vs-CAM mismatches.
 
@@ -41,7 +41,7 @@ Every check stays strictly read-only. YAML spec files are validated with Pydanti
 ```mermaid
 flowchart LR
   subgraph S1["1. Before Simulation"]
-    A["YAML Spec / Link Budget"] --> B["40 Physical Bounds<br/>Returns OUT_OF_SCOPE if assumptions are missing"]
+    A["YAML Spec / Link Budget"] --> B["41 Physical Bounds<br/>Returns OUT_OF_SCOPE if assumptions are missing"]
   end
   subgraph S2["2. After Simulation or Lab Sweep"]
     C[".sNp / .ts / .cti / .mdf"] --> D["Fast Loader + 50 Ohm Renorm<br/>(Keeps and transforms NoiseData)"]
@@ -62,7 +62,7 @@ flowchart LR
 
 ## 3. What It Checks (with Real UI Screenshots)
 
-### 3.1 Pre-Simulation Physical Bounds (40/40 Verified Against Live Code)
+### 3.1 Pre-Simulation Physical Bounds (41/41 Built-In Rules with Strict Key Allowlist)
 
 Rules are split into three tiers so hard physics and rough design guidance never get blurred together:
 
@@ -70,7 +70,7 @@ Rules are split into three tiers so hard physics and rough design guidance never
 - **Conditional theoretical bounds (Tier-2)**: Bode-Fano, Nevanlinna-Pick, Chu-Harrington, Friis cascaded noise, stability circles, waveguide/microstrip cutoffs, and PA thermal/Doherty efficiency. Breaches return `FAIL` (`1`); missing preconditions honestly return `OUT_OF_SCOPE` (`0`).
 - **Design cues (Tier-3)**: narrowband rules of thumb such as Cohn's approximation return `WARN` (`0`) without breaking CI.
 
-Six bounds consume `.sNp` data directly (`B3`, `B5`, `B8`, `B11`, `B13`, `B14`); the other 34 run analytically before any solver starts, backed by 27 interactive trade-off curves and an independent per-rule 4-axis feasibility evaluation (`feasibility`).
+Six bounds consume `.sNp` data directly (`B3`, `B5`, `B8`, `B11`, `B13`, `B14`); the other 35 run analytically before any solver starts (incl. `B41` `multiport_power_feasibility`), backed by 27 interactive trade-off curves and an independent per-rule 4-axis feasibility evaluation (`feasibility`).
 
 <p align="center">
   <img alt="Lab Paper Bounds Studio showing live Doherty back-off efficiency curve" src="../assets/workbench-bounds-light.png" width="100%" />
@@ -127,10 +127,10 @@ flowchart TD
 
 | Exit Code | Meaning | Typical Trigger | What to Do Next |
 | :--- | :--- | :--- | :--- |
-| **`0`** | Pass / Warn / Out of Scope | Targets met, advisory cue, or missing precondition | Check per-rule `status`; never treat `OUT_OF_SCOPE` as proven |
-| **`1`** | Fail | Mask miss, yield miss, or Tier-2 bound violation | Review `root_causes`, `worst_freq_hz`, and signed `margin` |
-| **`2`** | Hard Violation | Energy/reciprocity breach, lock mismatch, mirror/scale bug | Stop optimizing immediately and fix the model or export |
-| **`3`** | Input / Format Error | Bad YAML, missing units, unknown key, bad SPICE syntax | Correct the input file and run the check again |
+| **`0`** | Pass / Active-Expected Warn | Targets met, or auto-detected active amplifier expected `WARN` | Check per-rule `status` |
+| **`1`** | Fail / Incomplete Evidence | Mask miss, yield miss, passive/Tier-2 fail, or `OUT_OF_SCOPE` | Review `root_causes`, `worst_freq_hz`, signed `margin`, or supply missing evidence |
+| **`2`** | Hard Violation | Corrupt data, hard axiom breach, lock mismatch, mirror/scale bug | Stop optimizing immediately and fix the model or export |
+| **`3`** | Input / Format Error | Bad YAML, missing units, unknown bound key (`41/41`), bad SPICE syntax | Correct the input file and run the check again |
 
 ---
 
@@ -138,13 +138,13 @@ flowchart TD
 
 | Check | Measured Result | Notes |
 | :--- | :--- | :--- |
-| Physical bounds (`sympy_audit.py`) | **`40/40`** symbolic & **`40/40`** live code | `30` core RF + `10` system (`6` `.sNp` + `34` analytical) |
+| Physical bounds (`bounds/registry.py`) | **`41/41`** built-in (`41/41` strict allowlist) | `31` core RF + `10` system (`6` `.sNp` + `35` analytical); `40/40` SymPy-audited |
 | Built-in self-test (`self-test`) | **`6/6 PASS`** | Known good/bad physics controls, zero external solver |
 | Touchstone regression corpus | **`2,581`** tiered files | Fast pure-NumPy loader (`touchstone_fast.py`) |
 | Fault injector detection (`inject-fault`) | **`9/9`** detected | Includes inter-grid passivity & mixed-mode mismatch |
 | 16-port `.s16p` check time | **`0.0438 s`** (`8.19x` faster) | Batched SVD, TDR, and 2K-port stability |
 | Real-world `.s2p/.s4p` hygiene corpus | **`252/252`** parsed, `0` warnings | Silenced misleading upstream enforcement warning |
-| Tests, types & lint | **`503+ pytest`**, `mypy 0/116`, `ruff 0` | Plus `25` MCP tools (`24` read-only + `rf_inject_fault`) & `29` plugin metrics |
+| Tests, types & lint | **`628 passed, 0 failed, 0 skipped`**, `mypy 0/117`, `ruff 0` | Plus `25` MCP tools (`24` read-only + `rf_inject_fault`) & `29` plugin metrics |
 | Active vs passive attribution | Cleanly separated | Never labels unconverged passive meshes as active gain |
 
 ---
@@ -172,6 +172,6 @@ flowchart TD
 
 ## 7. Current Status & Further Reading
 
-- **Status — Feature-Complete (`v1.9.1`, Maintenance Mode)**: The 40 bounds and post-simulation checks cover day-to-day passive, active, phased-array, packaging, large-signal, and pre-fabrication workflows. Rather than growing into an endless formula catalog, future updates are limited to bug fixes and instrument file compatibility.
+- **Status — Feature-Complete (`v1.9.1`, Maintenance Mode)**: The 41 built-in bounds (`31 core_rf + 10 rf_system`) and post-simulation checks cover day-to-day passive, active, phased-array, packaging, large-signal, and pre-fabrication workflows (incl. Ruling 1 `diagnose` exit codes, Ruling 2 `41/41` strict bound keys, deep-notch `arbitration` telemetry with opt-in `--mag-floor-db`, explicit `band_hz` on all spec results, and `cam-signoff` extra/duplicate pin LVS checks). Rather than growing into an endless formula catalog, future updates are limited to bug fixes and instrument file compatibility.
 - **Scope limits**: `si-pi` `COM/ERL` values are simplified analytical estimates, not full IEEE 802.3 certification simulations. Input files (`.sNp`, `.cti`, `.mdf`, `.xnp`, `.lp`, `.d356`, `.rfpack.zip`) are never altered in place. Zero LLM runtime dependency and zero reverse `import rfauto`.
-- **More docs**: [`FIDELITY.md`](FIDELITY.md) (assumptions & blind spots for B1–B40) · [`MATHEMATICAL_SPEC.md`](MATHEMATICAL_SPEC.md) · [`TUTORIAL.md`](TUTORIAL.md) · [`GITHUB_ACTION.md`](GITHUB_ACTION.md) · [`DOCS_SPEC.md`](DOCS_SPEC.md).
+- **More docs**: [`FIDELITY.md`](FIDELITY.md) (assumptions & blind spots for B1–B41) · [`MATHEMATICAL_SPEC.md`](MATHEMATICAL_SPEC.md) · [`TUTORIAL.md`](TUTORIAL.md) · [`GITHUB_ACTION.md`](GITHUB_ACTION.md) · [`DOCS_SPEC.md`](DOCS_SPEC.md).

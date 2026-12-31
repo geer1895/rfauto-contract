@@ -8,8 +8,7 @@ benchmark:
 device: {passive: true, reciprocal: true, num_ports: 1, topology_class: antenna}
 bounds:
   aperture_array:
-    freq_min: "26 GHz"
-    freq_max: "30 GHz"
+    f_max: "30 GHz"
     element_spacing: "5 mm"
     max_scan_deg: 45.0
     lattice_type: rectangular

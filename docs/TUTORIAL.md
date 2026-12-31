@@ -65,10 +65,10 @@ rfauto-contract check rf_reports/ring_slot.yaml --format cli,json,markdown --out
 ```
 
 Exit codes are strictly standardized:
-- `0`: pass (including `WARN` and honest `OUT_OF_SCOPE` abstentions)
-- `1`: spec mask or corner yield violation
-- `2`: Tier 1 hard physics violation (e.g., energy conservation or lossless 3-port axiom)
-- `3`: YAML schema error or unreadable file
+- `0`: pass (or auto-detected active-expected `WARN`)
+- `1`: spec mask, corner yield, passive/Tier-2 fail, or incomplete-evidence `OUT_OF_SCOPE` abstention
+- `2`: corrupt data or Tier 1 hard physics violation (e.g., energy conservation or lossless 3-port axiom)
+- `3`: YAML schema error, unknown bound configuration key (`41/41` strict allowlist), or unreadable file
 
 > **Never name your output folder `contract/`** — shell cleanup commands like `rm -rf contract` can delete it accidentally. Use `rf_reports/` (the default) and `.rfauto_contract_cache/`.
 
@@ -82,7 +82,7 @@ Screen an impossible specification in milliseconds without launching any simulat
 rfauto-contract bounds benchmarks/suite_v1/L1_01_rc_matching.yaml
 ```
 
-*(By default this returns `OUT_OF_SCOPE` until `passive_lti_matching: true` is declared — demonstrating the Assumptions-as-Code refusal guard.)*
+*(Uses canonical `matching_network_lossless: true`, `load_type: parallel_rc`, and `target_s11_db: -10.0`; removing `matching_network_lossless` returns `OUT_OF_SCOPE` cleanly — demonstrating the Assumptions-as-Code refusal guard.)*
 
 Or use the Python fluent API:
 
@@ -97,7 +97,7 @@ report = (
 print(report.overall_status.value, report.exit_code)
 ```
 
-List all **40 SymPy-verified `RF-Bounds` rules** (`30 core_rf` + `10 rf_system`) and 29 declarative metrics:
+List all **41 built-in `RF-Bounds` rules** (`31 core_rf` + `10 rf_system`) and 29 declarative metrics:
 
 ```bash
 rfauto-contract rules

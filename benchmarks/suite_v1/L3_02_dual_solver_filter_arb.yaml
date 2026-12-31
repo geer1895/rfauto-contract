@@ -14,7 +14,7 @@ bounds:
     ws_ratio: 1.5
     passband_ripple_db: 0.1
     stopband_atten_db: 40.0
-    claimed_order: 5
+    declared_order: 8
 specs:
   - {id: il, metric: s_db, port_out: 2, port_in: 1, band: ["4.6 GHz", "4.85 GHz"], op: ">=", limit: "-2.5 dB"}
   - {id: rl, metric: s_db, port_out: 1, port_in: 1, band: ["4.6 GHz", "4.85 GHz"], op: "<=", limit: "-12 dB"}

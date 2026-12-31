@@ -1,6 +1,6 @@
 ---
 name: rfauto-contract
-description: Standalone RF/microwave physical contract verifier and zero-coupling rfauto family plugin for Touchstone (.s1p/.s2p/.s4p/.sNp/.ts/TS 2.1), CITIfile (.cti), and MDIF (.mdf) S-parameters & noise data, 40 SymPy-verified RF-Bounds rules (30 core_rf + 10 rf_system; 6 .sNp data-driven + 34 analytical pre-flight) with 27 live Pareto curves, 29 plugin metrics, 2,581-file tiered Touchstone corpus, zero-skrf fast loading, inter-grid Hamiltonian passivity, Pospieszalski/Bosma noise axioms, Triverio-FDR & Bode-Blaschke causality, AAA undersampling & group delay, batched all-port TDR mm localization, T-10 gated filter forensics (`filter-audit`), IEEE 370-inspired 2P/4P fixture, `vna-12term` & `trl-kit` checks, manufacturing/IPC-D-356A LVS/RF-DFM/CAM equivalence signoff (`cam-signoff`), 9-fault physics injector, 2P & 2K-port mixed-mode stability (K/B1/mu1/mu2/mu_DD/mu_CC/circles/MAG/MSG), constraint-relaxation hints, per-port/mode violation blame, VNA GUM uncertainty margin classification, stateless batch verification, Cpk/Clopper-Pearson corners, 6-control referee self-test, HTML Dashboard, Loop Bench Web Workbench (v1.9.1), 24 read-only + 1 fixture-writing MCP tool (`rf_inject_fault`), and dual-solver arbitration.
+description: Standalone RF/microwave physical contract verifier and zero-coupling rfauto family plugin for Touchstone (.s1p/.s2p/.s4p/.sNp/.ts/TS 2.1), CITIfile (.cti), and MDIF (.mdf) S-parameters & noise data, 41 built-in RF-Bounds rules (31 core_rf + 10 rf_system; 6 .sNp data-driven + 35 analytical pre-flight; strict 41/41 key allowlist) with 27 live Pareto curves, 29 plugin metrics, 2,581-file tiered Touchstone corpus, zero-skrf fast loading, inter-grid Hamiltonian passivity, Pospieszalski/Bosma noise axioms, Triverio-FDR & Bode-Blaschke causality, AAA undersampling & group delay, batched all-port TDR mm localization, T-10 gated filter forensics (`filter-audit`), IEEE 370-inspired 2P/4P fixture, `vna-12term` & `trl-kit` checks, manufacturing/IPC-D-356A LVS/RF-DFM/CAM equivalence signoff (`cam-signoff`), 9-fault physics injector, 2P & 2K-port mixed-mode stability (K/B1/mu1/mu2/mu_DD/mu_CC/circles/MAG/MSG), constraint-relaxation hints, per-port/mode violation blame, VNA GUM uncertainty margin classification, stateless batch verification, Cpk/Clopper-Pearson corners, 6-control referee self-test, HTML Dashboard, Loop Bench Web Workbench (v1.9.1), 24 read-only + 1 fixture-writing MCP tool (`rf_inject_fault`), and dual-solver arbitration (with deep-notch diagnostics & opt-in `--mag-floor-db`).
 ---
 
 # `rfauto-contract` Agent Skill (`v1.9.1`)
@@ -41,7 +41,7 @@ Use `rfauto-contract` as a read-only, deterministic physics compiler when planni
    (Never name report/cache directories `contract/`; use `rf_reports/` and `.rfauto_contract_cache/`.)
 4. **Diffs, tamper lock, benchmark suite validation & judge self-test**:
    ```bash
-   rfauto-contract diff <base.sNp> <cand.sNp> --contract <rf-contract.yaml> [--arbitrate] [--symmetric] [--fail-on-disagreement] [--port-map 1,2] [--auto-align-ports] --markdown
+   rfauto-contract diff <base.sNp> <cand.sNp> --contract <rf-contract.yaml> [--arbitrate [--mag-floor-db -25.0]] [--symmetric] [--fail-on-disagreement] [--port-map 1,2] [--auto-align-ports] --markdown
    rfauto-contract diff-reports <base.json> <head.json> --markdown
    rfauto-contract lock <rf-contract.yaml>          # or --verify
    rfauto-contract validate-suite benchmarks/suite_v1 --strict
@@ -53,14 +53,14 @@ Use `rfauto-contract` as a read-only, deterministic physics compiler when planni
 
 | Exit | Meaning | Action |
 | :--- | :--- | :--- |
-| `0` | `PASS` (or `OUT_OF_SCOPE` / Tier-3 `WARN`) | Read `interpretation`: passivity/causality alone do not prove mask compliance; `OUT_OF_SCOPE` means a precondition was missing. |
-| `1` | `FAIL` / `CONDITIONAL_BOUND` (Tier 2) | Check `root_causes`, `worst_freq_hz`, signed `margin`, `remediation_hint`. |
-| `2` | `HARD_VIOLATION` (Tier 1) / lock tamper | Stop optimizing immediately; spec/data violates a hard axiom or lock changed. |
-| `3` | Schema / I/O / input error | Fix YAML syntax, units, unknown keys (`extra="forbid"`), or file path. |
+| `0` | `PASS` (or auto-detected active-expected `WARN`) | Read `interpretation`: passivity/causality alone do not prove mask compliance. |
+| `1` | `FAIL` / passive or Tier-2 fail / incomplete-evidence `OUT_OF_SCOPE` | Check `root_causes`, `worst_freq_hz`, signed `margin`, `remediation_hint` (`OUT_OF_SCOPE` = missing precondition/evidence, never pass). |
+| `2` | `HARD_VIOLATION` (corrupt data, Tier-1 axiom) / lock tamper | Stop optimizing immediately; spec/data violates a hard axiom, data is corrupt, or lock changed. |
+| `3` | Schema / unknown bound key / I/O / input error | Fix YAML syntax, units, unknown keys (`41/41` strict allowlist), or file path. |
 
 **Anti-misleading rule**: On ferrite isolators, circulators, or active amplifiers, non-reciprocity is expected — declare `reciprocal: false` rather than forcing symmetry.
 
 ## Progressive References
 
-- [`references/bounds-assumptions.md`](references/bounds-assumptions.md) — All 40 `RF-Bounds` rules (B1–B40), aliases, tiers, and preconditions.
+- [`references/bounds-assumptions.md`](references/bounds-assumptions.md) — All 41 `RF-Bounds` rules (B1–B41), aliases, tiers, and preconditions.
 - [`references/schema-reference.md`](references/schema-reference.md) — `rf-contract.yaml` fields, all 29 metrics, Web Workbench `v1.9.1` API, and 25 MCP tools (24 read-only + `rf_inject_fault` fixture writer) + 2 resources.

@@ -14,7 +14,7 @@ bounds:
     f_high: "12 GHz"
     thickness: "5 mm"
     mu_static: 1.0
-    target_rl_db: 10.0
+    target_reflection_db: -10.0
 specs:
   - {id: refl, metric: s_db, port_out: 1, port_in: 1, band: ["4 GHz", "12 GHz"], op: "<=", limit: "-10 dB"}
 forensics: {check_passivity: true, check_causality: true, causality_mode: warn}

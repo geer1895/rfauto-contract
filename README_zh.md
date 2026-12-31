@@ -25,7 +25,7 @@
   <strong>技术说明：</strong> <a href="docs/TECHNICAL_OVERVIEW_zh.md">图文技术指南（流程 · 截图 · 踩坑复盘）</a> · <a href="docs/TECHNICAL_OVERVIEW.md">Technical Guide (EN)</a> · <a href="AGENTS.md">AGENTS.md</a> · <a href="llms.txt">llms.txt</a>
 </p>
 
-> **项目状态 — Bug 修复维护版（`v1.9.1`）：** 核心检查功能已经开发完毕并通过验证，包括 40 条与代码双向核对的物理极限、只读 `.sNp`/`.ts`/`.cti`/`.mdf` 体检、多端口混模与内部环路稳定性、相控阵扫描盲点、功放 X 参数/Load-Pull 大信号检查、IEEE 370/TRL/12 项误差分析，以及投板前 Gerber / `IPC-D-356A` 网表核对。后续基本不再加新功能，只修 Bug 和兼容新仪器格式。可以先看 [中文图文技术指南](docs/TECHNICAL_OVERVIEW_zh.md)、[英文技术指南](docs/TECHNICAL_OVERVIEW.md)、[适用条件与盲区说明（FIDELITY.md）](docs/FIDELITY.md)、[数学规范](docs/MATHEMATICAL_SPEC.md) 或 [实战教程](docs/TUTORIAL_zh.md)。
+> **项目状态 — Bug 修复维护版（`v1.9.1`）：** 核心检查功能已经开发完毕并通过验证，包括 **41 条**内置物理极限（`31 core_rf + 10 rf_system`，全部启用严格未知键拦截 `ERROR/rc=3`）、只读 `.sNp`/`.ts`/`.cti`/`.mdf` 体检（裁定 1：无源失败 `FAIL/rc=1`、数据损坏 `rc=2`、自动识别有源放大器 `WARN/rc=0`）、多端口混模与内部环路稳定性、相控阵扫描盲点、功放 X 参数/Load-Pull 大信号检查、IEEE 370/TRL/12 项误差分析、双求解器深陷波诊断（支持可选 `--mag-floor-db`）、全部 spec 结果显式 `band_hz`，以及投板前 Gerber / `IPC-D-356A` 网表核对（含多余引脚/多余网络/重复分配检查）。后续基本不再加新功能，只修 Bug 和兼容新仪器格式。可以先看 [中文图文技术指南](docs/TECHNICAL_OVERVIEW_zh.md)、[英文技术指南](docs/TECHNICAL_OVERVIEW.md)、[适用条件与盲区说明（FIDELITY.md）](docs/FIDELITY.md)、[数学规范](docs/MATHEMATICAL_SPEC.md) 或 [实战教程](docs/TUTORIAL_zh.md)。
 
 ## 30 秒看懂：它是干什么的？
 
@@ -69,7 +69,7 @@
 
 - **S 参数只读体检**：快速读取 `.sNp` / `.ts` 2.1 / `.cti` / `.mdf`，检查无源性（包括两个采样点中间的隐藏尖峰）、互易性、因果性、噪声公理、采样密度、端口去嵌、IEEE 370 夹具 / `trl-kit` / `vna-12term`，以及多工艺角 `LCB95`/`Cpk` 良率。
 - **有源、相控阵、大信号与投板前核对**：支持 `2P` 与 `2K` 混模稳定度、多级内部环路稳定（`ndf-stability`）、相控阵扫描盲点（`array-scan`）、原始 `.xnp` / Load-Pull 大信号检查（`large-signal`），以及 Gerber / `IPC-D-356A` 网表 / CAD-vs-CAM 一致性检查（`cam-signoff`）。
-- **40 条事前物理极限**：`30` 条射频基础 + `10` 条系统级极限（`6` 条读 `.sNp`、`34` 条填参数即算），全部通过 SymPy 与源码双向核对；前提没给全就诚实返回 `OUT_OF_SCOPE`。
+- **41 条事前物理极限**：`31` 条射频基础 + `10` 条系统级极限（`6` 条读 `.sNp`、`35` 条填参数即算），全部启用 `41/41` 严格未知键校验（`ERROR/rc=3`）；前提没给全就诚实返回 `OUT_OF_SCOPE`。
 - **常用系统小工具**：级联链路 `budget`、`feasibility` 可行域计算、`spurious` 混频杂散规划、`pdn` 目标阻抗检查，以及简化解析版 `si-pi` 眼图/COM/ERL 估算。
 - **延伸阅读**：图文并茂的流程和踩坑复盘见 [技术指南](docs/TECHNICAL_OVERVIEW_zh.md)（完整公式与盲区见 [FIDELITY.md](docs/FIDELITY.md) 与 [MATHEMATICAL_SPEC.md](docs/MATHEMATICAL_SPEC.md)）。
 
@@ -120,7 +120,7 @@ rfauto-contract web --host 127.0.0.1 --port 8765
 rfauto-contract inspect datasets/real_world/data_ring_slot.s2p --init -o rf_reports/ring_slot.yaml
 rfauto-contract check rf_reports/ring_slot.yaml --format cli,json,markdown --out-dir rf_reports/
 
-# 4. 仿真前算物理极限，顺便查看全部 40 条规则与 29 项指标
+# 4. 仿真前算物理极限，顺便查看全部 41 条规则与 29 项指标
 rfauto-contract bounds benchmarks/suite_v1/L1_01_rc_matching.yaml
 rfauto-contract rules
 
@@ -184,18 +184,18 @@ print(report.overall_status.value, report.exit_code)
 
 - **条件不够就直说**：缺少物理前提时返回 `OUT_OF_SCOPE`（暂不适用），不硬凑假失败或假通过。
 - **绝不改源文件**：不原地写 `.sNp`，也不偷偷做平滑或无源强制掩盖建模问题。
-- **好接自动化与 CI**：固定退出码（`0` 通过/提醒/暂不判断、`1` 指标或良率未过、`2` 硬物理违例、`3` 格式/IO 错误），支持 `pytest --rf-contract`、GitHub Action（[`action.yml`](.github/actions/rfauto-contract-gate/action.yml)）以及 SARIF/JUnit/Markdown/JSON/HTML 输出。
+- **好接自动化与 CI**：固定退出码（`0` 通过或有源预期 `WARN`、`1` 指标/良率/无源检查未过或证据不全 `OUT_OF_SCOPE`、`2` 数据损坏或硬物理违例、`3` 格式/未知键/IO 错误），支持 `pytest --rf-contract`、GitHub Action（[`action.yml`](.github/actions/rfauto-contract-gate/action.yml)）以及 SARIF/JUnit/Markdown/JSON/HTML 输出。
 - **不强绑 `rfauto`**：装在一起就能自动挂载 `rfauto.hooks`、`rfauto.exporters` 和 `rfauto.candidate_gates`；源代码里没有任何 `import rfauto`。
 
 <details>
 <summary><b>展开查看详细规格与数据集说明（`v1.9.1`）</b></summary>
 
 - **文件读取**：纯 NumPy 快速 Touchstone 1.0/2.0 读取器（`io/touchstone_fast.py`）+ `.cti` / `.mdf` / TS 2.1 统一入口（`io/touchstone.py`）。
-- **规则与指标**：40 条 SymPy 与源码双向核对的物理极限（`30` 基础 + `10` 系统；`6` 条读 `.sNp` + `34` 条解析计算）、27 条实时权衡曲线与 29 项指标（含免解卷绕群时延和相位线性度）。
+- **规则与指标**：41 条内置物理极限（`31` 基础 + `10` 系统；`6` 条读 `.sNp` + `35` 条解析计算；`41/41` 严格未知键校验）、27 条实时权衡曲线与 29 项指标（含免解卷绕群时延和相位线性度）。全部 spec 结果 `details` 均显式输出 `band_hz`。
 - **分析与计量模块**：哈密顿矩阵网格间无源检查、Pospieszalski/Bosma 噪声公理、向量化 Triverio-FDR 与带截断保护的 Bode-Blaschke 因果分析、去时延 AAA 欠采样检查、批处理全端口 TDR、只读 `filter-audit`（Cameron `N+2` 严格受 RL/条件数/RMSE 门槛控制）、`fixture`（2P/4P `2x-thru`、`1x-reflect`、`4n`、`deembed`）、`vna-12term` 与 `trl-kit`。
 - **2,581 份回归样本库**（`datasets/`）：`241` 份真实开源文件（来自 `scikit-rf`、`kit370`、`SQualCheck`，BSD-3-Clause / MIT，全部解析通过且 `0` 例因果假阳性）+ `2,340` 份确定性合成测试文件（Apache-2.0）。署名明细见 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)。
 - **良率统计**：支持多工艺角良率、单侧 95% Clopper-Pearson 置信下界（`LCB95`）与 `Cpk`。
-- **可选 MCP 服务**：源码安装 `pip install -e ".[mcp]"` 后提供 25 个工具（24 个只读 + 1 个写夹具工具 `rf_inject_fault`）与 2 个目录资源。
+- **可选 MCP 服务**：源码安装 `pip install -e ".[mcp]"` 后提供 25 个工具（24 个只读 + 1 个写夹具工具 `rf_inject_fault`）与 2 个目录资源。当前测试基线：`628 passed, 0 failed, 0 skipped`（`ruff 0`、`mypy 0/117`、`self-test 6/6`）。
 
 </details>
 

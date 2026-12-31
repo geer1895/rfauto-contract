@@ -9,11 +9,11 @@ benchmark:
 device: {passive: true, reciprocal: true, num_ports: 2, topology_class: interconnect}
 bounds:
   waveguide_cutoff_mode:
-    shape: rectangular
-    a_mm: 22.86
-    b_mm: 10.16
-    f_min: "8.2 GHz"
-    f_max: "12.0 GHz"
+    geometry: rectangular
+    a: "22.86 mm"
+    b: "10.16 mm"
+    freq: "10.0 GHz"
+    freq_max: "12.0 GHz"
 specs:
   - {id: il, metric: s_db, port_out: 2, port_in: 1, band: ["8.2 GHz", "12.0 GHz"], op: ">=", limit: "-0.5 dB"}
 forensics: {check_passivity: true, check_reciprocity: true, check_causality: true, causality_mode: warn}

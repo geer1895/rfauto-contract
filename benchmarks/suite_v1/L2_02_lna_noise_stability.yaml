@@ -8,7 +8,7 @@ benchmark:
 device: {passive: false, reciprocal: false, num_ports: 2, topology_class: lna}
 bounds:
   noise_circles_match:
-    fmin_db: 0.7
+    nfmin_db: 0.7
     rn_ohm: 12.0
     target_nf_db: 1.2
   stability_circles:

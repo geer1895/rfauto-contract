@@ -10,10 +10,10 @@ benchmark:
 device: {passive: true, reciprocal: true, num_ports: 2, topology_class: filter}
 bounds:
   q_factor_resonator_cavity:
-    mode: te101_rect
-    a_mm: 22.86
-    b_mm: 10.16
-    d_mm: 22.86
+    geometry: rectangular
+    a: "22.86 mm"
+    b: "10.16 mm"
+    d: "22.86 mm"
     target_qu: 4000.0
 specs:
   - {id: il, metric: s_db, port_out: 2, port_in: 1, band: ["9.2 GHz", "9.4 GHz"], op: ">=", limit: "-1.5 dB"}

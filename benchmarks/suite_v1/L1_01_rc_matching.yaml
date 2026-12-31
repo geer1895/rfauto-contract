@@ -9,13 +9,13 @@ benchmark:
 device: {passive: true, reciprocal: true, num_ports: 2, topology_class: matching}
 bounds:
   bode_fano_canonical:
-    topology: parallel_rc
+    load_type: parallel_rc
     r_ohm: 50.0
     c_f: "1.2 pF"
     f_low: "2.0 GHz"
     f_high: "3.0 GHz"
-    target_rl_db: 10.0
-    passive_lti_matching: true
+    target_s11_db: -10.0
+    matching_network_lossless: true
 specs:
   - {id: rl, metric: s_db, port_out: 1, port_in: 1, band: ["2.0 GHz", "3.0 GHz"], op: "<=", limit: "-10 dB"}
 forensics: {check_passivity: true, check_reciprocity: true, check_causality: true, causality_mode: fail, min_freq_points: 101}

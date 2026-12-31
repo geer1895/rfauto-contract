@@ -25,7 +25,7 @@
   <strong>Technical Guide:</strong> <a href="docs/TECHNICAL_OVERVIEW.md">Illustrated Technical Guide (EN)</a> · <a href="docs/TECHNICAL_OVERVIEW_zh.md">图文技术指南 (中文)</a> · <a href="AGENTS.md">AGENTS.md</a> · <a href="llms.txt">llms.txt</a>
 </p>
 
-> **Project Status — Bug-Fix Maintenance (`v1.9.1`):** Core checking features are finished and tested: 40/40 SymPy-and-code cross-checked physical bounds, read-only `.sNp`/`.ts`/`.cti`/`.mdf` checks, multi-port mixed-mode and NDF loop stability, phased-array `array-scan`, raw `.xnp`/Load-Pull `large-signal` checks, IEEE 370/TRL/12-term metrology, and pre-fab `cam-signoff`. No further major features are planned; future updates will cover bug fixes and file-format compatibility. Start with the [Technical Guide (EN)](docs/TECHNICAL_OVERVIEW.md) ([中文指南](docs/TECHNICAL_OVERVIEW_zh.md)), [FIDELITY.md](docs/FIDELITY.md), [MATHEMATICAL_SPEC.md](docs/MATHEMATICAL_SPEC.md), or [TUTORIAL.md](docs/TUTORIAL.md).
+> **Project Status — Bug-Fix Maintenance (`v1.9.1`):** Core checking features are finished and tested: **41/41** SymPy-and-code cross-checked physical bounds (`31 core_rf + 10 rf_system`; strict unknown-key rejection `ERROR/rc=3`), read-only `.sNp`/`.ts`/`.cti`/`.mdf` checks (Ruling 1: `FAIL/rc=1`, corrupt `rc=2`, auto-detected active amp `WARN/rc=0`), multi-port mixed-mode and NDF loop stability, phased-array `array-scan`, raw `.xnp`/Load-Pull `large-signal` checks, IEEE 370/TRL/12-term metrology, deep-notch `arbitration` telemetry (opt-in `--mag-floor-db`), explicit `band_hz` on all spec results, and pre-fab `cam-signoff` (incl. extra/duplicate pin LVS checks). No further major features are planned; future updates will cover bug fixes and file-format compatibility. Start with the [Technical Guide (EN)](docs/TECHNICAL_OVERVIEW.md) ([中文指南](docs/TECHNICAL_OVERVIEW_zh.md)), [FIDELITY.md](docs/FIDELITY.md), [MATHEMATICAL_SPEC.md](docs/MATHEMATICAL_SPEC.md), or [TUTORIAL.md](docs/TUTORIAL.md).
 
 ## What Is This in 30 Seconds?
 
@@ -69,7 +69,7 @@ Think of **`rfauto-contract`** as **an automated health checkup for RF/microwave
 
 - **Read-Only S-Parameter Checks**: fast loading of `.sNp` / `.ts` 2.1 / `.cti` / `.mdf`, passivity (including narrow spikes *between* sampled frequencies), reciprocity, causality, noise axioms, sampling density, port de-embedding, IEEE 370 fixtures / `trl-kit` / `vna-12term`, and `LCB95`/`Cpk` corner yield.
 - **Active, Array, Large-Signal & Pre-Fab Signoff**: 2P and `2K` mixed-mode stability, multi-stage internal loop stability (`ndf-stability`), phased-array scan blindness (`array-scan`), raw `.xnp`/Load-Pull checks (`large-signal`), and Gerber / `IPC-D-356A` netlist / CAD-vs-CAM checks (`cam-signoff`).
-- **40 Pre-Simulation Physical Bounds**: `30` core RF + `10` system limits (`6` reading `.sNp` + `34` analytical), all verified with SymPy and cross-checked against live Python code. Missing assumptions return `OUT_OF_SCOPE` honestly.
+- **41 Pre-Simulation Physical Bounds**: `31` core RF + `10` system limits (`6` reading `.sNp` + `35` analytical), with strict `41/41` unknown-key validation (`ERROR/rc=3`). Missing assumptions return `OUT_OF_SCOPE` honestly.
 - **Practical System Calculators**: cascaded link `budget`, `feasibility` check, `spurious` interval mixer planner, `pdn` target impedance check, and simplified analytical `si-pi` eye/COM/ERL estimates.
 - **Deep dive**: read the plain-language [Technical Guide](docs/TECHNICAL_OVERVIEW.md) (or [FIDELITY.md](docs/FIDELITY.md) and [MATHEMATICAL_SPEC.md](docs/MATHEMATICAL_SPEC.md)).
 
@@ -120,7 +120,7 @@ rfauto-contract web --host 127.0.0.1 --port 8765
 rfauto-contract inspect datasets/real_world/data_ring_slot.s2p --init -o rf_reports/ring_slot.yaml
 rfauto-contract check rf_reports/ring_slot.yaml --format cli,json,markdown --out-dir rf_reports/
 
-# 4. Pre-simulation physics check & list all 40 rules / 29 metrics
+# 4. Pre-simulation physics check & list all 41 rules / 29 metrics
 rfauto-contract bounds benchmarks/suite_v1/L1_01_rc_matching.yaml
 rfauto-contract rules
 
@@ -184,18 +184,18 @@ Built in plain HTML/CSS/Canvas JS (zero external CDN calls, strict offline CSP h
 
 - **Check assumptions first**: missing preconditions return `OUT_OF_SCOPE` rather than false `FAIL`s or false `PASS`es.
 - **Strictly read-only**: source `.sNp` files are never altered or quietly smoothed over.
-- **CI-ready outputs**: fixed exit codes (`0` pass/`WARN`/`OUT_OF_SCOPE`, `1` spec/yield fail, `2` hard physics law breach, `3` format/IO error), `pytest --rf-contract`, GitHub Action ([`action.yml`](.github/actions/rfauto-contract-gate/action.yml)), and SARIF/JUnit/Markdown/JSON/HTML reports.
+- **CI-ready outputs**: fixed exit codes (`0` pass or active-expected `WARN`, `1` spec/yield/passive `FAIL` or incomplete-evidence `OUT_OF_SCOPE`, `2` corrupt data/hard physics axiom breach, `3` schema/unknown-key/IO error), `pytest --rf-contract`, GitHub Action ([`action.yml`](.github/actions/rfauto-contract-gate/action.yml)), and SARIF/JUnit/Markdown/JSON/HTML reports.
 - **Drop-in `rfauto` plugin (zero coupling)**: automatically registers `rfauto.hooks`, `rfauto.exporters`, and `rfauto.candidate_gates` when co-installed, with zero `import rfauto` inside `src/rfauto_contract/`.
 
 <details>
 <summary><b>Expand technical details &amp; corpus summary (`v1.9.1`)</b></summary>
 
 - **File loading**: pure-NumPy fast Touchstone 1.0/2.0 loader (`io/touchstone_fast.py`) plus unified `.cti` / `.mdf` / TS 2.1 dispatch (`io/touchstone.py`).
-- **Bounds & metrics**: 40 SymPy-and-code cross-checked rules (`30` core RF + `10` system; `6` reading `.sNp` + `34` analytical), 27 live trade-off curves, and 29 metrics (including wrap-free group delay and phase linearity).
+- **Bounds & metrics**: 41 built-in rules (`31` core RF + `10` system; `6` reading `.sNp` + `35` analytical; strict unknown-key rejection `ERROR/rc=3`), 27 live trade-off curves, and 29 metrics (including wrap-free group delay and phase linearity). Explicit `band_hz` is emitted on every spec `CheckResult.details`.
 - **Checks & metrology**: Hamiltonian pencil inter-grid passivity, Pospieszalski/Bosma noise axioms, vectorized Triverio-FDR and truncation-safe Bode-Blaschke causality, de-delayed AAA undersampling, batched all-port TDR, read-only `filter-audit` (T-10 gated Cameron `N+2`), `fixture` (2P/4P `2x-thru`, `1x-reflect`, `4n`, `deembed`), `vna-12term`, and `trl-kit`.
 - **2,581-file Touchstone corpus** (`datasets/`): `241` real open-source files (`scikit-rf`, `kit370`, `SQualCheck`; BSD-3-Clause / MIT; all parsed with `0` causality false positives) + `2,340` deterministic synthetic controls (Apache-2.0). Full attribution in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
 - **Corner statistics**: PVT yield, exact one-sided 95% Clopper-Pearson lower bound (`LCB95`), and `Cpk`.
-- **Optional MCP Server**: `pip install -e ".[mcp]"` exposes 25 tools (24 read-only + 1 fixture-writing `rf_inject_fault`) and 2 catalog resources.
+- **Optional MCP Server**: `pip install -e ".[mcp]"` exposes 25 tools (24 read-only + 1 fixture-writing `rf_inject_fault`) and 2 catalog resources. Current suite: `628 passed, 0 failed, 0 skipped` (`ruff 0`, `mypy 0/117`, `self-test 6/6`).
 
 </details>
 

@@ -19,7 +19,7 @@ All models use `pydantic` v2 with `ConfigDict(extra="forbid")`. Paths resolve re
 ## Local Web Workbench API (`rfauto-contract web`)
 
 - `GET /api/health` — Version and status check (`1.9.1`)
-- `GET /api/catalog` — All 40 `RF-Bounds` rules (`30 core_rf` + `10 rf_system`), `27` Pareto curve flags, & `29` plugin metrics
+- `GET /api/catalog` — All 41 `RF-Bounds` rules (`31 core_rf` + `10 rf_system`), `27` Pareto curve flags, & `29` plugin metrics
 - `GET /api/i18n` — Bilingual (`zh`/`en`) UI translation bundle
 - `GET /api/showcase` — 3 curated quick-demo networks (auto-falls back to 3 in-memory analytical demos when no `datasets/` folder is present)
 - `GET /api/datasets?q=&category=&n_ports=&source_origin=&band=&has_noise=&corner_family=&page=&page_size=` — Read-only paginated explorer over `real_world` (241) + `physics_corpus` (2,340)
