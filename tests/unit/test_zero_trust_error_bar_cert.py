@@ -522,3 +522,115 @@ def test_w2_c1_run_rfpack_preserves_error_bar_verdict_with_payload_checks(
             assert rep.overall_status in (CheckStatus.PASS, CheckStatus.WARN), tag
         else:
             assert rep.overall_status == exp_status, tag
+
+
+def test_w2_c1_run_rfpack_credibility_states_and_flat_cert_regressions(
+    tmp_path: Path,
+) -> None:
+    """P0/P1 regressions (#517): fresh credibility_states + flat zero_trust_error_bars_v1."""
+    freqs = np.linspace(1e9, 5e9, 21)
+    net = _make_line(freqs, s11_mag=0.03, s21_mag=0.90)
+    s2p = write_touchstone_file(net, tmp_path / "line_cred.s2p")
+
+    good_mesh = {"n_elements": 1200, "n_inverted": 0, "min_jacobian": 0.18}
+    bad_mesh = {"n_elements": 1200, "n_inverted": 5, "min_jacobian": -0.05}
+    bad_ports = {
+        "ports": [
+            {"id": "P1", "z0_ohm": -50.0},
+            {"id": "P1", "z0_ohm": 50.0},
+        ]
+    }
+    cert_pass = _make_cert(freqs, 0.02)
+    cert_unest = _make_cert(freqs, None, unestimated=True)
+    c_spec = (
+        Contract("cred_rfpack")
+        .passive(2)
+        .expect_s_db("rl", 1, 1, ("2 GHz", "4 GHz"), "<=", "-20 dB")
+        .build()
+    )
+    runner = ContractRunner()
+
+    # 1) CERTIFIED_PASS + bad_mesh + bad_ports -> signoff/ranking/physics ALL False
+    b_pass_bad = export_rfpack(
+        tmp_path / "pass_bad.rfpack.zip",
+        s2p,
+        accuracy_certificate=cert_pass,
+        mesh_quality=bad_mesh,
+        layout_ports=bad_ports,
+    )
+    r_pb = runner.run_rfpack(b_pass_bad, contract=c_spec)
+    assert r_pb.overall_status == CheckStatus.FAIL and r_pb.exit_code == 2
+    cred_pb = r_pb.metadata["credibility_states"]
+    assert cred_pb["signoff_eligible"] is False
+    assert cred_pb["eligible_for_ranking"] is False
+    assert cred_pb["physics_verified"] is False
+    assert "hard_violation" in cred_pb["blocking_reasons"]
+
+    # 2) no_cert + bad_mesh -> signoff/ranking/physics ALL False
+    b_nocert_bad = export_rfpack(
+        tmp_path / "nocert_bad.rfpack.zip", s2p, mesh_quality=bad_mesh
+    )
+    r_nb = runner.run_rfpack(b_nocert_bad, contract=c_spec)
+    assert r_nb.overall_status == CheckStatus.FAIL and r_nb.exit_code == 2
+    cred_nb = r_nb.metadata["credibility_states"]
+    assert cred_nb["signoff_eligible"] is False
+    assert cred_nb["eligible_for_ranking"] is False
+    assert cred_nb["physics_verified"] is False
+    assert "hard_violation" in cred_nb["blocking_reasons"]
+
+    # 3) contract=None + good_mesh -> preserves spec_satisfied=None & signoff_eligible=False
+    b_diag_good = export_rfpack(
+        tmp_path / "diag_good.rfpack.zip", s2p, mesh_quality=good_mesh
+    )
+    r_dg = runner.run_rfpack(b_diag_good, contract=None)
+    cred_dg = r_dg.metadata["credibility_states"]
+    assert cred_dg["spec_satisfied"] is None
+    assert cred_dg["signoff_eligible"] is False
+
+    # 4) contract=None + bad_mesh -> FAIL/2, spec_satisfied=None, signoff/ranking/physics False
+    r_db = runner.run_rfpack(b_nocert_bad, contract=None)
+    assert r_db.overall_status == CheckStatus.FAIL and r_db.exit_code == 2
+    cred_db = r_db.metadata["credibility_states"]
+    assert cred_db["spec_satisfied"] is None
+    assert cred_db["signoff_eligible"] is False
+    assert cred_db["eligible_for_ranking"] is False
+    assert cred_db["physics_verified"] is False
+    assert "hard_violation" in cred_db["blocking_reasons"]
+
+    # 5) UNESTIMATED + bad_mesh -> preserves BOTH hard_violation & error_bar blocking reason
+    b_unest_bad = export_rfpack(
+        tmp_path / "unest_bad.rfpack.zip",
+        s2p,
+        accuracy_certificate=cert_unest,
+        mesh_quality=bad_mesh,
+    )
+    r_ub = runner.run_rfpack(b_unest_bad, contract=c_spec)
+    assert r_ub.overall_status == CheckStatus.FAIL and r_ub.exit_code == 2
+    cred_ub = r_ub.metadata["credibility_states"]
+    assert cred_ub["signoff_eligible"] is False
+    assert cred_ub["eligible_for_ranking"] is False
+    assert cred_ub["physics_verified"] is False
+    assert "hard_violation" in cred_ub["blocking_reasons"]
+    assert "error_bar:unestimated_error_bar" in cred_ub["blocking_reasons"]
+
+    # 6) Flat zero_trust_error_bars_v1 cert (unestimated & malformed) must NOT be bypassed
+    flat_unest = dict(cert_unest["error_bars"])
+    b_flat_unest = export_rfpack(
+        tmp_path / "flat_unest.rfpack.zip",
+        s2p,
+        accuracy_certificate=flat_unest,
+    )
+    r_fu = runner.run_rfpack(b_flat_unest, contract=c_spec)
+    assert r_fu.overall_status == CheckStatus.OUT_OF_SCOPE
+    assert r_fu.exit_code == 1
+    assert r_fu.metadata["error_bar_certification"]["overall_status"] == CERT_UNESTIMATED
+    assert r_fu.metadata["credibility_states"]["signoff_eligible"] is False
+
+    flat_bad = {"schema_version": ERROR_BAR_SCHEMA_VERSION, "bogus": 1}
+    b_flat_bad = export_rfpack(
+        tmp_path / "flat_bad.rfpack.zip",
+        s2p,
+        accuracy_certificate=flat_bad,
+    )
+    with pytest.raises(ValueError):
+        runner.run_rfpack(b_flat_bad, contract=c_spec)

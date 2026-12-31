@@ -1049,10 +1049,16 @@ class ContractRunner:
         finally:
             tmp_ts.unlink(missing_ok=True)
 
+        from rfauto_contract.checks.error_bar_cert import ERROR_BAR_SCHEMA_VERSION
+
         emb_cert_raw = payloads.get("accuracy_certificate")
         auto_eb_cert: dict[str, Any] | None = (
             emb_cert_raw
-            if isinstance(emb_cert_raw, dict) and "error_bars" in emb_cert_raw
+            if isinstance(emb_cert_raw, dict)
+            and (
+                "error_bars" in emb_cert_raw
+                or emb_cert_raw.get("schema_version") == ERROR_BAR_SCHEMA_VERSION
+            )
             else None
         )
         if contract is None:
@@ -1796,7 +1802,8 @@ class ContractRunner:
 
         if payload_checks:
             merged_results = [*report.results, *payload_checks]
-            meta_keep = dict(report.metadata)
+            prev_cred = dict(report.metadata.get("credibility_states") or {})
+            meta_keep = {k: v for k, v in report.metadata.items() if k != "credibility_states"}
             if isinstance(contract, ContractSpec):
                 ref_spec = contract
             elif contract is not None:
@@ -1816,6 +1823,35 @@ class ContractRunner:
                 ref_spec, merged_results, contract_sha256=report.contract_sha256
             )
             report.metadata.update(meta_keep)
+            new_cred = dict(report.metadata.get("credibility_states") or {})
+            merged_reasons = list(new_cred.get("blocking_reasons") or [])
+            for reason in prev_cred.get("blocking_reasons") or []:
+                if reason not in merged_reasons:
+                    merged_reasons.append(reason)
+            new_cred["blocking_reasons"] = merged_reasons
+            for key in (
+                "execution_success",
+                "evidence_complete",
+                "physics_verified",
+                "numerically_converged",
+            ):
+                if prev_cred.get(key) is False:
+                    new_cred[key] = False
+            new_cred["eligible_for_ranking"] = bool(
+                new_cred.get("execution_success")
+                and new_cred.get("evidence_complete")
+                and (new_cred.get("numerically_converged") is not False)
+                and new_cred.get("physics_verified")
+            )
+            if contract is None:
+                new_cred["spec_satisfied"] = None
+                new_cred["signoff_eligible"] = False
+            else:
+                if prev_cred.get("signoff_eligible") is False:
+                    new_cred["signoff_eligible"] = False
+                if not new_cred.get("eligible_for_ranking"):
+                    new_cred["signoff_eligible"] = False
+            report.metadata["credibility_states"] = new_cred
             eb_eval_keep = report.metadata.get("error_bar_certification")
             if isinstance(eb_eval_keep, Mapping):
                 report = _apply_error_bar_verdict(report, eb_eval_keep)
