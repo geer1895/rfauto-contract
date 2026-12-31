@@ -1388,6 +1388,18 @@ def cam_signoff_cmd(
         if manifest is not None
         else {}
     )
+    if manifest is not None and any(
+        k in doc
+        for k in ("ref_copper_layers", "cand_copper_layers", "max_hausdorff_um", "xor_area_ratio")
+    ):
+        _fail_cli(
+            f"{manifest} looks like an rfauto-helm cam-equiv receipt, not a CAM signoff "
+            f"manifest. Pass it via --cam-equiv-json {manifest} instead of as the positional "
+            "[manifest] argument.",
+            code=3,
+            error_code="CAM_EQUIV_PASSED_AS_MANIFEST",
+            as_json=as_json,
+        )
     eq_docs: list[dict[str, Any]] = []
     for eq_path in cam_equiv_json or ():
         eq_docs.append(_load_json_dict(eq_path, "Helm cam-equiv JSON", as_json=as_json))

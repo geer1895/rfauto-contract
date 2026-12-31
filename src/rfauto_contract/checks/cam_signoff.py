@@ -1251,8 +1251,8 @@ def _check_cad_cam_snp_arbitration(
                 remediation_hint = (
                     f"Large complex |S_CAM-S_CAD|={max_delta_s:.4g} vs smaller magnitude delta "
                     f"{mag_diff:.4g} indicates a likely phase/reference-plane or port-polarity "
-                    f"offset{suffix}. Verify a common CAD/CAM reference plane and de-embedding "
-                    "state before signoff."
+                    f"offset{suffix}. Verify CAD and CAM .sNp files share the same port "
+                    "reference plane (not mixing de-embedded vs fixtured files) before signoff."
                 )
         if remediation_hint is None:
             remediation_hint = (

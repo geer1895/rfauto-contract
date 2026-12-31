@@ -613,8 +613,13 @@ def _compute_prototype_diagnostics(
         "derived": True,
         "optimization_used": False,
         "reflection_zeros_hz": refl_zeros_hz,
+        "reflection_zero_freqs_hz": refl_zeros_hz,
         "qe_estimate": qe_estimate,
+        "qe_from_gd": qe_estimate,
         "km_estimate": km_estimate,
+        "coupling_k_from_zeros": (
+            km_estimate if km_method == "reflection_zero_splitting" else None
+        ),
         "km_method": km_method,
         "gd_center_ns": gd_center_ns,
         "gd_edge_ns": gd_edge_ns,
@@ -862,6 +867,43 @@ def audit_filter_network(
         explicit_order=n_order,
         delta_loss=delta_loss_proto,
     )
+    fit_win_mask = win_mask
+    fit_omega_cap = 6.0
+    if not cameron["extracted"]:
+        # Distributed higher-order modes outside the near-passband window can break
+        # low-order lumped Cameron N+2 fitting on wideband sweeps. Retry tighter
+        # physically valid near-passband windows (always >= 2.5*BW half-span, spanning
+        # [-0.9, +0.9] in Omega) without relaxing fit_rmse_gate or RL >= 8 dB.
+        min_pts_req = max(15, 2 * est_order + 5)
+        for om_cap in (4.0, 3.0, 2.5):
+            sub_mask = np.abs(omega) <= om_cap
+            if int(np.sum(sub_mask)) < min_pts_req:
+                continue
+            om_sub = omega[sub_mask]
+            if float(np.min(om_sub)) > -0.9 or float(np.max(om_sub)) < 0.9:
+                continue
+            cand_sub = _extract_cameron_transversal(
+                om_sub,
+                ren.s[sub_mask],
+                max_order=min(8, max(2, est_order)),
+                fit_rmse_gate=fit_rmse_gate,
+                cond_gate=cond_gate,
+                explicit_order=n_order,
+                delta_loss=delta_loss_proto,
+            )
+            if cand_sub["extracted"]:
+                cameron = cand_sub
+                fit_win_mask = sub_mask
+                fit_omega_cap = om_cap
+                break
+            prev_rmse = cameron.get("fit_rel_rmse")
+            new_rmse = cand_sub.get("fit_rel_rmse")
+            if isinstance(new_rmse, (int, float)) and (
+                not isinstance(prev_rmse, (int, float)) or float(new_rmse) < float(prev_rmse)
+            ):
+                cameron = cand_sub
+                fit_win_mask = sub_mask
+                fit_omega_cap = om_cap
 
     # Optional/auto out-of-band port phase-loading de-embedding before Cameron N+2 extraction.
     port_phase_deembed: dict[str, Any] = {"applied": False, "reason": "disabled"}
@@ -873,8 +915,23 @@ def audit_filter_network(
                 "reason": str(est.get("reason", "insufficient_oob_points")),
             }
         elif (not cameron["extracted"]) or est.get("significant"):
-            f_w = freqs[win_mask]
+            candidate_windows: list[tuple[float, npt.NDArray[np.bool_]]] = [
+                (fit_omega_cap, fit_win_mask)
+            ]
+            if not cameron["extracted"]:
+                min_pts_req = max(15, 2 * est_order + 5)
+                for om_cap in (6.0, 4.0, 3.0, 2.5):
+                    if abs(om_cap - fit_omega_cap) < 1e-9:
+                        continue
+                    sub_mask = np.abs(omega) <= om_cap
+                    if int(np.sum(sub_mask)) < min_pts_req:
+                        continue
+                    om_sub = omega[sub_mask]
+                    if float(np.min(om_sub)) <= -0.9 and float(np.max(om_sub)) >= 0.9:
+                        candidate_windows.append((om_cap, sub_mask))
             best_cam = cameron
+            best_win_mask = fit_win_mask
+            best_om_cap = fit_omega_cap
             best_meta: dict[str, Any] = {
                 "applied": False,
                 "reason": "raw_better_or_equal",
@@ -891,36 +948,46 @@ def audit_filter_network(
                 else math.inf
             )
             # Test nominal phase estimate plus pi/2 branch for S_kk -> +/-1 ambiguity.
-            for shift_1 in (0.0, 0.5 * math.pi):
-                for shift_2 in (0.0, 0.5 * math.pi):
-                    cand_phi = [base_phi[0] + shift_1, base_phi[1] + shift_2]
-                    s_w_de = _apply_port_phase_deembed(f_w, s_w, cand_phi, base_tau)
-                    cand_cam = _extract_cameron_transversal(
-                        om_w,
-                        s_w_de,
-                        max_order=min(8, max(2, est_order)),
-                        fit_rmse_gate=fit_rmse_gate,
-                        cond_gate=cond_gate,
-                        explicit_order=n_order,
-                        delta_loss=delta_loss_proto,
-                    )
-                    if cand_cam["extracted"]:
-                        cand_rmse = float(cand_cam["fit_rel_rmse"])
-                        if (not best_cam["extracted"]) or (cand_rmse < raw_rmse - 1e-4):
-                            best_cam = cand_cam
-                            raw_rmse = cand_rmse
-                            best_meta = {
-                                "applied": True,
-                                "reason": "oob_phase_loading_removed",
-                                "estimated_phi0_deg": [
-                                    round(math.degrees(cand_phi[0]), 3),
-                                    round(math.degrees(cand_phi[1]), 3),
-                                ],
-                                "estimated_tau_ps": est["tau_ps"],
-                                "sides_used": est["sides_used"],
-                                "fit_rel_rmse_after": cand_rmse,
-                            }
+            for om_cap_c, c_mask in candidate_windows:
+                f_c = freqs[c_mask]
+                om_c = omega[c_mask]
+                s_c = ren.s[c_mask]
+                for shift_1 in (0.0, 0.5 * math.pi):
+                    for shift_2 in (0.0, 0.5 * math.pi):
+                        cand_phi = [base_phi[0] + shift_1, base_phi[1] + shift_2]
+                        s_c_de = _apply_port_phase_deembed(f_c, s_c, cand_phi, base_tau)
+                        cand_cam = _extract_cameron_transversal(
+                            om_c,
+                            s_c_de,
+                            max_order=min(8, max(2, est_order)),
+                            fit_rmse_gate=fit_rmse_gate,
+                            cond_gate=cond_gate,
+                            explicit_order=n_order,
+                            delta_loss=delta_loss_proto,
+                        )
+                        if cand_cam["extracted"]:
+                            cand_rmse = float(cand_cam["fit_rel_rmse"])
+                            if (not best_cam["extracted"]) or (cand_rmse < raw_rmse - 1e-4):
+                                best_cam = cand_cam
+                                best_win_mask = c_mask
+                                best_om_cap = om_cap_c
+                                raw_rmse = cand_rmse
+                                best_meta = {
+                                    "applied": True,
+                                    "reason": "oob_phase_loading_removed",
+                                    "estimated_phi0_deg": [
+                                        round(math.degrees(cand_phi[0]), 3),
+                                        round(math.degrees(cand_phi[1]), 3),
+                                    ],
+                                    "estimated_tau_ps": est["tau_ps"],
+                                    "sides_used": est["sides_used"],
+                                    "fit_rel_rmse_after": cand_rmse,
+                                }
+                if best_cam["extracted"]:
+                    break
             cameron = best_cam
+            fit_win_mask = best_win_mask
+            fit_omega_cap = best_om_cap
             port_phase_deembed = best_meta
         else:
             port_phase_deembed = {
@@ -929,6 +996,9 @@ def audit_filter_network(
                 "estimated_phi0_deg": est["phi0_deg"],
                 "estimated_tau_ps": est["tau_ps"],
             }
+
+    f_fit_arr = freqs[fit_win_mask]
+    fit_window_hz = [round(float(f_fit_arr[0]), 2), round(float(f_fit_arr[-1]), 2)]
 
     proto_diag = _compute_prototype_diagnostics(
         freqs,
@@ -944,6 +1014,9 @@ def audit_filter_network(
     details: dict[str, Any] = {
         "passband_detection_mode": pb_mode,
         "bw_3db_hz": round(bw_3db_hz, 2),
+        "bw_matched_hz": round(bw, 2) if pb_mode == "auto_rl_window" else None,
+        "fit_window_hz": fit_window_hz,
+        "fit_omega_max": float(fit_omega_cap),
         "f0_hz": round(f0, 2),
         "bw_hz": round(bw, 2),
         "f_low_hz": round(f_lo, 2),
