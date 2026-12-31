@@ -97,6 +97,47 @@ def _extract_network_from_mapping(payload: Mapping[str, Any]) -> tuple[NetworkDa
     return None, None
 
 
+def _extract_accuracy_cert_from_mapping(
+    payload: Mapping[str, Any],
+) -> Mapping[str, Any] | str | Path | None:
+    """Extract optional zero-trust accuracy_certificate dict/path via duck typing."""
+
+    def _coerce(val: Any) -> Mapping[str, Any] | str | Path | None:
+        if isinstance(val, (Mapping, str, Path)):
+            return val
+        return None
+
+    for key in ("accuracy_certificate", "accuracy_cert"):
+        hit = _coerce(payload.get(key))
+        if hit is not None:
+            return hit
+
+    for nest_key in ("convergence", "artifacts"):
+        nest = payload.get(nest_key)
+        if isinstance(nest, Mapping):
+            for key in ("accuracy_certificate", "accuracy_cert"):
+                hit = _coerce(nest.get(key))
+                if hit is not None:
+                    return hit
+
+    for rec_key in ("receipt", "solve_receipt"):
+        rec = payload.get(rec_key)
+        if rec is None:
+            continue
+        for key in ("accuracy_certificate", "accuracy_cert"):
+            hit = _coerce(getattr(rec, key, None))
+            if hit is not None:
+                return hit
+        for nest_key in ("convergence", "artifacts"):
+            nest = getattr(rec, nest_key, None)
+            if isinstance(nest, Mapping):
+                for key in ("accuracy_certificate", "accuracy_cert"):
+                    hit = _coerce(nest.get(key))
+                    if hit is not None:
+                        return hit
+    return None
+
+
 def _run_contract_if_present(
     payload: Mapping[str, Any],
     *,
@@ -105,6 +146,7 @@ def _run_contract_if_present(
     measured_mask: np.ndarray | None = None,
 ) -> ContractReport | None:
     runner = ContractRunner()
+    accuracy_cert = _extract_accuracy_cert_from_mapping(payload)
     if payload.get("contract_yaml"):
         loaded = load_contract_from_text(
             str(payload["contract_yaml"]), source_name="rfauto_inline.yaml"
@@ -116,8 +158,11 @@ def _run_contract_if_present(
                 nominal=nominal,
                 bounds_only=bounds_only,
                 measured_mask=measured_mask,
+                accuracy_cert=accuracy_cert,
             )
-        return runner.run_loaded(loaded, bounds_only=bounds_only)
+        return runner.run_loaded(
+            loaded, bounds_only=bounds_only, accuracy_cert=accuracy_cert
+        )
     if payload.get("contract_path"):
         loaded = load_contract(payload["contract_path"])
         if nominal is not None or bounds_only:
@@ -127,9 +172,46 @@ def _run_contract_if_present(
                 nominal=nominal,
                 bounds_only=bounds_only,
                 measured_mask=measured_mask,
+                accuracy_cert=accuracy_cert,
             )
-        return runner.run_loaded(loaded, bounds_only=bounds_only)
+        return runner.run_loaded(
+            loaded, bounds_only=bounds_only, accuracy_cert=accuracy_cert
+        )
     return None
+
+
+def _extract_credibility_summary(rep: ContractReport) -> dict[str, Any]:
+    cred = dict(rep.metadata.get("credibility_states") or {})
+    eb_eval = rep.metadata.get("error_bar_certification")
+    eb_status: str | None = (
+        str(eb_eval.get("overall_status"))
+        if isinstance(eb_eval, Mapping) and eb_eval.get("overall_status") is not None
+        else (
+            str(cred.get("error_bar_status"))
+            if cred.get("error_bar_status") is not None
+            else None
+        )
+    )
+    ev_complete = cred.get("evidence_complete")
+    signoff_eligible = cred.get("signoff_eligible")
+    eb_ok = (eb_status == "CERTIFIED_PASS") if eb_status is not None else True
+    passed = bool(
+        rep.exit_code == 0
+        and rep.forensics_clean
+        and rep.overall_status != CheckStatus.OUT_OF_SCOPE
+        and ev_complete is not False
+        and signoff_eligible is not False
+        and eb_ok
+    )
+    return {
+        "credibility_states": cred,
+        "signoff_eligible": signoff_eligible,
+        "evidence_complete": ev_complete,
+        "error_bar_status": eb_status,
+        "error_bar_certification": eb_eval if isinstance(eb_eval, Mapping) else None,
+        "passed": passed,
+        "blocked": not passed,
+    }
 
 
 class RfAutoContractHook:
@@ -165,23 +247,22 @@ class RfAutoContractHook:
                     return {"event": ev, "ok": True, "skipped": True, "reason": "no_sparam"}
                 origin = str(payload.get("artifact_origin") or "em_simulation")
                 rep = diagnose_network(net, origin=origin, measured_mask=mask)
-            cred = rep.metadata.get("credibility_states") or {}
-            ev_complete = cred.get("evidence_complete", True)
-            passed_post = bool(
-                rep.exit_code == 0
-                and rep.forensics_clean
-                and rep.overall_status != CheckStatus.OUT_OF_SCOPE
-                and ev_complete is not False
-            )
+            csum = _extract_credibility_summary(rep)
+            passed_post = bool(csum["passed"])
             return {
                 "event": ev,
                 "ok": passed_post,
                 "passed": passed_post,
+                "blocked": bool(csum["blocked"]),
                 "verdict": rep.overall_status.value,
                 "exit_code": rep.exit_code,
                 "overall_status": rep.overall_status.value,
                 "forensics_clean": rep.forensics_clean,
-                "credibility_states": cred,
+                "credibility_states": csum["credibility_states"],
+                "signoff_eligible": csum["signoff_eligible"],
+                "evidence_complete": csum["evidence_complete"],
+                "error_bar_status": csum["error_bar_status"],
+                "error_bar_certification": csum["error_bar_certification"],
                 "worst_spec_margin": rep.worst_spec_margin,
                 "rlvr_reward": (
                     rep.rlvr_reward.model_dump(mode="json")
@@ -271,8 +352,9 @@ class RfAutoContractCandidateGate:
                 candidate, nominal=net, bounds_only=(net is None), measured_mask=mask
             )
             assert rep is not None
+            csum = _extract_credibility_summary(rep)
             return {
-                "rfauto_contract_pass": bool(rep.exit_code == 0),
+                "rfauto_contract_pass": bool(csum["passed"]),
                 "rfauto_contract_forensics_clean": bool(rep.forensics_clean),
             }
 
@@ -321,10 +403,19 @@ class RfAutoContractOperation:
                 raise ValueError("Provide 'contract_path', 'contract_yaml', or a network.")
             origin = str(kwargs.get("artifact_origin") or "em_simulation")
             rep = diagnose_network(net, origin=origin, measured_mask=mask)
+        csum = _extract_credibility_summary(rep)
         return {
+            "ok": bool(csum["passed"]),
+            "passed": bool(csum["passed"]),
+            "blocked": bool(csum["blocked"]),
             "overall_status": rep.overall_status.value,
             "exit_code": rep.exit_code,
             "forensics_clean": rep.forensics_clean,
+            "credibility_states": csum["credibility_states"],
+            "signoff_eligible": csum["signoff_eligible"],
+            "evidence_complete": csum["evidence_complete"],
+            "error_bar_status": csum["error_bar_status"],
+            "error_bar_certification": csum["error_bar_certification"],
             "worst_spec_margin": rep.worst_spec_margin,
             "rlvr_reward": (
                 rep.rlvr_reward.model_dump(mode="json") if rep.rlvr_reward is not None else None
