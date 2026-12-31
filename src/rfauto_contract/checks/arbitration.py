@@ -546,12 +546,38 @@ def arbitrate_solvers(
     mag_floor_db: float | None = None,
 ) -> CheckResult:
     """Compare primary & secondary solvers with renorm, port delay/polarity check, & freq shift."""
-    if mag_floor_db is not None and (
-        isinstance(mag_floor_db, bool) or not math.isfinite(float(mag_floor_db))
-    ):
-        raise ValueError(f"mag_floor_db must be a finite number or None, got {mag_floor_db!r}.")
-    diag_floor_db = -25.0 if mag_floor_db is None else float(mag_floor_db)
-    diag_floor_lin = 10.0 ** (diag_floor_db / 20.0)
+
+    def _require_finite(
+        val: float,
+        name: str,
+        *,
+        min_val: float | None = None,
+        max_val: float | None = None,
+    ) -> float:
+        if isinstance(val, bool) or not math.isfinite(float(val)):
+            raise ValueError(f"{name} must be a finite number, got {val!r}.")
+        fval = float(val)
+        if min_val is not None and fval < min_val:
+            raise ValueError(f"{name} must be >= {min_val:g}, got {val!r}.")
+        if max_val is not None and fval > max_val:
+            raise ValueError(f"{name} must be <= {max_val:g}, got {val!r}.")
+        return fval
+
+    max_mag_diff_db = _require_finite(max_mag_diff_db, "max_mag_diff_db", min_val=0.0)
+    max_complex_rel_err = _require_finite(max_complex_rel_err, "max_complex_rel_err", min_val=0.0)
+    max_port_delay_s = _require_finite(max_port_delay_s, "max_port_delay_s", min_val=0.0)
+    noise_floor_db = _require_finite(noise_floor_db, "noise_floor_db")
+    if max_center_freq_shift_hz is not None:
+        max_center_freq_shift_hz = _require_finite(
+            max_center_freq_shift_hz, "max_center_freq_shift_hz", min_val=0.0
+        )
+    if max_center_freq_shift_pct is not None:
+        max_center_freq_shift_pct = _require_finite(
+            max_center_freq_shift_pct, "max_center_freq_shift_pct", min_val=0.0
+        )
+    if mag_floor_db is not None:
+        mag_floor_db = _require_finite(mag_floor_db, "mag_floor_db", max_val=0.0)
+    diag_floor_db = -25.0 if mag_floor_db is None else mag_floor_db
     if primary.n_ports != secondary.n_ports:
         return CheckResult(
             rule_id="checks.arbitration",
@@ -691,7 +717,7 @@ def arbitrate_solvers(
     mag1_db = np.maximum(raw_mag1_db, noise_floor_db)
     mag2_db = np.maximum(raw_mag2_db, noise_floor_db)
     diff_db = np.where(active, np.abs(mag1_db - mag2_db), 0.0)
-    above_floor = active & (np.maximum(np.abs(s_pri), np.abs(s_sec)) >= diag_floor_lin)
+    above_floor = active & (np.maximum(raw_mag1_db, raw_mag2_db) >= diag_floor_db)
     max_mag_diff_db_above_floor: float | None = (
         float(np.max(diff_db[above_floor])) if np.any(above_floor) else None
     )

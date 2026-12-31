@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import os
 import tempfile
 import zipfile
@@ -185,15 +184,17 @@ def diff(
         if max_rel_err is not None:
             arb_kw["max_complex_rel_err"] = max_rel_err
         if mag_floor_db is not None:
-            if not math.isfinite(mag_floor_db):
-                _fail_cli(
-                    f"Invalid --mag-floor-db {mag_floor_db!r}: must be finite.",
-                    code=3,
-                    error_code="INVALID_MAG_FLOOR_DB",
-                    as_json=as_json,
-                )
             arb_kw["mag_floor_db"] = mag_floor_db
-        arb = arbitrate_solvers(net_base, net_cand, **arb_kw)
+        try:
+            arb = arbitrate_solvers(net_base, net_cand, **arb_kw)
+        except ValueError as exc:
+            _fail_cli(
+                f"Input error: {exc}",
+                code=3,
+                error_code="INVALID_ARBITRATION_PARAM",
+                as_json=as_json,
+                exc=exc,
+            )
         ec = (
             2
             if arb.status == CheckStatus.FAIL and arb.tier == VerdictTier.HARD_VIOLATION
@@ -215,6 +216,14 @@ def diff(
         if ec != 0:
             raise typer.Exit(code=ec)
         return
+
+    if mag_floor_db is not None:
+        _fail_cli(
+            "--mag-floor-db requires --arbitrate.",
+            code=3,
+            error_code="INVALID_FLAGS",
+            as_json=as_json,
+        )
 
     try:
         summary = diff_networks(

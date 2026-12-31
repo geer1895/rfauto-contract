@@ -104,6 +104,36 @@ def test_a_c1_arbitration_deep_notch_diagnostics_and_opt_in_floor(tmp_path: Path
     )
     assert c_nan.exit_code == 3
 
+    # Round 2 (#368): extreme negative floor compares cleanly in dB (no overflow),
+    # positive floor rejected, non-finite thresholds rejected, --mag-floor-db requires --arbitrate.
+    res_ext_neg = arbitrate_solvers(net1, net2, mag_floor_db=-10000.0)
+    assert res_ext_neg.status == CheckStatus.FAIL
+    for bad_kw in (
+        {"mag_floor_db": 50.0},
+        {"mag_floor_db": 6200.0},
+        {"max_mag_diff_db": float("nan")},
+        {"max_mag_diff_db": float("inf")},
+        {"noise_floor_db": float("nan")},
+        {"noise_floor_db": float("inf")},
+        {"max_complex_rel_err": float("nan")},
+        {"max_port_delay_s": -1.0},
+    ):
+        with pytest.raises(ValueError):
+            arbitrate_solvers(net1, net2, **bad_kw)  # type: ignore[arg-type]
+
+    for bad_cli in (
+        ["diff", str(p1), str(p2), "--arbitrate", "--mag-floor-db", "10000", "--json"],
+        ["diff", str(p1), str(p2), "--arbitrate", "--mag-floor-db", "50", "--json"],
+        ["diff", str(p1), str(p2), "--arbitrate", "--max-delta-db", "nan", "--json"],
+        ["diff", str(p1), str(p2), "--arbitrate", "--max-delta-db", "inf", "--json"],
+        ["diff", str(p1), str(p2), "--mag-floor-db", "-25.0", "--json"],
+        ["diff", str(p1), str(p2), "--max-delta-db", "nan", "--json"],
+    ):
+        bad_proc = _RUNNER.invoke(app, bad_cli)
+        assert bad_proc.exit_code == 3, f"{bad_cli}: rc={bad_proc.exit_code} out={bad_proc.stdout}"
+        err_doc = json.loads(bad_proc.stdout)
+        assert err_doc["ok"] is False and err_doc["exit_code"] == 3
+
 
 def test_a_c2_all_41_bounds_adversarial_fuzz_zero_crash_zero_nonfinite() -> None:
     reg = create_default_bound_registry(load_entry_points=False)
