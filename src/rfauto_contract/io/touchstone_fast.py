@@ -15,7 +15,19 @@ from rfauto_contract.core.text_io import PROGRESSIVE_ENCODINGS, read_text_auto
 _PORT_NAME_RE = re.compile(r"!\s*port\s*\[\s*(\d+)\s*\]\s*=\s*(.+?)\s*$", re.IGNORECASE)
 _NOT_RENORM_RE = re.compile(r"!\s*data\s+is\s+not\s+renormalized\b", re.IGNORECASE)
 _PORT_IMP_RE = re.compile(r"!\s*port\s+impedances?\b\s*[:=]?\s*(.*)$", re.IGNORECASE)
+_FORTRAN_D_EXP_RE = re.compile(r"(?<![A-Za-z_])(\d+(?:\.\d*)?|\.\d+)[dD]([+-]?\d+)\b")
+_TIGHT_MINUS_RE = re.compile(r"(?<=[0-9.])-(?=[0-9.])")
 _FLOAT_TOKEN_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$")
+
+
+def _normalize_dirty_numeric_line(line: str) -> str:
+    """Normalize legacy Fortran D exponents and missing-space minus signs in data rows."""
+    norm = _FORTRAN_D_EXP_RE.sub(r"\1E\2", line) if ("d" in line or "D" in line) else line
+    if "-" in norm[1:]:
+        norm = _TIGHT_MINUS_RE.sub(" -", norm)
+    return norm
+
+
 _COMPLEX_TOKEN_RE = re.compile(
     r"^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)"
     r"\s*([+-])\s*"
@@ -448,7 +460,7 @@ def _parse_ts1(lines: list[str], path: Path) -> NetworkData:
             freq_scale, _, fmt, z0_val = _parse_option_tokens(clean[1:].split())
             option_seen = True
             continue
-        cleaned_lines.append(clean)
+        cleaned_lines.append(_normalize_dirty_numeric_line(clean))
 
     for idx_ln, clean in enumerate(cleaned_lines):
         if n_ports == 2:
@@ -582,11 +594,11 @@ def _parse_ts2(lines: list[str], path: Path) -> NetworkData:
             elif kw == "NETWORK DATA":
                 section = "NETWORK"
                 if rest:
-                    net_chunks.append(rest)
+                    net_chunks.append(_normalize_dirty_numeric_line(rest))
             elif kw == "NOISE DATA":
                 section = "NOISE"
                 if rest:
-                    noise_chunks.append(rest)
+                    noise_chunks.append(_normalize_dirty_numeric_line(rest))
             elif kw == "END":
                 break
             elif kw in ("MIXED-MODE ORDER", "BEGIN INFORMATION", "DEFINE DATA"):
@@ -605,9 +617,9 @@ def _parse_ts2(lines: list[str], path: Path) -> NetworkData:
         if section == "REFERENCE":
             ref_vals.extend(float(x) for x in clean.split())
         elif section == "NETWORK":
-            net_chunks.append(clean)
+            net_chunks.append(_normalize_dirty_numeric_line(clean))
         elif section == "NOISE":
-            noise_chunks.append(clean)
+            noise_chunks.append(_normalize_dirty_numeric_line(clean))
 
     if n_ports is None or n_ports <= 0:
         raise ValueError("TS2 file missing valid [Number of Ports].")
