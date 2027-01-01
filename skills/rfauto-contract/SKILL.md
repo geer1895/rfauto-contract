@@ -11,7 +11,7 @@ Use `rfauto-contract` as a read-only, deterministic physics compiler when planni
 
 1. **Zero-YAML instant X-Ray triage, fault injection, stability, TDR mm localization, IEEE 370 fixture forensics & batch verification**:
    ```bash
-   rfauto-contract diagnose <file.sNp|.ts|.cti|.mdf> --origin em_simulation|vna_measurement --eps-eff 3.48 --stability [--z-ref 50] [--diff-pairs 1,2;3,4] --json --html rf_reports/xray.html
+   rfauto-contract diagnose <file.sNp|.ts|.cti|.mdf> --origin em_simulation|vna_measurement|auto --eps-eff 3.48 --stability [--z-ref 50] [--diff-pairs 1,2;3,4] --json --html rf_reports/xray.html
    rfauto-contract inject-fault <in.sNp> --fault intergrid_non_passive --out rf_reports/fault.s2p --manifest rf_reports/manifest.json --json
    rfauto-contract filter-audit <filter.s2p> --json         # bounded deterministic TRF polish; strict RL>=8 dB, RMSE<=0.05
    rfauto-contract vna-12term <error_terms.json> --json
@@ -24,7 +24,7 @@ Use `rfauto-contract` as a read-only, deterministic physics compiler when planni
    rfauto-contract tdr <file.sNp> --eps-eff 3.48 --json
    rfauto-contract batch-verify <files...> --eps-eff 3.48 --stability --json
    rfauto-contract fixture <file> --mode 2x-thru|1x-reflect|4n|deembed --eps-eff 3.48 --json
-   rfauto-contract batch-diagnose datasets/real_world --workers 4
+   rfauto-contract batch-diagnose datasets/real_world [--origin auto|em_simulation|vna_measurement] [--origin-manifest origins.json|.csv] --workers 4
    ```
 2. **Rule taxonomy, JSON Schema export, and local zero-CDN Web Workbench (`v1.9.1`)**:
    ```bash

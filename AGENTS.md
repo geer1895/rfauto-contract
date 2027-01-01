@@ -6,11 +6,11 @@ Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Tou
 
 | Task | Command |
 | :--- | :--- |
-| Health check `.sNp`/`.ts`/`.cti`/`.mdf` | `rfauto-contract diagnose <file> --origin vna_measurement --eps-eff 3.48 --stability [--z-ref 50] [--diff-pairs 1,2;3,4] --strict --json` |
+| Health check `.sNp`/`.ts`/`.cti`/`.mdf` | `rfauto-contract diagnose <file> --origin vna_measurement\|em_simulation\|auto --eps-eff 3.48 --stability [--z-ref 50] [--diff-pairs 1,2;3,4] --strict --json` |
 | Generate starter YAML / pre-flight bounds / full check | `rfauto-contract inspect <file.sNp> --init -o rf_reports/contract.yaml` / `bounds <file.yaml> --json` / `check <file.yaml> [--accuracy-cert cert.json] --format cli,json,markdown --out-dir rf_reports/` |
 | Stability / TDR / Fixture / Filter forensics | `rfauto-contract stability <file.sNp> --json` / `tdr <file.sNp> --eps-eff 3.48 --json` / `fixture <file> --mode 2x-thru --json` / `filter-audit <filter.s2p> --json` (bounded deterministic TRF polish; strict `RL>=8 dB`, `RMSE<=0.05`) |
 | Compare two solver exports (port-delay arbitration) | `rfauto-contract diff <base.sNp> <cand.sNp> [--arbitrate [--mag-floor-db -25.0]] [--symmetric] [--fail-on-disagreement] --markdown` |
-| Batch audit / stateless verify / `.rfpack.zip` inspect | `rfauto-contract batch-diagnose <dir> --workers 4 --out rf_reports/batch.json` / `batch-verify <files...> --eps-eff 3.48 --stability --json` / `rfpack-inspect bundle.rfpack.zip --json` |
+| Batch audit / stateless verify / `.rfpack.zip` inspect | `rfauto-contract batch-diagnose <dir> [--origin-manifest origins.json\|.csv] --workers 4 --out rf_reports/batch.json` / `batch-verify <files...> --eps-eff 3.48 --stability --json` / `rfpack-inspect bundle.rfpack.zip --json` |
 | Fault injector / referee self-test / local Web UI | `rfauto-contract inject-fault <in.sNp> --fault intergrid_non_passive --out rf_reports/fault.s2p --manifest rf_reports/manifest.json --json` / `self-test` / `web --host 127.0.0.1 --port 8765` |
 | Domain tools (full flags in `SKILL.md` / `llms.txt`) | `feasibility`, `budget`, `si-pi`, `pdn`, `cam-signoff` (supports standalone `--cam-equiv-json`; `lvs.expected_nets` must list all connected nets incl. `GND`), `spurious`, `array-scan`, `ndf-stability`, `large-signal`, `vna-12term`, `trl-kit`, `rules --json` (`41` bounds, `29` metrics), `plugins --json`, `schema --kind contract\|budget\|cam` |
 

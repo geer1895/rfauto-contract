@@ -477,18 +477,40 @@ def diagnose_file(
     cache: ResultCache | None = None,
 ) -> ContractReport:
     """Load a Touchstone file and run cached or fresh X-Ray diagnosis."""
-    origin = _validate_origin(origin)
     target = Path(path).resolve()
+    origin_val = str(origin).strip()
+    if origin_val == "auto":
+        from rfauto_contract.engine.batch import infer_origin_with_reason
+
+        eff_origin, origin_reason = infer_origin_with_reason(target)
+        origin_inferred = True
+    else:
+        eff_origin = _validate_origin(origin_val)
+        origin_reason = "explicit"
+        origin_inferred = False
+
     cache_key: str | None = None
     if cache is not None:
         file_sha = hash_file_sha256(target)
-        cache_key = cache.make_key(file_sha, {"op": "diagnose", "origin": origin})
+        cache_key = cache.make_key(
+            file_sha,
+            {
+                "op": "diagnose",
+                "origin": eff_origin,
+                "origin_inferred": origin_inferred,
+                "origin_reason": origin_reason,
+            },
+        )
         hit = cache.get(cache_key)
         if hit is not None:
             return ContractReport.model_validate(hit)
 
     net = load_touchstone(target)
-    report = diagnose_network(net, origin=origin, name=target.name)
+    report = diagnose_network(net, origin=eff_origin, name=target.name)
+    if origin_inferred:
+        report.metadata["origin"] = eff_origin
+        report.metadata["origin_inferred"] = True
+        report.metadata["origin_inference_reason"] = origin_reason
     if cache is not None and cache_key is not None:
         cache.put(cache_key, report.model_dump(mode="json"))
     return report

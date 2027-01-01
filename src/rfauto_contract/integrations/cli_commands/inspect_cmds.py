@@ -15,7 +15,7 @@ import typer
 import yaml
 
 from rfauto_contract.core.text_io import read_text_auto
-from rfauto_contract.engine.batch import batch_diagnose_dir
+from rfauto_contract.engine.batch import batch_diagnose_dir, infer_origin_with_reason
 from rfauto_contract.engine.runner import ContractRunner, diff_networks
 from rfauto_contract.integrations.cli_commands._common import (
     _fail_cli,
@@ -494,7 +494,7 @@ def diagnose(
     sparam: Annotated[Path, typer.Argument(help="Touchstone (.sNp / .ts) file to X-ray.")],
     origin: Annotated[
         str,
-        typer.Option("--origin", help="Data origin: em_simulation or vna_measurement."),
+        typer.Option("--origin", help="Data origin: em_simulation, vna_measurement, or auto."),
     ] = "em_simulation",
     eps_eff: Annotated[
         float | None,
@@ -584,10 +584,18 @@ def diagnose(
 
     cert_doc = _load_json_dict(cert, "Certificate", as_json=as_json) if cert is not None else None
     ts_sha = hashlib.sha256(sparam.read_bytes()).hexdigest() if sparam.is_file() else None
+    origin_val = origin.strip()
+    if origin_val == "auto":
+        eff_origin, origin_reason = infer_origin_with_reason(sparam)
+        origin_inferred = True
+    else:
+        eff_origin = origin_val
+        origin_reason = ""
+        origin_inferred = False
     try:
         report = diagnose_network(
             net,
-            origin=origin,
+            origin=eff_origin,
             name=sparam.name,
             eps_eff=eps_eff,
             include_stability=stability,
@@ -602,6 +610,10 @@ def diagnose(
             as_json=as_json,
             exc=exc,
         )
+    if origin_inferred:
+        report.metadata["origin"] = eff_origin
+        report.metadata["origin_inferred"] = True
+        report.metadata["origin_inference_reason"] = origin_reason
     if z_ref_ohm is not None:
         report.metadata["z_ref_ohm"] = float(z_ref_ohm)
     if ts_sha is not None:
@@ -672,6 +684,13 @@ def batch_diagnose_cmd(
     origin: Annotated[
         str, typer.Option("--origin", help="auto | em_simulation | vna_measurement")
     ] = "auto",
+    origin_manifest: Annotated[
+        Path | None,
+        typer.Option(
+            "--origin-manifest",
+            help="Optional JSON dict or 2-column CSV mapping file/rel_path to origin.",
+        ),
+    ] = None,
     workers: Annotated[int, typer.Option("--workers", help="Worker process count.")] = 4,
     no_cache: Annotated[bool, typer.Option("--no-cache", help="Disable result cache.")] = False,
     out: Annotated[Path | None, typer.Option("--out", help="Optional JSON summary output.")] = None,
@@ -679,7 +698,11 @@ def batch_diagnose_cmd(
     """Run parallel content-cached X-Ray diagnosis across an entire Touchstone folder."""
     try:
         res = batch_diagnose_dir(
-            directory, origin=origin, workers=workers, use_cache=not no_cache
+            directory,
+            origin=origin,
+            workers=workers,
+            use_cache=not no_cache,
+            origin_manifest=origin_manifest,
         )
     except (FileNotFoundError, ValueError) as exc:
         _fail_cli(str(exc), code=3, error_code="BATCH_DIAGNOSE_ERROR", as_json=False, exc=exc)
