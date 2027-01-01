@@ -21,11 +21,81 @@ def _is_supported_network_file(path: Path) -> bool:
     return suf in _EXTRA_EXTS or bool(_SNP_EXT_RE.match(suf))
 
 
-def _infer_origin(path: Path) -> str:
+_EM_HEADER_SIGNATURES: tuple[str, ...] = (
+    "ansys",
+    "hfss",
+    "aedt",
+    "cst studio",
+    "cst microwave",
+    "rfauto-helm",
+    "openems",
+    "sonnet",
+    "momentum",
+    "empro",
+    "ads simulation",
+    "hpeesofsim",
+    "comsol",
+    "feko",
+)
+_VNA_HEADER_SIGNATURES: tuple[str, ...] = (
+    "rohde & schwarz",
+    "rohde&schwarz",
+    "zva",
+    "znb",
+    "zvl",
+    "znd",
+    "keysight",
+    "agilent",
+    "hewlett-packard",
+    "pna",
+    "ena",
+    "e5071",
+    "e5072",
+    "n52",
+    "anritsu",
+    "shockline",
+    "copper mountain",
+    "vector network analyzer",
+    "vna calibration",
+)
+_VNA_FILENAME_KEYWORDS: tuple[str, ...] = (
+    "vna",
+    "e5071",
+    "znb",
+    "zva",
+    "cable",
+    "bfu",
+    "measured",
+    "dut_",
+)
+
+
+def _infer_origin_with_reason(path: Path) -> tuple[str, str]:
+    """Infer network origin from header comment signatures first, then filename keywords."""
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(2048).decode("utf-8", errors="ignore")
+    except OSError:
+        head = ""
+    if head:
+        comment_lines = [
+            ln.lower()
+            for ln in head.splitlines()
+            if ln.lstrip().startswith(("!", "#"))
+        ]
+        header_text = "\n".join(comment_lines)
+        if any(sig in header_text for sig in _EM_HEADER_SIGNATURES):
+            return ("em_simulation", "header_em_signature")
+        if any(sig in header_text for sig in _VNA_HEADER_SIGNATURES):
+            return ("vna_measurement", "header_vna_signature")
     low = path.name.lower()
-    if any(k in low for k in ("vna", "e5071", "znb", "cable", "bfu", "measured", "dut_")):
-        return "vna_measurement"
-    return "em_simulation"
+    if any(k in low for k in _VNA_FILENAME_KEYWORDS):
+        return ("vna_measurement", "filename_keyword")
+    return ("em_simulation", "default_em_simulation")
+
+
+def _infer_origin(path: Path) -> str:
+    return _infer_origin_with_reason(path)[0]
 
 
 def discover_touchstone_files(root_dir: str | Path) -> list[Path]:
@@ -38,22 +108,44 @@ def discover_touchstone_files(root_dir: str | Path) -> list[Path]:
     )
 
 
-def _diagnose_one_worker(args: tuple[str, str, str]) -> dict[str, Any]:
+def _diagnose_one_worker(
+    args: tuple[str, str, str] | tuple[str, str, str, bool, str],
+) -> dict[str, Any]:
     """Top-level pickleable worker for Windows spawn ProcessPoolExecutor (read-only stateless)."""
     from rfauto_contract.services.diagnosis import diagnose_file
 
-    path_str, eff_origin, rel_key = args
+    if len(args) == 5:
+        path_str, eff_origin, rel_key, origin_inferred, origin_reason = args
+    else:
+        path_str, eff_origin, rel_key = args
+        origin_inferred, origin_reason = False, "explicit"
     path = Path(path_str)
     try:
         rep = diagnose_file(path, origin=eff_origin, cache=None)
     except TouchstoneLoadError as exc:
-        return {"file": rel_key, "status": "PARSE_ERROR", "error": str(exc)}
+        return {
+            "file": rel_key,
+            "origin": eff_origin,
+            "origin_inferred": origin_inferred,
+            "origin_inference_reason": origin_reason,
+            "status": "PARSE_ERROR",
+            "error": str(exc),
+        }
     except Exception as exc:  # noqa: BLE001
-        return {"file": rel_key, "status": "RUNTIME_ERROR", "error": str(exc)}
+        return {
+            "file": rel_key,
+            "origin": eff_origin,
+            "origin_inferred": origin_inferred,
+            "origin_inference_reason": origin_reason,
+            "status": "RUNTIME_ERROR",
+            "error": str(exc),
+        }
     by_id = {r.rule_id: r.status.value for r in rep.results}
     return {
         "file": rel_key,
         "origin": eff_origin,
+        "origin_inferred": origin_inferred,
+        "origin_inference_reason": origin_reason,
         "status": rep.overall_status.value,
         "n_ports": rep.metadata.get("n_ports"),
         "n_freqs": rep.metadata.get("n_freqs"),
@@ -99,18 +191,31 @@ def batch_diagnose_dir(
 
     root_resolved = Path(root_dir).resolve()
     items: list[dict[str, Any]] = []
-    uncached_tasks: list[tuple[str, str, str, str | None]] = []
+    uncached_tasks: list[tuple[str, str, str, bool, str, str | None]] = []
     for p in files:
         try:
             rel_key = p.resolve().relative_to(root_resolved).as_posix()
         except ValueError:
             rel_key = p.name
-        eff_origin = _infer_origin(p) if origin == "auto" else origin
+        if origin == "auto":
+            eff_origin, origin_reason = _infer_origin_with_reason(p)
+            origin_inferred = True
+        else:
+            eff_origin, origin_reason = origin, "explicit"
+            origin_inferred = False
         cache_key: str | None = None
         if cache is not None:
             try:
                 sha = hash_file_sha256(p)
-                cache_key = cache.make_key(sha, {"batch_item": True, "origin": eff_origin})
+                cache_key = cache.make_key(
+                    sha,
+                    {
+                        "batch_item": True,
+                        "origin": eff_origin,
+                        "origin_inferred": origin_inferred,
+                        "origin_reason": origin_reason,
+                    },
+                )
                 cached = cache.get(cache_key)
                 if cached is not None:
                     entry = dict(cached)
@@ -119,19 +224,23 @@ def batch_diagnose_dir(
                     continue
             except OSError:
                 cache_key = None
-        uncached_tasks.append((str(p), eff_origin, rel_key, cache_key))
+        uncached_tasks.append(
+            (str(p), eff_origin, rel_key, origin_inferred, origin_reason, cache_key)
+        )
 
     executor_used = "serial"
     fresh_results: list[tuple[str | None, dict[str, Any]]] = []
     if workers <= 1 or len(uncached_tasks) <= 1:
-        for path_str, eff_origin, rel_key, ckey in uncached_tasks:
-            fresh_results.append((ckey, _diagnose_one_worker((path_str, eff_origin, rel_key))))
+        for path_str, eff_origin, rel_key, oi, oreason, ckey in uncached_tasks:
+            fresh_results.append(
+                (ckey, _diagnose_one_worker((path_str, eff_origin, rel_key, oi, oreason)))
+            )
     elif exec_mode in ("process", "auto"):
         try:
             with ProcessPoolExecutor(max_workers=workers) as proc_pool:
                 fut_map = {
-                    proc_pool.submit(_diagnose_one_worker, (ps, org, rk)): ckey
-                    for ps, org, rk, ckey in uncached_tasks
+                    proc_pool.submit(_diagnose_one_worker, (ps, org, rk, oi, oreason)): ckey
+                    for ps, org, rk, oi, oreason, ckey in uncached_tasks
                 }
                 for fut in as_completed(fut_map):
                     fresh_results.append((fut_map[fut], fut.result()))
@@ -139,8 +248,8 @@ def batch_diagnose_dir(
         except (OSError, PermissionError):
             with ThreadPoolExecutor(max_workers=workers) as thr_pool:
                 fut_map = {
-                    thr_pool.submit(_diagnose_one_worker, (ps, org, rk)): ckey
-                    for ps, org, rk, ckey in uncached_tasks
+                    thr_pool.submit(_diagnose_one_worker, (ps, org, rk, oi, oreason)): ckey
+                    for ps, org, rk, oi, oreason, ckey in uncached_tasks
                 }
                 for fut in as_completed(fut_map):
                     fresh_results.append((fut_map[fut], fut.result()))
@@ -148,8 +257,8 @@ def batch_diagnose_dir(
     else:
         with ThreadPoolExecutor(max_workers=workers) as thr_pool:
             fut_map = {
-                thr_pool.submit(_diagnose_one_worker, (ps, org, rk)): ckey
-                for ps, org, rk, ckey in uncached_tasks
+                thr_pool.submit(_diagnose_one_worker, (ps, org, rk, oi, oreason)): ckey
+                for ps, org, rk, oi, oreason, ckey in uncached_tasks
             }
             for fut in as_completed(fut_map):
                 fresh_results.append((fut_map[fut], fut.result()))

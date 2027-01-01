@@ -417,12 +417,12 @@ END
     sub.mkdir()
     p_s10 = sub / "demo.s10p"
     p_s10.write_text("# GHz S RI R 50\n", encoding="utf-8")
-    p_cti = sub / "aux.cti"
+    p_cti = sub / "notaux.cti"
     p_cti.write_text(cti_txt, encoding="utf-8")
     found = discover_touchstone_files(tmp_path)
     assert p_s10 in found and p_cti in found
     bd = batch_diagnose_dir(tmp_path, workers=1, use_cache=False)
-    assert any(it["file"] == "nested/aux.cti" for it in bd["items"])
+    assert any(it["file"] == "nested/notaux.cti" for it in bd["items"])
 
     # batch_verify honors eps_eff with contract
     c_yaml = tmp_path / "c.yaml"

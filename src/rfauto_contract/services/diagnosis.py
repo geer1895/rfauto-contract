@@ -220,55 +220,79 @@ def diagnose_network(
     per_port_tdr: list[dict[str, Any]] = []
     worst_tdr = None
     if net.is_finite and net.is_freq_strictly_ascending and net.n_freqs >= 8:
-        z0_row = net.z0_matrix()[0]
-        port_z_refs: list[float] = []
-        for p_idx in range(net.n_ports):
-            zr = float(np.real(z0_row[p_idx]))
-            port_z_refs.append(zr if np.isfinite(zr) and zr > 0.0 else 50.0)
-        all_ports = list(range(1, net.n_ports + 1))
-        uniform_z_ref = len(set(round(z, 6) for z in port_z_refs)) == 1
-        if uniform_z_ref:
-            batch_profs = compute_tdr_profiles_batch(
-                net, ports=all_ports, z_ref=port_z_refs[0]
+        z0_mat = net.z0_matrix()
+        nonpositive_mask = ~np.isfinite(z0_mat.real) | (z0_mat.real <= 0.0)
+        if bool(np.any(nonpositive_mask)):
+            bad_ports = [
+                int(p_idx) + 1
+                for p_idx in range(net.n_ports)
+                if bool(np.any(nonpositive_mask[:, p_idx]))
+            ]
+            worst_tdr = CheckResult(
+                rule_id="checks.tdr",
+                category="forensics",
+                tier=VerdictTier.CONDITIONAL_BOUND,
+                status=CheckStatus.OUT_OF_SCOPE,
+                message=(
+                    "TDR skipped: port reference impedance has non-positive real part "
+                    "(Re(z0) <= 0); power-wave renormalization is undefined."
+                ),
+                details={
+                    "reason_code": "NON_POSITIVE_REAL_Z0",
+                    "nonpositive_ports": bad_ports,
+                },
             )
         else:
-            # Group ports sharing z_ref so we avoid per-port redundant IFFTs.
-            prof_by_port: dict[int, Any] = {}
-            by_z: dict[float, list[int]] = {}
-            for p_idx, z_ref_p in enumerate(port_z_refs, start=1):
-                by_z.setdefault(round(z_ref_p, 6), []).append(p_idx)
-            for z_key, p_group in by_z.items():
-                grp_profs = compute_tdr_profiles_batch(net, ports=p_group, z_ref=z_key)
-                for p_num, p_prof in zip(p_group, grp_profs, strict=True):
-                    prof_by_port[p_num] = p_prof
-            batch_profs = [prof_by_port[p] for p in all_ports]
-        worst_port_idx = 1
-        worst_precursor = -1.0
-        for p_idx, (z_ref_p, prof) in enumerate(
-            zip(port_z_refs, batch_profs, strict=True), start=1
-        ):
-            loc = localize_tdr_fault(prof, z_ref=z_ref_p, eps_eff=eps_eff)
-            p_status = CheckStatus.WARN if prof.precursor_energy_ratio > 0.05 else CheckStatus.PASS
-            tdr_entry: dict[str, Any] = {
-                "port": p_idx,
-                "z_ref_ohm": z_ref_p,
-                "status": p_status.value,
-                "z_min_ohm": prof.z_min_ohm,
-                "z_max_ohm": prof.z_max_ohm,
-                "peak_discontinuity_ps": prof.peak_discontinuity_time_s * 1e12,
-                "precursor_energy_ratio": prof.precursor_energy_ratio,
-                "fault_localization": loc,
-            }
-            p_label = port_name_for_index(net, p_idx)
-            if p_label is not None:
-                tdr_entry["port_name"] = p_label
-            per_port_tdr.append(tdr_entry)
-            if prof.precursor_energy_ratio > worst_precursor:
-                worst_precursor = prof.precursor_energy_ratio
-                worst_port_idx = p_idx
-        worst_tdr = check_tdr_profile(
-            net, port=worst_port_idx, z_ref=port_z_refs[worst_port_idx - 1], eps_eff=eps_eff
-        )
+            z0_row = z0_mat[0]
+            port_z_refs = [float(np.real(z0_row[p_idx])) for p_idx in range(net.n_ports)]
+            all_ports = list(range(1, net.n_ports + 1))
+            uniform_z_ref = len(set(round(z, 6) for z in port_z_refs)) == 1
+            if uniform_z_ref:
+                batch_profs = compute_tdr_profiles_batch(
+                    net, ports=all_ports, z_ref=port_z_refs[0]
+                )
+            else:
+                # Group ports sharing z_ref so we avoid per-port redundant IFFTs.
+                prof_by_port: dict[int, Any] = {}
+                by_z: dict[float, list[int]] = {}
+                for p_idx, z_ref_p in enumerate(port_z_refs, start=1):
+                    by_z.setdefault(round(z_ref_p, 6), []).append(p_idx)
+                for z_key, p_group in by_z.items():
+                    grp_profs = compute_tdr_profiles_batch(net, ports=p_group, z_ref=z_key)
+                    for p_num, p_prof in zip(p_group, grp_profs, strict=True):
+                        prof_by_port[p_num] = p_prof
+                batch_profs = [prof_by_port[p] for p in all_ports]
+            worst_port_idx = 1
+            worst_precursor = -1.0
+            for p_idx, (z_ref_p, prof) in enumerate(
+                zip(port_z_refs, batch_profs, strict=True), start=1
+            ):
+                loc = localize_tdr_fault(prof, z_ref=z_ref_p, eps_eff=eps_eff)
+                p_status = (
+                    CheckStatus.WARN
+                    if prof.precursor_energy_ratio > 0.05
+                    else CheckStatus.PASS
+                )
+                tdr_entry: dict[str, Any] = {
+                    "port": p_idx,
+                    "z_ref_ohm": z_ref_p,
+                    "status": p_status.value,
+                    "z_min_ohm": prof.z_min_ohm,
+                    "z_max_ohm": prof.z_max_ohm,
+                    "peak_discontinuity_ps": prof.peak_discontinuity_time_s * 1e12,
+                    "precursor_energy_ratio": prof.precursor_energy_ratio,
+                    "fault_localization": loc,
+                }
+                p_label = port_name_for_index(net, p_idx)
+                if p_label is not None:
+                    tdr_entry["port_name"] = p_label
+                per_port_tdr.append(tdr_entry)
+                if prof.precursor_energy_ratio > worst_precursor:
+                    worst_precursor = prof.precursor_energy_ratio
+                    worst_port_idx = p_idx
+            worst_tdr = check_tdr_profile(
+                net, port=worst_port_idx, z_ref=port_z_refs[worst_port_idx - 1], eps_eff=eps_eff
+            )
     else:
         worst_tdr = check_tdr_profile(net, port=1, eps_eff=eps_eff)
     if worst_tdr is not None:

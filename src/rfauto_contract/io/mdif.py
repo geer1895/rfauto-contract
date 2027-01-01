@@ -196,6 +196,11 @@ def parse_mdif_text(
             in_block = True
             parts = line.split(None, 1)
             block_name = parts[1].strip() if len(parts) > 1 else f"block_{len(blocks)}"
+            if block_name.upper() == "DSCRDATA":
+                raise TouchstoneLoadError(
+                    f"Unsupported non-S-parameter MDIF block {block_name!r} "
+                    f"(discrete/metadata block)."
+                )
             header_cols = []
             rows = []
             continue
@@ -211,7 +216,13 @@ def parse_mdif_text(
                 # Preserve (real)/(imag)/(complex) qualifiers for column-offset tracking.
                 header_cols = line[1:].split()
             else:
-                rows.append([float(x) for x in line.replace(",", " ").split()])
+                try:
+                    rows.append([float(x) for x in line.replace(",", " ").split()])
+                except ValueError as exc:
+                    raise TouchstoneLoadError(
+                        f"Unsupported non-S-parameter or non-numeric MDIF block "
+                        f"{block_name!r}: {exc}"
+                    ) from exc
 
     if not blocks:
         raise TouchstoneLoadError("MDIF file contains no valid BEGIN..END data blocks.")

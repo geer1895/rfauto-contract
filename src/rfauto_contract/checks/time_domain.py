@@ -357,7 +357,29 @@ def check_tdr_profile(
             message="Abstained: TDR requires >= 8 finite strictly ascending frequency points.",
         )
 
-    eff_z_ref = float(z_ref) if z_ref is not None else float(np.real(net.z0_matrix()[0, port - 1]))
+    z0_mat = net.z0_matrix()
+    nonpositive_mask = ~np.isfinite(z0_mat.real) | (z0_mat.real <= 0.0)
+    if bool(np.any(nonpositive_mask)):
+        bad_ports = [
+            int(p_idx) + 1
+            for p_idx in range(net.n_ports)
+            if bool(np.any(nonpositive_mask[:, p_idx]))
+        ]
+        return CheckResult(
+            rule_id="checks.tdr",
+            category="forensics",
+            tier=VerdictTier.CONDITIONAL_BOUND,
+            status=CheckStatus.OUT_OF_SCOPE,
+            message=(
+                "TDR skipped: port reference impedance has non-positive real part "
+                "(Re(z0) <= 0); power-wave renormalization is undefined."
+            ),
+            details={
+                "reason_code": "NON_POSITIVE_REAL_Z0",
+                "nonpositive_ports": bad_ports,
+            },
+        )
+    eff_z_ref = float(z_ref) if z_ref is not None else float(np.real(z0_mat[0, port - 1]))
     if not math.isfinite(eff_z_ref) or eff_z_ref <= 0.0:
         eff_z_ref = 50.0
     prof = compute_tdr_profile(net, port=port, z_ref=eff_z_ref, method=method)

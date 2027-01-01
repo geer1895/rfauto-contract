@@ -5,13 +5,17 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+_BUNDLED_PRESETS_DIR = Path(__file__).resolve().parents[1] / "data" / "presets"
 _REAL_WORLD_DIR = Path(__file__).resolve().parents[3] / "datasets" / "real_world"
 
 
 def _preset_dataset_path(filename: str) -> str:
     """Resolve a bundled real_world sample dynamically (zero hardcoded machine path)."""
-    candidate = _REAL_WORLD_DIR / filename
-    return str(candidate.resolve()) if candidate.is_file() else filename
+    for base in (_BUNDLED_PRESETS_DIR, _REAL_WORLD_DIR):
+        candidate = base / filename
+        if candidate.is_file():
+            return str(candidate.resolve())
+    return filename
 
 SYSTEM_KEYS: frozenset[str] = frozenset(
     {
