@@ -170,6 +170,20 @@ def test_v1100_main_module_exists(rel: str) -> None:
     assert (REPO_ROOT / rel).is_file()
 
 
+def test_v1100_sdist_covers_wheel_force_include_presets() -> None:
+    import tomllib
+
+    data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    hatch = data["tool"]["hatch"]["build"]["targets"]
+    force_inc = hatch["wheel"]["force-include"]
+    sdist_inc = {p.lstrip("/") for p in hatch["sdist"]["include"]}
+    for src_rel in force_inc:
+        assert (REPO_ROOT / src_rel).is_file(), f"Missing force-include source: {src_rel}"
+        assert src_rel in sdist_inc, (
+            f"wheel.force-include {src_rel!r} missing from sdist.include (breaks sdist->wheel)"
+        )
+
+
 def test_v1100_redteam_strict_origin_symmetric_passivity_and_reasons(tmp_path: Path) -> None:
     from rfauto_contract.bounds.registry import create_default_bound_registry
     from rfauto_contract.checks.filter_forensics import audit_filter_network
