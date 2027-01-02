@@ -19,7 +19,7 @@ Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Tou
 | Exit | Meaning | Agent Action |
 | :--- | :--- | :--- |
 | `0` | `PASS` (or auto-detected active-expected `WARN`) | Inspect per-rule `status` — never confuse `WARN` with full passive compliance. |
-| `1` | `FAIL` (spec mask, yield, passive/Tier-2 fail) or incomplete-evidence `OUT_OF_SCOPE` | Read `root_causes`, `worst_freq_hz`, signed `margin`, and `remediation_hint` (`OUT_OF_SCOPE` = missing evidence, not proven pass). |
+| `1` | `FAIL` (spec mask, yield, passive/Tier-2 fail) or incomplete-evidence `OUT_OF_SCOPE` (`diff` preserves `0` unless `--fail-on-out-of-scope`) | Read `root_causes`, `worst_freq_hz`, signed `margin`, and `remediation_hint` (`OUT_OF_SCOPE` = missing evidence, not proven pass). |
 | `2` | `HARD_VIOLATION` (corrupt data, Tier-1 axiom) or lock mismatch | Stop optimizing; axiom violated, data corrupt, or tamper-lock changed. |
 | `3` | Schema / unknown bound key / I/O / parse error | Fix YAML syntax, explicit units, unknown keys (`41/41` strict allowlist), or path. |
 

@@ -516,6 +516,11 @@ def _parse_ts1(lines: list[str], path: Path) -> NetworkData:
     if has_pi and parsed_z0 is not None:
         z0_arr = parsed_z0
     port_names, is_renorm, hdr_warnings = parse_touchstone_comments(lines, n_ports)
+    if not (bool(np.all(np.isfinite(freqs))) and bool(np.all(np.isfinite(s_mat)))):
+        hdr_warnings = (
+            *hdr_warnings,
+            "NON_FINITE_DATA: Touchstone contains NaN or Inf values in frequency or S-parameters.",
+        )
     noise: NoiseData | None = None
     if n_ports == 2 and noise_chunks:
         noise_arr = np.fromstring(" ".join(noise_chunks), sep=" ", dtype=np.float64)
@@ -669,6 +674,11 @@ def _parse_ts2(lines: list[str], path: Path) -> NetworkData:
     if has_pi and parsed_z0 is not None and not ref_vals:
         z0_arr = parsed_z0
     port_names, is_renorm, hdr_warnings = parse_touchstone_comments(lines, n_ports)
+    if not (bool(np.all(np.isfinite(freqs))) and bool(np.all(np.isfinite(s_mat)))):
+        hdr_warnings = (
+            *hdr_warnings,
+            "NON_FINITE_DATA: Touchstone contains NaN or Inf values in frequency or S-parameters.",
+        )
     # Touchstone 2.x spec: [Noise Data] Rn is normalized to the option line # ... R <val>.
     z0_noise = float(z0_default)
 

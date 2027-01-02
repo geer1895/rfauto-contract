@@ -10,6 +10,7 @@ from typing import Annotated, Any
 
 import typer
 
+from rfauto_contract.core.enums import CheckStatus
 from rfauto_contract.core.models import NetworkData
 from rfauto_contract.engine.runner import ContractRunner
 from rfauto_contract.integrations.cli_commands._common import (
@@ -78,7 +79,7 @@ def check(
     ] = None,
 ) -> None:
     """Run full physical contract verification (bounds -> forensics -> specs -> corners -> arb)."""
-    err_as_json = out_dir is None and "json" in [
+    err_as_json = "json" in [
         f.strip().lower() for f in fmt.split(",") if f.strip()
     ]
     try:
@@ -247,6 +248,11 @@ def bounds(
 
     report = ContractRunner().run_loaded(loaded, bounds_only=True)
     if as_json:
+        for res_item in report.results:
+            if res_item.status == CheckStatus.OUT_OF_SCOPE and not (
+                res_item.details or {}
+            ).get("reason_code"):
+                res_item.details["reason_code"] = "OUT_OF_SCOPE"
         typer.echo(
             f"[rf-contract] {report.overall_status.value} (exit {report.exit_code})",
             err=True,

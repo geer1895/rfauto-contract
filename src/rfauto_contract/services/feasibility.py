@@ -600,6 +600,16 @@ def compute_feasibility_map(
                 )
     any_warn_strict = strict and any(ax["status"] == "WARN" for ax in axes.values())
     feasible = (not any_fail) and (not any_warn_strict)
+    prior_warnings: list[str] = []
+    unverified_prior_count = 0
+    for pt in priors_clean:
+        if pt.get("source") == "prior_point" and pt.get("physics_verified") is not True:
+            unverified_prior_count += 1
+            prior_warnings.append(
+                f"Prior point {pt.get('label')!r} has physics_verified="
+                f"{pt.get('physics_verified')!r} (unverified); treat derived feasibility "
+                "guidance as advisory only."
+            )
     result: dict[str, Any] = {
         "schema_version": "1.0",
         "derived": True,
@@ -609,6 +619,8 @@ def compute_feasibility_map(
         "feasible": feasible,
         "reasons": reasons,
         "target_violations": target_reasons,
+        "warnings": prior_warnings,
+        "unverified_prior_count": unverified_prior_count,
         "inputs": {
             "f_ghz": round(f_ghz, 6),
             "bw_frac": round(bw_frac, 6),

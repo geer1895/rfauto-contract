@@ -54,7 +54,7 @@ Use `rfauto-contract` as a read-only, deterministic physics compiler when planni
 | Exit | Meaning | Action |
 | :--- | :--- | :--- |
 | `0` | `PASS` (or auto-detected active-expected `WARN`) | Read `interpretation`: passivity/causality alone do not prove mask compliance. |
-| `1` | `FAIL` / passive or Tier-2 fail / incomplete-evidence `OUT_OF_SCOPE` | Check `root_causes`, `worst_freq_hz`, signed `margin`, `remediation_hint` (`OUT_OF_SCOPE` = missing precondition/evidence, never pass). |
+| `1` | `FAIL` / passive or Tier-2 fail / incomplete-evidence `OUT_OF_SCOPE` (`diff` preserves `0` unless `--fail-on-out-of-scope`) | Check `root_causes`, `worst_freq_hz`, signed `margin`, `remediation_hint` (`OUT_OF_SCOPE` = missing precondition/evidence, never pass). |
 | `2` | `HARD_VIOLATION` (corrupt data, Tier-1 axiom) / lock tamper | Stop optimizing immediately; spec/data violates a hard axiom, data is corrupt, or lock changed. |
 | `3` | Schema / unknown bound key / I/O / input error | Fix YAML syntax, units, unknown keys (`41/41` strict allowlist), or file path. |
 

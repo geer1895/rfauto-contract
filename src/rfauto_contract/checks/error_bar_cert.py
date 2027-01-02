@@ -180,6 +180,13 @@ def parse_error_bars_cert(cert_doc: Mapping[str, Any]) -> dict[str, Any]:
                     f"validity_domain.z0_ref_ohm must be finite > 0, got {z0v!r}."
                 )
 
+    raw_num_conv = cert_doc.get("numerically_converged", eb.get("numerically_converged"))
+    if raw_num_conv is not None and not isinstance(raw_num_conv, bool):
+        raise ValueError(
+            f"numerically_converged must be a boolean or null, got {raw_num_conv!r}."
+        )
+    num_conv: bool | None = raw_num_conv
+
     return {
         "schema_version": ERROR_BAR_SCHEMA_VERSION,
         "freqs_hz": freqs,
@@ -192,6 +199,7 @@ def parse_error_bars_cert(cert_doc: Mapping[str, Any]) -> dict[str, Any]:
         "port_mode_diag": pm_diag,
         "febi_quadrature_diag": dict(febi_raw) if febi_raw is not None else None,
         "validity_domain": vd,
+        "numerically_converged": num_conv,
     }
 
 
@@ -224,12 +232,42 @@ def evaluate_error_bar_certification(
     spec: ContractSpec,
     nominal: NetworkData | None,
     report: ContractReport,
-    cert_doc: Mapping[str, Any],
+    cert_doc: Mapping[str, Any] | None,
     *,
     z_ref_ohm: float = 50.0,
     measured_mask: np.ndarray | None = None,
 ) -> dict[str, Any]:
     """Certify contract spec rules under exact nonlinear ``|S(f)| +/- delta_s_bar(f)`` bounds."""
+    if cert_doc is None:
+        missing_rules = [
+            {
+                "rule_id": rule.id,
+                "metric": rule.metric,
+                "band_hz": [float(rule.band_hz[0]), float(rule.band_hz[1])],
+                "op": rule.op.value,
+                "limit": rule.limit,
+                "nominal_status": None,
+                "status": CERT_UNESTIMATED,
+                "reason": "missing_accuracy_certificate",
+            }
+            for rule in spec.specs
+        ]
+        return {
+            "schema_version": ERROR_BAR_SCHEMA_VERSION,
+            "overall_status": CERT_UNESTIMATED,
+            "signoff_eligible_under_error_bar": False,
+            "unestimated_discretization": True,
+            "partial_error_bar": False,
+            "all_zero_error_bars": False,
+            "zero_or_null_components": True,
+            "higher_order_mode_blocked": False,
+            "port_mode_diag": None,
+            "febi_quadrature_diag": None,
+            "validity_domain": None,
+            "numerically_converged": None,
+            "rules": missing_rules,
+        }
+
     eb = parse_error_bars_cert(cert_doc)
     cert_freqs = np.asarray(eb["freqs_hz"], dtype=np.float64)
     cert_bars_list: list[float] | None = eb["s_param_error_bar_abs"]
@@ -243,8 +281,24 @@ def evaluate_error_bar_certification(
         and pm_diag.get("waveport_n_modes") == 1
     )
     is_partial_eb = bool(eb["partial_error_bar"])
+    amr_val = eb["discrete_amr_delta_s"]
+    res_val = eb["solver_residual_bound"]
+    has_required_components = (
+        amr_val is not None
+        and float(amr_val) > 0.0
+        and res_val is not None
+        and float(res_val) > 0.0
+    )
+    all_bars_zero = cert_bars is not None and (
+        cert_bars.size == 0 or not bool(np.any(cert_bars > 0.0))
+    )
+    zero_or_null_components = not has_required_components
     unestimated_global = bool(
-        eb["unestimated_discretization"] or is_partial_eb or cert_bars is None
+        eb["unestimated_discretization"]
+        or is_partial_eb
+        or cert_bars is None
+        or zero_or_null_components
+        or all_bars_zero
     )
 
     m_arr: np.ndarray | None = None
@@ -309,11 +363,14 @@ def evaluate_error_bar_certification(
             continue
         if unestimated_global or cert_bars is None:
             entry["status"] = CERT_UNESTIMATED
-            entry["reason"] = (
-                "partial_error_bar"
-                if (is_partial_eb and not eb["unestimated_discretization"])
-                else "unestimated_discretization"
-            )
+            if eb["unestimated_discretization"] or cert_bars is None:
+                entry["reason"] = "unestimated_discretization"
+            elif is_partial_eb:
+                entry["reason"] = "partial_error_bar"
+            elif zero_or_null_components:
+                entry["reason"] = "missing_or_zero_error_bar_components"
+            else:
+                entry["reason"] = "all_zero_error_bars"
             rule_certs.append(entry)
             continue
         if eff_net is None:
@@ -374,6 +431,11 @@ def evaluate_error_bar_certification(
             continue
 
         d_bar = np.interp(sub_f, cert_freqs, cert_bars)
+        if not bool(np.all(d_bar > 0.0)):
+            entry["status"] = CERT_UNESTIMATED
+            entry["reason"] = "zero_error_bar_in_band"
+            rule_certs.append(entry)
+            continue
         mag_lo = np.maximum(s_mag - d_bar, 1e-12)
         mag_hi = s_mag + d_bar
 
@@ -444,10 +506,13 @@ def evaluate_error_bar_certification(
         "signoff_eligible_under_error_bar": overall == CERT_PASS,
         "unestimated_discretization": eb["unestimated_discretization"],
         "partial_error_bar": eb["partial_error_bar"],
+        "all_zero_error_bars": all_bars_zero,
+        "zero_or_null_components": zero_or_null_components,
         "higher_order_mode_blocked": higher_order_blocked,
         "port_mode_diag": eb["port_mode_diag"],
         "febi_quadrature_diag": eb["febi_quadrature_diag"],
         "validity_domain": eb["validity_domain"],
+        "numerically_converged": eb["numerically_converged"],
         "rules": rule_certs,
     }
 

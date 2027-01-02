@@ -157,9 +157,18 @@ def diff(
             exc=exc,
         )
 
+    if not (net_base.is_finite and net_cand.is_finite):
+        _fail_cli(
+            "Input error: non-finite frequency or S-parameter values (NaN/Inf) "
+            "are not allowed in diff.",
+            code=3,
+            error_code="INPUT_LOAD_ERROR",
+            as_json=as_json,
+        )
+
     if arbitrate:
         from rfauto_contract.checks.arbitration import arbitrate_solvers
-        from rfauto_contract.core.enums import CheckStatus, VerdictTier
+        from rfauto_contract.core.enums import CheckStatus
         from rfauto_contract.core.ports import infer_port_alignment, permute_network
 
         if parsed_port_map is not None:
@@ -196,16 +205,12 @@ def diff(
                 exc=exc,
             )
         ec = (
-            2
-            if arb.status == CheckStatus.FAIL and arb.tier == VerdictTier.HARD_VIOLATION
-            else (
-                1
-                if (
-                    arb.status == CheckStatus.FAIL
-                    or (fail_on_out_of_scope and arb.status == CheckStatus.OUT_OF_SCOPE)
-                )
-                else 0
+            1
+            if (
+                arb.status == CheckStatus.FAIL
+                or (fail_on_out_of_scope and arb.status == CheckStatus.OUT_OF_SCOPE)
             )
+            else 0
         )
         data = arb.model_dump(mode="json")
         data["exit_code"] = ec
@@ -620,6 +625,23 @@ def diagnose(
         report.metadata["touchstone_sha256"] = ts_sha
     if cert_doc is not None:
         report.metadata["accuracy_certificate"] = cert_doc
+        raw_num_conv = cert_doc.get("numerically_converged")
+        if isinstance(raw_num_conv, bool):
+            cred = dict(report.metadata.get("credibility_states") or {})
+            cred["numerically_converged"] = raw_num_conv
+            if not raw_num_conv:
+                from rfauto_contract.core.enums import CheckStatus
+
+                cred["eligible_for_ranking"] = False
+                cred["signoff_eligible"] = False
+                b_reasons = list(cred.get("blocking_reasons") or [])
+                if "numerically_not_converged" not in b_reasons:
+                    b_reasons.append("numerically_not_converged")
+                cred["blocking_reasons"] = b_reasons
+                if report.overall_status.value in ("PASS", "WARN"):
+                    report.overall_status = CheckStatus.OUT_OF_SCOPE
+                report.exit_code = max(int(report.exit_code), 1)
+            report.metadata["credibility_states"] = cred
     kb_notes = _query_kb_notes_optional(
         kb_home, list(report.metadata.get("root_causes") or []), limit=3
     )

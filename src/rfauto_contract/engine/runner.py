@@ -169,19 +169,38 @@ def _apply_error_bar_verdict(
     cred = dict(report.metadata.get("credibility_states") or {})
     eb_status = str(eb_eval["overall_status"])
     cred["error_bar_status"] = eb_status
+    num_conv = eb_eval.get("numerically_converged")
+    reasons = list(cred.get("blocking_reasons") or [])
+    changed = False
+    new_ec = int(report.exit_code)
+    new_overall = report.overall_status
+
+    if isinstance(num_conv, bool):
+        cred["numerically_converged"] = num_conv
+        if not num_conv:
+            cred["eligible_for_ranking"] = False
+            cred["signoff_eligible"] = False
+            if "numerically_not_converged" not in reasons:
+                reasons.append("numerically_not_converged")
+            new_ec = max(new_ec, 1)
+            if new_overall in (CheckStatus.PASS, CheckStatus.WARN):
+                new_overall = CheckStatus.OUT_OF_SCOPE
+            changed = True
+
     if eb_status != CERT_PASS:
         cred["signoff_eligible"] = False
-        reasons = list(cred.get("blocking_reasons") or [])
         tag = f"error_bar:{eb_status.lower()}"
         if tag not in reasons:
             reasons.append(tag)
-        cred["blocking_reasons"] = reasons
-        new_ec = max(int(report.exit_code), 1)
-        new_overall = report.overall_status
+        new_ec = max(new_ec, 1)
         if eb_status == CERT_FAIL and new_ec < 2:
             new_overall = CheckStatus.FAIL
         elif new_overall in (CheckStatus.PASS, CheckStatus.WARN):
             new_overall = CheckStatus.OUT_OF_SCOPE
+        changed = True
+
+    cred["blocking_reasons"] = reasons
+    if changed:
         return report.model_copy(
             update={
                 "overall_status": new_overall,

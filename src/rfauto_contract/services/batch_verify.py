@@ -91,6 +91,7 @@ def verify_single_network(
             "ok": False,
             "status": CheckStatus.ERROR.value,
             "exit_code": 3,
+            "reason_code": "INPUT_LOAD_ERROR",
             "error": str(exc),
             "elapsed_ms": round(elapsed_ms, 3),
         }
@@ -101,6 +102,21 @@ def verify_single_network(
     r_cau = by_id.get("checks.causality")
     r_us = by_id.get("checks.undersampling")
     r_tdr = by_id.get("checks.tdr")
+
+    rc_list = [str(c.get("code")) for c in (rep.metadata.get("root_causes") or [])]
+    reason_code: str | None = None
+    if rep.overall_status == CheckStatus.OUT_OF_SCOPE:
+        for res_item in rep.results:
+            if res_item.status == CheckStatus.OUT_OF_SCOPE:
+                det = res_item.details or {}
+                cand = det.get("reason_code") or det.get("evidence_missing")
+                if cand:
+                    reason_code = str(cand)
+                    break
+        if reason_code is None:
+            reason_code = rc_list[0] if rc_list else "OUT_OF_SCOPE"
+    elif rep.overall_status == CheckStatus.FAIL and rc_list:
+        reason_code = rc_list[0]
 
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     out: dict[str, Any] = {
@@ -114,6 +130,7 @@ def verify_single_network(
         ),
         "status": rep.overall_status.value,
         "exit_code": int(rep.exit_code),
+        "reason_code": reason_code,
         "forensics_clean": bool(rep.forensics_clean),
         "detected_active": bool(rep.metadata.get("detected_active", False)),
         "passivity_sigma_max": r_pas.measured if r_pas is not None else None,
@@ -121,7 +138,7 @@ def verify_single_network(
         "causality_status": r_cau.status.value if r_cau is not None else None,
         "undersampling_status": r_us.status.value if r_us is not None else None,
         "worst_spec_margin": rep.worst_spec_margin,
-        "root_causes": [str(c.get("code")) for c in (rep.metadata.get("root_causes") or [])],
+        "root_causes": rc_list,
         "elapsed_ms": round(elapsed_ms, 3),
     }
     if r_tdr is not None and isinstance(r_tdr.details.get("fault_localization"), dict):

@@ -17,9 +17,11 @@ from rfauto_contract.core.ports import infer_port_alignment
 from rfauto_contract.core.renorm import renormalize_network
 from rfauto_contract.core.units import parse_band_hz, parse_frequency_hz, parse_time_s
 
+FSV_CONVENTION_ID = "rfauto_contract_6tier_0.1_0.2_0.4_0.8_1.6"
+
 
 def _fsv_grade(gdm: float) -> str:
-    """IEEE Std 1597.1-2008 6-tier qualitative visual grade from global GDM."""
+    """Qualitatively grade global GDM (rfauto_contract 6-tier: 0.1/0.2/0.4/0.8/1.6)."""
     if not math.isfinite(gdm):
         return "Very Poor"
     if gdm < 0.1:
@@ -40,19 +42,34 @@ def compute_fsv_metrics(
     d1: npt.NDArray[np.float64],
     d2: npt.NDArray[np.float64],
 ) -> dict[str, Any]:
-    """Compute IEEE Std 1597.1 FSV (ADM, FDM, GDM, and 6-tier qualitative grade).
+    """Compute FSV (ADM, FDM, GDM, qualitative grade, and explicit convention tag).
 
     Splits each real curve into DC, low-frequency (Lo), and high-frequency (Hi)
-    spectral bands using the 40% cumulative FFT energy breakpoint.
+    spectral bands using the 40% cumulative FFT energy breakpoint. Note that
+    ``rfauto_contract_6tier_0.1_0.2_0.4_0.8_1.6`` thresholds differ from IEEE
+    Std 1597.1-2008 (0.1/0.2/0.3/0.4/0.5/0.6); callers should inspect
+    ``fsv_convention``.
     """
     f_arr = np.asarray(freq_hz, dtype=np.float64)
     a1 = np.asarray(d1, dtype=np.float64)
     a2 = np.asarray(d2, dtype=np.float64)
     n = int(a1.size)
     if n < 4 or a2.size != n or f_arr.size != n:
-        return {"adm": 0.0, "fdm": 0.0, "gdm": 0.0, "grade": "Excellent"}
+        return {
+            "adm": None,
+            "fdm": None,
+            "gdm": None,
+            "grade": "INSUFFICIENT_SAMPLES",
+            "fsv_convention": FSV_CONVENTION_ID,
+        }
     if not (np.all(np.isfinite(a1)) and np.all(np.isfinite(a2))):
-        return {"adm": math.inf, "fdm": math.inf, "gdm": math.inf, "grade": "Very Poor"}
+        return {
+            "adm": math.inf,
+            "fdm": math.inf,
+            "gdm": math.inf,
+            "grade": "Very Poor",
+            "fsv_convention": FSV_CONVENTION_ID,
+        }
 
     # DC offset removal before spectral split (IEEE Std 1597.1 §4.2).
     dc1 = float(np.mean(a1))
@@ -71,7 +88,13 @@ def compute_fsv_metrics(
         dc_diff = abs(dc1 - dc2)
         scale = max(abs(dc1), abs(dc2), 1.0)
         adm = dc_diff / scale
-        return {"adm": float(adm), "fdm": 0.0, "gdm": float(adm), "grade": _fsv_grade(adm)}
+        return {
+            "adm": float(adm),
+            "fdm": 0.0,
+            "gdm": float(adm),
+            "grade": _fsv_grade(adm),
+            "fsv_convention": FSV_CONVENTION_ID,
+        }
 
     bp_hits = np.flatnonzero(cum_e >= 0.40 * total_e)
     bp = int(bp_hits[0]) if bp_hits.size > 0 else max(1, n_spec // 3)
@@ -138,6 +161,7 @@ def compute_fsv_metrics(
         "fdm": round(fdm_tot, 6),
         "gdm": round(gdm_tot, 6),
         "grade": _fsv_grade(gdm_tot),
+        "fsv_convention": FSV_CONVENTION_ID,
     }
 
 
@@ -567,6 +591,10 @@ def arbitrate_solvers(
     max_complex_rel_err = _require_finite(max_complex_rel_err, "max_complex_rel_err", min_val=0.0)
     max_port_delay_s = _require_finite(max_port_delay_s, "max_port_delay_s", min_val=0.0)
     noise_floor_db = _require_finite(noise_floor_db, "noise_floor_db")
+    if noise_floor_db >= 0.0:
+        raise ValueError(
+            f"noise_floor_db must be finite and < 0 dB, got {noise_floor_db!r}."
+        )
     if max_center_freq_shift_hz is not None:
         max_center_freq_shift_hz = _require_finite(
             max_center_freq_shift_hz, "max_center_freq_shift_hz", min_val=0.0
@@ -595,12 +623,18 @@ def arbitrate_solvers(
         and primary.is_freq_strictly_ascending
         and secondary.is_freq_strictly_ascending
     ):
+        reason_code = (
+            "NON_FINITE_INPUT"
+            if not (primary.is_finite and secondary.is_finite)
+            else "NON_ASCENDING_FREQUENCIES"
+        )
         return CheckResult(
             rule_id="checks.arbitration",
             category="arbitration",
             tier=VerdictTier.SPEC_ASSERTION,
             status=CheckStatus.OUT_OF_SCOPE,
             message="Abstained: both solvers must have finite, strictly ascending frequencies.",
+            details={"reason_code": reason_code},
         )
 
     # Check reference impedance consistency before renormalizing.
@@ -671,18 +705,34 @@ def arbitrate_solvers(
                 m1_db = np.maximum(raw_m1_db, noise_floor_db)
                 m2_db = np.maximum(raw_m2_db, noise_floor_db)
                 fsv_list.append(compute_fsv_metrics(grid, m1_db, m2_db))
-    if fsv_list:
-        fsv_adm = float(np.mean([f["adm"] for f in fsv_list]))
-        fsv_fdm = float(np.mean([f["fdm"] for f in fsv_list]))
-        fsv_gdm = float(np.mean([f["gdm"] for f in fsv_list]))
+    valid_fsv = [f for f in fsv_list if f.get("gdm") is not None]
+    if valid_fsv:
+        fsv_adm = float(np.mean([float(f["adm"]) for f in valid_fsv]))
+        fsv_fdm = float(np.mean([float(f["fdm"]) for f in valid_fsv]))
+        fsv_gdm = float(np.mean([float(f["gdm"]) for f in valid_fsv]))
+        fsv_summary: dict[str, Any] = {
+            "adm": round(fsv_adm, 6),
+            "fdm": round(fsv_fdm, 6),
+            "gdm": round(fsv_gdm, 6),
+            "grade": _fsv_grade(fsv_gdm),
+            "fsv_convention": FSV_CONVENTION_ID,
+        }
+    elif fsv_list:
+        fsv_summary = {
+            "adm": None,
+            "fdm": None,
+            "gdm": None,
+            "grade": "INSUFFICIENT_SAMPLES",
+            "fsv_convention": FSV_CONVENTION_ID,
+        }
     else:
-        fsv_adm = fsv_fdm = fsv_gdm = 0.0
-    fsv_summary = {
-        "adm": round(fsv_adm, 6),
-        "fdm": round(fsv_fdm, 6),
-        "gdm": round(fsv_gdm, 6),
-        "grade": _fsv_grade(fsv_gdm),
-    }
+        fsv_summary = {
+            "adm": 0.0,
+            "fdm": 0.0,
+            "gdm": 0.0,
+            "grade": _fsv_grade(0.0),
+            "fsv_convention": FSV_CONVENTION_ID,
+        }
 
     err_norm = np.linalg.norm(s_pri - s_sec, axis=(1, 2))
     norm_pri = np.linalg.norm(s_pri, axis=(1, 2))
@@ -944,7 +994,8 @@ def arbitrate_consensus(
                 allow_polarity_flip_detect=allow_polarity_flip_detect,
             )
             fsv = res.details.get("fsv") or {}
-            gdm = float(fsv.get("gdm", math.inf))
+            raw_gdm = fsv.get("gdm")
+            gdm = float(raw_gdm) if raw_gdm is not None else math.inf
             gdm_matrix[i, j] = gdm_matrix[j, i] = gdm
             pairwise.append(
                 {
