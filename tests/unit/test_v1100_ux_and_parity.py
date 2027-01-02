@@ -132,7 +132,7 @@ def test_v1100_causality_reason_code_and_rich_table_width() -> None:
 
 
 def test_v1100_41_bounds_docs_and_x03_noise_floor_dbm() -> None:
-    assert __version__ == "1.10.0"
+    assert __version__ == "1.10.1"
     cat = RuleCatalogService().summary()
     assert cat["bounds_count"] == 41
     assert cat["core_rf_count"] == 31
@@ -155,7 +155,7 @@ def test_v1100_41_bounds_docs_and_x03_noise_floor_dbm() -> None:
     # Web UI honesty: no hardcoded 2,580+ / 2,581 in wheel-served UI copy
     idx_html = (REPO_ROOT / "src/rfauto_contract/web/static/index.html").read_text(encoding="utf-8")
     assert "2,580+" not in idx_html and "2,581" not in idx_html
-    assert "?v=1.10.0" in idx_html
+    assert "?v=1.10.1" in idx_html
     guide_js = (REPO_ROOT / "src/rfauto_contract/web/static/guide.js").read_text(encoding="utf-8")
     assert "2,581" not in guide_js
     state_js = (REPO_ROOT / "src/rfauto_contract/web/static/state.js").read_text(encoding="utf-8")

@@ -147,7 +147,7 @@ pytest --rf-contract path/to/rf-contract.yaml
 ```bash
 pip install -e ".[mcp]"
 # Or from GitHub tag (never PyPI):
-# pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.10.0"
+# pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.10.1"
 ```
 Exposes 24 strictly read-only MCP tools plus 1 fixture-writing tool (`rf_inject_fault`): `rf_check_bounds`, `rf_check_contract`, `rf_audit_sparam`, `rf_diff_sparams`, `rf_calc_link_budget`, `rf_check_feasibility`, `rf_inspect_rfpack`, `rf_batch_diagnose`, `rf_check_corners`, `rf_synthesize_l_match`, `rf_audit_si_pi_channel`, `rf_audit_pdn_signoff`, `rf_audit_fixture`, `rf_inject_fault`, `rf_analyze_stability`, `rf_verify_batch`, `rf_audit_filter`, `rf_plan_spurious`, `rf_audit_cam_signoff`, `rf_analyze_tdr`, `rf_audit_vna_12term`, `rf_audit_trl_kit`, `rf_audit_array_scan`, `rf_audit_ndf_stability`, and `rf_audit_large_signal`, plus 2 catalog resources (`rfauto-contract://catalog/bounds`, `rfauto-contract://catalog/metrics`).
 

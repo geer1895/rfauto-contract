@@ -100,9 +100,9 @@ class _DummyCheckRule:
 
 
 def test_version_and_pyproject_entry_points_declared() -> None:
-    assert rfauto_contract.__version__ == "1.10.0"
+    assert rfauto_contract.__version__ == "1.10.1"
     data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert data["project"]["version"] == "1.10.0"
+    assert data["project"]["version"] == "1.10.1"
     eps = data["project"]["entry-points"]
     for group in (BOUNDS_EP_GROUP, METRICS_EP_GROUP, CHECKS_EP_GROUP, FORMATS_EP_GROUP):
         assert group in eps, f"Missing entry-point group {group!r} in pyproject.toml"
@@ -111,7 +111,7 @@ def test_version_and_pyproject_entry_points_declared() -> None:
 def test_docs_fidelity_and_skill_mirror_sync() -> None:
     fidelity = (REPO_ROOT / "docs" / "FIDELITY.md").read_text(encoding="utf-8")
     assert "linprog 求解最大内接 Chebyshev 球" not in fidelity
-    assert "v1.10.0" in fidelity
+    assert "v1.10.1" in fidelity
     s1 = (REPO_ROOT / "skills" / "rfauto-contract" / "SKILL.md").read_bytes()
     s2 = (REPO_ROOT / ".agents" / "skills" / "rfauto-contract" / "SKILL.md").read_bytes()
     assert hashlib.sha256(s1).hexdigest() == hashlib.sha256(s2).hexdigest()

@@ -1220,7 +1220,7 @@ def _load_mcp_server_class() -> tuple[Any, bool]:
             "Optional MCP dependency is not installed. "
             'Install it with: pip install -e ".[mcp]" '
             "(or from GitHub Release / "
-            '"rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.10.0")'
+            '"rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.10.1")'
         ) from exc
 
     err_v2: ImportError | None = None

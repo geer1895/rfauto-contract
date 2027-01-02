@@ -2,6 +2,11 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [1.10.1] - 2027-01-02
+
+### Fixed (CI Typing Compatibility on Python 3.12 / 3.13)
+- **NumPy `z0_real` mypy annotation (`services/diagnosis.py`)**: explicitly annotated `z0_real: npt.NDArray[np.float64] = np.asarray(net.z0_matrix().real, dtype=np.float64)` to fix `[var-annotated]` reported by `mypy src` on Python 3.12 / 3.13 CI runners. Zero runtime behavior change.
+
 ## [1.10.0] - 2027-01-02
 
 ### Fixed & Polished (Cold-Start UX, Ruling 1 CLI/MCP Parity & Wave 9+A Hardening)

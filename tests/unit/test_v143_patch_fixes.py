@@ -88,7 +88,7 @@ def _make_basic_spec(
 
 
 def test_version_143_and_dual_skill_mirrors() -> None:
-    assert __version__ == "1.10.0"
+    assert __version__ == "1.10.1"
     assert I18N["foot_ver"]["en"] == f"v{__version__} · Bench Dark / Lab Paper"
     assert I18N["foot_ver"]["zh"] == f"v{__version__} · Bench Dark / Lab Paper"
     s1 = (REPO_ROOT / "skills" / "rfauto-contract" / "SKILL.md").read_bytes()

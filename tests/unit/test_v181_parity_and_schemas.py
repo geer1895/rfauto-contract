@@ -69,7 +69,7 @@ def _write_passive_4p(path: Path, *, z0: float = 50.0) -> Path:
 
 
 def test_v181_version_and_docs_sync() -> None:
-    assert rfauto_contract.__version__ == "1.10.0"
+    assert rfauto_contract.__version__ == "1.10.1"
     s1 = (REPO_ROOT / "skills" / "rfauto-contract" / "SKILL.md").read_bytes()
     s2 = (REPO_ROOT / ".agents" / "skills" / "rfauto-contract" / "SKILL.md").read_bytes()
     assert s1 == s2

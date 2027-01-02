@@ -18,14 +18,14 @@
   <img alt="RFAuto Ecosystem" src="https://img.shields.io/badge/RFAuto-S--Param%20Checker-059669?style=flat-square" />
   <img alt="100% Standalone" src="https://img.shields.io/badge/100%25-Standalone-059669?style=flat-square" />
   <img alt="Zero-Solver · Zero-LLM" src="https://img.shields.io/badge/Zero--Solver-Zero--LLM-475569?style=flat-square" />
-  <img alt="Status: Maintenance v1.10.0" src="https://img.shields.io/badge/Status-Maintenance%20(v1.10.0)-059669?style=flat-square" />
+  <img alt="Status: Maintenance v1.10.1" src="https://img.shields.io/badge/Status-Maintenance%20(v1.10.1)-059669?style=flat-square" />
 </p>
 
 <p align="center">
   <strong>Technical Guide:</strong> <a href="docs/TECHNICAL_OVERVIEW.md">Illustrated Technical Guide (EN)</a> · <a href="docs/TECHNICAL_OVERVIEW_zh.md">图文技术指南 (中文)</a> · <a href="AGENTS.md">AGENTS.md</a> · <a href="llms.txt">llms.txt</a>
 </p>
 
-> **Project Status — Bug-Fix Maintenance (`v1.10.0`):** Core checking features are finished and tested: **41/41** SymPy-and-code cross-checked physical bounds (`31 core_rf + 10 rf_system`; strict unknown-key rejection `ERROR/rc=3`), read-only `.sNp`/`.ts`/`.cti`/`.mdf` checks (Ruling 1: `FAIL/rc=1`, corrupt `rc=2`, auto-detected active amp `WARN/rc=0`), multi-port mixed-mode and NDF loop stability, phased-array `array-scan`, raw `.xnp`/Load-Pull `large-signal` checks, IEEE 370/TRL/12-term metrology, deep-notch `arbitration` telemetry (opt-in `--mag-floor-db`), explicit `band_hz` on all spec results, and pre-fab `cam-signoff` (incl. extra/duplicate pin LVS checks). No further major features are planned; future updates will cover bug fixes and file-format compatibility. Start with the [Technical Guide (EN)](docs/TECHNICAL_OVERVIEW.md) ([中文指南](docs/TECHNICAL_OVERVIEW_zh.md)), [FIDELITY.md](docs/FIDELITY.md), [MATHEMATICAL_SPEC.md](docs/MATHEMATICAL_SPEC.md), or [TUTORIAL.md](docs/TUTORIAL.md).
+> **Project Status — Bug-Fix Maintenance (`v1.10.1`):** Core checking features are finished and tested: **41/41** SymPy-and-code cross-checked physical bounds (`31 core_rf + 10 rf_system`; strict unknown-key rejection `ERROR/rc=3`), read-only `.sNp`/`.ts`/`.cti`/`.mdf` checks (Ruling 1: `FAIL/rc=1`, corrupt `rc=2`, auto-detected active amp `WARN/rc=0`), multi-port mixed-mode and NDF loop stability, phased-array `array-scan`, raw `.xnp`/Load-Pull `large-signal` checks, IEEE 370/TRL/12-term metrology, deep-notch `arbitration` telemetry (opt-in `--mag-floor-db`), explicit `band_hz` on all spec results, and pre-fab `cam-signoff` (incl. extra/duplicate pin LVS checks). No further major features are planned; future updates will cover bug fixes and file-format compatibility. Start with the [Technical Guide (EN)](docs/TECHNICAL_OVERVIEW.md) ([中文指南](docs/TECHNICAL_OVERVIEW_zh.md)), [FIDELITY.md](docs/FIDELITY.md), [MATHEMATICAL_SPEC.md](docs/MATHEMATICAL_SPEC.md), or [TUTORIAL.md](docs/TUTORIAL.md).
 
 ## What Is This in 30 Seconds?
 
@@ -81,7 +81,7 @@ Think of **`rfauto-contract`** as **an automated health checkup for RF/microwave
 
 ```bash
 # Option A: Install directly from a downloaded GitHub Release wheel (offline-ready)
-pip install rfauto_contract-1.10.0-py3-none-any.whl
+pip install rfauto_contract-1.10.1-py3-none-any.whl
 
 # Option B: Unzip a GitHub source archive (ZIP/tar.gz) and install
 pip install .   # or with MCP tools: pip install ".[mcp]"
@@ -92,7 +92,7 @@ cd rfauto-contract
 pip install -e ".[mcp]"   # or: pip install -e .  /  pip install -e ".[dev]"
 
 # Option D: Pinned install from a GitHub tag (handy for CI)
-pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.10.0"
+pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.10.1"
 ```
 
 When installed alongside `rfauto`, `rfauto-kb`, or `rfauto-helm`, zero cross-repo imports are needed — tools share standard `.rfpack.zip` and JSON files and register optional `entry_points`.
@@ -192,7 +192,7 @@ Built in plain HTML/CSS/Canvas JS (zero external CDN calls, strict offline CSP h
 - **Drop-in `rfauto` plugin (zero coupling)**: automatically registers `rfauto.hooks`, `rfauto.exporters`, and `rfauto.candidate_gates` when co-installed, with zero `import rfauto` inside `src/rfauto_contract/`.
 
 <details>
-<summary><b>Expand technical details &amp; corpus summary (`v1.10.0`)</b></summary>
+<summary><b>Expand technical details &amp; corpus summary (`v1.10.1`)</b></summary>
 
 - **File loading**: pure-NumPy fast Touchstone 1.0/2.0 loader (`io/touchstone_fast.py`) plus unified `.cti` / `.mdf` / TS 2.1 dispatch (`io/touchstone.py`).
 - **Bounds & metrics**: 41 built-in rules (`31` core RF + `10` system; `6` reading `.sNp` + `35` analytical; strict unknown-key rejection `ERROR/rc=3`), 27 live trade-off curves, and 29 metrics (including wrap-free group delay and phase linearity). Explicit `band_hz` is emitted on every spec `CheckResult.details`.
@@ -222,7 +222,7 @@ Built in plain HTML/CSS/Canvas JS (zero external CDN calls, strict offline CSP h
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {1.10.0},
+  version = {1.10.1},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -232,4 +232,4 @@ Built in plain HTML/CSS/Canvas JS (zero external CDN calls, strict offline CSP h
 
 ## Release Notes
 
-Release Notes: `v1.10.0` unifies CLI `diagnose` and MCP `rf_audit_sparam` Ruling 1 exit codes (`FAIL/rc=1` for passive excess, `rc=2` only for corrupt/integrity failures), adds `python -m rfauto_contract` plus wheel-safe `diagnose --preset` / `--list-presets`, fixes Rich table column truncation, completes Wave 9+A fail-closed error-bar certification (`D-01`), FSV `<4`-sample honesty (`D-02`), `diff` non-finite rejection (`D-03`), `noise_floor_db < 0` (`D-04`), `--origin auto` & batch `--origin-manifest`, `X-01/X-11/X-16/X-21`, and honest Web UI wheel copy. Current version: `v1.10.0`.
+Release Notes: `v1.10.1` fixes Python 3.12/3.13 `mypy` typing on `z0_real` (`diagnosis.py`, zero runtime change). `v1.10.0` unifies CLI `diagnose` and MCP `rf_audit_sparam` Ruling 1 exit codes (`FAIL/rc=1` for passive excess, `rc=2` only for corrupt/integrity failures), adds `python -m rfauto_contract` plus wheel-safe `diagnose --preset` / `--list-presets`, fixes Rich table column truncation, completes Wave 9+A fail-closed error-bar certification (`D-01`), FSV `<4`-sample honesty (`D-02`), `diff` non-finite rejection (`D-03`), `noise_floor_db < 0` (`D-04`), `--origin auto` & batch `--origin-manifest`, `X-01/X-11/X-16/X-21`, and honest Web UI wheel copy. Current version: `v1.10.1`.

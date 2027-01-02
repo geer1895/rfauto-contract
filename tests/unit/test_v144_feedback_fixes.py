@@ -86,16 +86,16 @@ def _make_butterworth_bpf(
 
 
 def test_version_144_and_root_flag() -> None:
-    assert __version__ == "1.10.0"
+    assert __version__ == "1.10.1"
     res_long = runner.invoke(app, ["--version"])
     assert res_long.exit_code == 0
-    assert "rf-contract 1.10.0" in res_long.stdout
+    assert "rf-contract 1.10.1" in res_long.stdout
     res_short = runner.invoke(app, ["-V"])
     assert res_short.exit_code == 0
-    assert "rf-contract 1.10.0" in res_short.stdout
+    assert "rf-contract 1.10.1" in res_short.stdout
     res_sub = runner.invoke(app, ["version"])
     assert res_sub.exit_code == 0
-    assert "rf-contract 1.10.0" in res_sub.stdout
+    assert "rf-contract 1.10.1" in res_sub.stdout
 
 
 def test_detect_passband_validation_and_modes() -> None:

@@ -1,6 +1,6 @@
 # `AGENTS.md` — Rapid-Start Handbook for AI Coding Agents
 
-Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` forensic judge (`rfauto-contract`, CLI `rf-contract`, `v1.10.0`). **100% standalone**, GitHub-only (no PyPI).
+Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` forensic judge (`rfauto-contract`, CLI `rf-contract`, `v1.10.1`). **100% standalone**, GitHub-only (no PyPI).
 
 ## Core Task → Command Table
 
@@ -35,7 +35,7 @@ report = Contract("Filter Check").passive(2).verify("path/to/filter.s2p")
 diag = diagnose_network(load_touchstone("path/to/file.s2p"), origin="em_simulation")
 ```
 
-MCP (`24` read-only + `1` fixture-writing `rf_inject_fault` + `2` resources; full list in `SKILL.md`): install `pip install -e ".[mcp]"` (GitHub-only, no PyPI; or `git+https://github.com/geer1895/rfauto-contract.git@v1.10.0`), run `python -c "from rfauto_contract.integrations.mcp_server import run_stdio_server; run_stdio_server()"`.
+MCP (`24` read-only + `1` fixture-writing `rf_inject_fault` + `2` resources; full list in `SKILL.md`): install `pip install -e ".[mcp]"` (GitHub-only, no PyPI; or `git+https://github.com/geer1895/rfauto-contract.git@v1.10.1`), run `python -c "from rfauto_contract.integrations.mcp_server import run_stdio_server; run_stdio_server()"`.
 
 ## 9 Non-Negotiable Rules
 

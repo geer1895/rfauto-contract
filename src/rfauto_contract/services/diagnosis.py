@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 
 from rfauto_contract.bounds.active_two_port import compute_two_port_invariants
 from rfauto_contract.checks.causality import check_causality
@@ -417,7 +418,9 @@ def diagnose_network(
         if z_ref_ohm is not None and np.isfinite(float(z_ref_ohm)) and float(z_ref_ohm) > 0.0:
             eff_z_ref = float(z_ref_ohm)
         else:
-            z0_real = np.real(net.z0_matrix())
+            z0_real: npt.NDArray[np.float64] = np.asarray(
+                net.z0_matrix().real, dtype=np.float64
+            )
             z0_fin = z0_real[np.isfinite(z0_real) & (z0_real > 0.0)]
             eff_z_ref = float(np.median(z0_fin)) if z0_fin.size else 50.0
         stability_report = compute_stability_analysis(
