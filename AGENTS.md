@@ -1,12 +1,12 @@
 # `AGENTS.md` — Rapid-Start Handbook for AI Coding Agents
 
-Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` forensic judge (`rfauto-contract`, CLI `rf-contract`, `v1.9.1`). **100% standalone**, GitHub-only (no PyPI).
+Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` forensic judge (`rfauto-contract`, CLI `rf-contract`, `v1.10.0`). **100% standalone**, GitHub-only (no PyPI).
 
 ## Core Task → Command Table
 
 | Task | Command |
 | :--- | :--- |
-| Health check `.sNp`/`.ts`/`.cti`/`.mdf` | `rfauto-contract diagnose <file> --origin vna_measurement\|em_simulation\|auto --eps-eff 3.48 --stability [--z-ref 50] [--diff-pairs 1,2;3,4] --strict --json` |
+| Health check `.sNp`/`.ts`/`.cti`/`.mdf` (or bundled preset) | `rfauto-contract diagnose [<file> \| --preset bfu520] --origin vna_measurement\|em_simulation\|auto --eps-eff 3.48 --stability [--z-ref 50] [--diff-pairs 1,2;3,4] --strict --json` |
 | Generate starter YAML / pre-flight bounds / full check | `rfauto-contract inspect <file.sNp> --init -o rf_reports/contract.yaml` / `bounds <file.yaml> --json` / `check <file.yaml> [--accuracy-cert cert.json] --format cli,json,markdown --out-dir rf_reports/` |
 | Stability / TDR / Fixture / Filter forensics | `rfauto-contract stability <file.sNp> --json` / `tdr <file.sNp> --eps-eff 3.48 --json` / `fixture <file> --mode 2x-thru --json` / `filter-audit <filter.s2p> --json` (bounded deterministic TRF polish; strict `RL>=8 dB`, `RMSE<=0.05`) |
 | Compare two solver exports (port-delay arbitration) | `rfauto-contract diff <base.sNp> <cand.sNp> [--arbitrate [--mag-floor-db -25.0]] [--symmetric] [--fail-on-disagreement] --markdown` |
@@ -35,7 +35,7 @@ report = Contract("Filter Check").passive(2).verify("path/to/filter.s2p")
 diag = diagnose_network(load_touchstone("path/to/file.s2p"), origin="em_simulation")
 ```
 
-MCP (`24` read-only + `1` fixture-writing `rf_inject_fault` + `2` resources; full list in `SKILL.md`): install `pip install -e ".[mcp]"` (GitHub-only, no PyPI; or `git+https://github.com/geer1895/rfauto-contract.git@v1.9.1`), run `python -c "from rfauto_contract.integrations.mcp_server import run_stdio_server; run_stdio_server()"`.
+MCP (`24` read-only + `1` fixture-writing `rf_inject_fault` + `2` resources; full list in `SKILL.md`): install `pip install -e ".[mcp]"` (GitHub-only, no PyPI; or `git+https://github.com/geer1895/rfauto-contract.git@v1.10.0`), run `python -c "from rfauto_contract.integrations.mcp_server import run_stdio_server; run_stdio_server()"`.
 
 ## 9 Non-Negotiable Rules
 

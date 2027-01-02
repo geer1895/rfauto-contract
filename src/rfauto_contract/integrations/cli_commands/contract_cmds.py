@@ -10,7 +10,6 @@ from typing import Annotated, Any
 
 import typer
 
-from rfauto_contract.core.enums import CheckStatus
 from rfauto_contract.core.models import NetworkData
 from rfauto_contract.engine.runner import ContractRunner
 from rfauto_contract.integrations.cli_commands._common import (
@@ -248,11 +247,6 @@ def bounds(
 
     report = ContractRunner().run_loaded(loaded, bounds_only=True)
     if as_json:
-        for res_item in report.results:
-            if res_item.status == CheckStatus.OUT_OF_SCOPE and not (
-                res_item.details or {}
-            ).get("reason_code"):
-                res_item.details["reason_code"] = "OUT_OF_SCOPE"
         typer.echo(
             f"[rf-contract] {report.overall_status.value} (exit {report.exit_code})",
             err=True,
@@ -315,7 +309,7 @@ def init(
 def rules(
     as_json: Annotated[bool, typer.Option("--json", help="Emit JSON catalog.")] = False,
 ) -> None:
-    """List all 40 RF-Bounds rules and 29 declarative metrics."""
+    """List all 41 RF-Bounds rules (31 core_rf + 10 rf_system) and 29 declarative metrics."""
     summary = RuleCatalogService().summary()
     if as_json:
         summary = dict(summary)

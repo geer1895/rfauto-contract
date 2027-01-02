@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="data:,">
   <title>rfauto · Contract — 射频物理契约检验台</title>
-  <link rel="stylesheet" href="/static/tokens.css?v=1.9.1">
-  <link rel="stylesheet" href="/static/components.css?v=1.9.1">
-  <link rel="stylesheet" href="/static/layout.css?v=1.9.1">
+  <link rel="stylesheet" href="/static/tokens.css?v=1.10.0">
+  <link rel="stylesheet" href="/static/components.css?v=1.10.0">
+  <link rel="stylesheet" href="/static/layout.css?v=1.10.0">
 </head>
 <body class="rf-root" data-ws="home">
   <a class="rf-skip-link" href="#main-content" data-i18n="skip_main">跳至主内容</a>
@@ -127,7 +127,7 @@
             <span class="rf-card__sub" data-i18n="kicker">rfauto 家族 · 离线只读检验 · 零外网依赖</span>
           </header>
           <div class="rf-kpi-strip">
-            <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="home_kpi_samples">分层样本总数</span><span class="rf-metric__val" id="kpiHomeSamples">2,581</span></div>
+            <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="home_kpi_samples">可用样本数</span><span class="rf-metric__val" id="kpiHomeSamples">3</span></div>
             <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="home_kpi_bounds">物理极限规则</span><span class="rf-metric__val rf-metric__val--copper" id="kpiHomeBounds">41</span></div>
             <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="home_kpi_metrics">动态权衡曲线</span><span class="rf-metric__val" id="kpiHomeMetrics">27</span></div>
             <div class="rf-metric"><span class="rf-metric__lbl" data-i18n="home_kpi_deps">外部求解器依赖</span><span class="rf-metric__val rf-metric__val--ok">0</span></div>
@@ -619,7 +619,7 @@
         <div class="nx-region-head">
           <div>
             <h1 data-i18n="cnt_title">规格核验与样本库</h1>
-            <p data-i18n="cnt_desc">一键运行正例 / 反例 / 掩模红框 YAML 契约，并支持多工艺角良率统计与 2,581+ 个样本检索。</p>
+            <p data-i18n="cnt_desc">一键运行正例 / 反例 / 掩模红框 YAML 契约，并支持多工艺角良率统计与内置/本地样本检索。</p>
           </div>
         </div>
 
@@ -779,7 +779,7 @@
 
         <section class="rf-card rf-card--flush">
           <header class="rf-card__head">
-            <h2 class="rf-card__title" data-i18n="card_lib">分层 Touchstone 样本库（2,580+）</h2>
+            <h2 class="rf-card__title" data-i18n="card_lib">Touchstone 样本库（内置演示 / 本地挂载）</h2>
             <input id="dsQuery" class="rf-input" style="width:260px" data-i18n-ph="ph_search" placeholder="搜索文件名、分类或工艺角族…">
           </header>
           <div class="rf-card__body" style="padding:10px 16px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:8px">
@@ -882,7 +882,7 @@
   <footer class="nx-foot">
     <span class="nx-foot__brand" data-i18n="foot_brand">rfauto · Contract</span>
     <span>·</span>
-    <span id="footVer" data-i18n="foot_ver">v1.9.1 · Bench Dark / Lab Paper</span>
+    <span id="footVer" data-i18n="foot_ver">v1.10.0 · Bench Dark / Lab Paper</span>
     <span class="nx-foot__note" data-i18n="foot_note">零求解器耦合 · 零外网依赖 · 只读安全 · Ctrl+K 搜索</span>
   </footer>
 
@@ -942,6 +942,6 @@
   </div>
 
   <div class="nx-toast" id="toast" role="status" aria-live="polite"></div>
-  <script type="module" src="/static/app.js?v=1.9.1"></script>
+  <script type="module" src="/static/app.js?v=1.10.0"></script>
 </body>
 </html>

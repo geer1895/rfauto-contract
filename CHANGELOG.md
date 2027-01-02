@@ -2,6 +2,15 @@
 
 All notable changes to `rfauto-contract` (formerly `rf-contract`) are documented in this file.
 
+## [1.10.0] - 2027-01-02
+
+### Fixed & Polished (Cold-Start UX, Ruling 1 CLI/MCP Parity & Wave 9+A Hardening)
+- **CLI `diagnose` vs MCP `rf_audit_sparam` Ruling 1 parity (`integrations/mcp_server.py`)**: aligned `rf_audit_sparam` exit codes (`FAIL/rc=1` for passive excess, `rc=2` only for corrupt `integrity`/`noise_integrity`, `WARN/rc=0` for active-expected gain) and added `has_hard_violation`.
+- **Wheel-safe Quickstart & `python -m rfauto_contract` (`__main__.py`, `services/presets.py`, `integrations/cli_commands/inspect_cmds.py`)**: added `python -m rfauto_contract`, `diagnose --preset {bfu520,data_delay_short,data_ro_1}`, and `diagnose --list-presets`; updated `README.md` / `README_zh.md` 60-Second Quickstart to run from any empty directory with zero `datasets/` clone required.
+- **Readable Rich CLI table & unified `OUT_OF_SCOPE` `reason_code` (`reporters/cli_rich.py`, `checks/causality.py`, `services/diagnosis.py`)**: widened Rich layout (`width=132`, compact `Tier` & `Meas / Lim` columns) so `Message` is no longer truncated to ~5 chars; populated `details.reason_code` on all `checks.causality` `OUT_OF_SCOPE` branches; added `--z-ref 50` hint on unrenormalized VNA warnings.
+- **Honest Web UI wheel copy & stale `40` -> `41` fixes**: replaced hardcoded `2,580+` / `2,581` wheel UI copy (`state.js` defaults `dsTotalAvailable: 3`, updated dynamically when a local corpus is mounted); fixed stale `40` -> `41` (`31 core_rf + 10 rf_system`) docstrings in `contract_cmds.py`, `presets.py`, `catalog.py`, and `mcp_server.py`.
+- **Consolidated Wave 9+A & `--origin auto` / `--origin-manifest` changes**: fail-closed `zero_trust_error_bars_v1` (`D-01`: requires `discrete_amr_delta_s > 0` and `solver_residual_bound > 0`, rejects in-band `0.0` bars), FSV `<4` sample `INSUFFICIENT_SAMPLES` + `fsv_convention` (`D-02`), `touchstone_fast` `NON_FINITE_DATA` warning + `diff` non-finite `rc=3` (`D-03`), `noise_floor_db < 0` (`D-04`), `check --format json --out-dir` JSON errors (`X-11`), `numerically_converged` propagation (`X-16`), `feasibility` unverified-prior warnings (`X-21`), and single-file `diagnose --origin auto` / batch `--origin-manifest` with `origin_counts`.
+
 ## [1.9.1] - 2026-12-28
 
 ### Fixed & Hardened (Bounds Guards, Plugin Registry Safety & Strict JSON)

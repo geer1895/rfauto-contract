@@ -1,4 +1,4 @@
-"""Unified machine-auditable SymPy proof catalog & runner for all 40 RF-Bounds (B1-B40).
+"""Unified machine-auditable SymPy proof catalog for B1-B40 (of 41 built-in RF-Bounds).
 
 Lazily imports ``sympy`` inside ``run_b1_b40_sympy_audit()`` so core runtime imports stay light.
 Every bound carries (a) a SymPy symbolic proof of its closed form and (b) a live numerical
@@ -1598,7 +1598,7 @@ def run_b1_b40_sympy_audit() -> dict[str, Any]:
             f"catalog_len={len(BOUNDS_AUDIT_CATALOG)}"
         )
 
-    # Verify domain split matches SYSTEM_KEYS exactly (30 core_rf + 10 rf_system).
+    # Verify domain split matches SYSTEM_KEYS (30 of 31 core_rf + 10 rf_system audited by SymPy).
     for e in BOUNDS_AUDIT_CATALOG:
         expected_pack = "rf_system" if e["short_key"] in SYSTEM_KEYS else "core_rf"
         if e["pack"] != expected_pack:

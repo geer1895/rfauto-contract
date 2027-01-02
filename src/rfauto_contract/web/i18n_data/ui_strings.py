@@ -21,8 +21,8 @@ I18N: dict[str, dict[str, str]] = {
     "nav_contract": {"zh": "契约", "en": "Contract"},
     # Topbar
     "search_ph": {
-        "zh": "搜索 2,580+ 样本、41 条规则、术语…",
-        "en": "Search 2,580+ files, 41 rules…",
+        "zh": "搜索内置演示 / 本地样本、41 条规则、术语…",
+        "en": "Search demo/local files, 41 rules, glossary…",
     },
     "search_empty": {"zh": "没有找到匹配项", "en": "No matching items"},
     "search_grp_ds": {"zh": "样本文件", "en": "Datasets"},
@@ -69,23 +69,27 @@ I18N: dict[str, dict[str, str]] = {
         "en": "Browse all 41 rules with live Pareto curves and cascade waterfall plots.",
     },
     "guide_s6_t": {
-        "zh": "6. 2,581 样本库、YAML 契约与裁判自检",
-        "en": "6. 2,581 Corpus, YAML & Self-Test",
+        "zh": "6. 演示/本地样本库、YAML 契约与裁判自检",
+        "en": "6. Specimens, YAML & Self-Test",
     },
     "guide_s6_d": {
-        "zh": "一键运行 6 项正反物理对照自检，分页筛选分层样本与 20 工艺角良率。",
-        "en": "Run 6-control referee self-test, browse 2,581+ files, and check PVT yield.",
+        "zh": "一键运行 6 项正反物理对照自检，浏览内置 3 个演示或本地样本库与 20 工艺角良率。",
+        "en": (
+            "Run 6-control referee self-test, browse 3 demo presets or local files, "
+            "and check PVT yield."
+        ),
     },
     # Home Launchpad
     "home_title": {"zh": "精密射频物理契约检验台", "en": "Precision RF Contract Bench"},
     "home_desc": {
         "zh": (
             "离线体检 Touchstone 波形、仿真前预审 41 条物理极限、"
-            "跨求解器插值对齐、2,580+ 分层样本库与声明式 YAML 规格核验（全程只读）。"
+            "跨求解器插值对齐、内置 3 个演示样本（或本地样本库）与 YAML 规格核验（全程只读）。"
         ),
         "en": (
             "Offline S-parameter forensics, 41 pre-solve physics bounds, "
-            "cross-solver alignment, 2,580+ datasets, and declarative YAML spec checks."
+            "cross-solver alignment, 3 built-in demo presets (or local library), "
+            "and YAML spec checks."
         ),
     },
     "home_drop_t": {"zh": "拖入 Touchstone 文件立即分析", "en": "Drop Touchstone File Here"},
@@ -274,8 +278,11 @@ I18N: dict[str, dict[str, str]] = {
     # Contract & library
     "cnt_title": {"zh": "规格核验与样本库", "en": "Contract Specs & Library"},
     "cnt_desc": {
-        "zh": "一键运行 YAML 掩模、20 工艺角 PVT 良率批验、6 项裁判自检与 2,580+ 分页样本库。",
-        "en": "Run YAML masks, 20-corner PVT yield, 6-control self-test, and browse 2,580+ files.",
+        "zh": "一键运行 YAML 掩模、20 工艺角 PVT 良率批验、6 项裁判自检与内置/本地样本库浏览。",
+        "en": (
+            "Run YAML masks, 20-corner PVT yield, 6-control self-test, "
+            "and browse demo or local files."
+        ),
     },
     "card_yaml": {"zh": "YAML 规格契约核验", "en": "YAML Contract Verifier"},
     "btn_verify": {"zh": "执行核验", "en": "Verify"},
@@ -283,8 +290,8 @@ I18N: dict[str, dict[str, str]] = {
     "btn_yaml_good": {"zh": "正例：BFU520 噪声", "en": "Pass: BFU520 Noise"},
     "btn_yaml_mask": {"zh": "掩模：环形缝隙回波", "en": "Mask: Ring Slot S11"},
     "card_lib": {
-        "zh": "分层 Touchstone 样本库（2,580+）",
-        "en": "Tiered Touchstone Library (2,580+)",
+        "zh": "Touchstone 样本库（内置演示 / 本地挂载）",
+        "en": "Touchstone Library (Demo Presets / Local)",
     },
     "ph_search": {"zh": "搜索文件名、分类或工艺角族…", "en": "Search filename, category, family…"},
     "opt_all_cat": {"zh": "全部分类", "en": "All"},
@@ -378,8 +385,10 @@ I18N: dict[str, dict[str, str]] = {
         "en": "Open ① Inspect for memory trace, Smith probe & S-matrix, or ② Bounds for 41 rules.",
     },
     "guide_card_s3": {
-        "zh": "用「③ 对比」对齐双文件残差，用「④ 契约」检索 2,580+ 样本并跑 6 项裁判自检。",
-        "en": "Use ③ Compare for residual alignment and ④ Contract for 2,580+ corpus & self-test.",
+        "zh": "用「③ 对比」对齐双文件残差，用「④ 契约」检索演示/本地样本并跑 6 项裁判自检。",
+        "en": (
+            "Use ③ Compare for residual alignment and ④ Contract for demo/local files & self-test."
+        ),
     },
     "guide_card_foot": {
         "zh": "关闭后会记住偏好，随时可在右上角「快速开始向导」重新打开；按 Ctrl+K 全局秒搜。",

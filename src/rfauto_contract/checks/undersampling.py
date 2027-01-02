@@ -69,12 +69,22 @@ def check_undersampling(
 ) -> CheckResult:
     """Detect coarse-sweep undersampling and hidden mid-grid resonances via detrended AAA."""
     if not net.is_finite or not net.is_freq_strictly_ascending or net.n_freqs < 5:
+        us_rc = (
+            "NON_FINITE_INPUT"
+            if not net.is_finite
+            else (
+                "NON_ASCENDING_FREQUENCIES"
+                if not net.is_freq_strictly_ascending
+                else "INSUFFICIENT_FREQ_POINTS"
+            )
+        )
         return CheckResult(
             rule_id="checks.undersampling",
             category="forensics",
             tier=VerdictTier.CONDITIONAL_BOUND,
             status=CheckStatus.OUT_OF_SCOPE,
             message="Abstained: requires >= 5 finite strictly ascending frequency points.",
+            details={"reason_code": us_rc},
         )
 
     freqs = net.freq_hz

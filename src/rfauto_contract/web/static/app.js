@@ -346,7 +346,7 @@ async function renderSearchResults(raw) {
     });
   }
 
-  // 2. Async server search across all 2,581+ datasets
+  // 2. Async server search across mounted datasets (presets or local corpus)
   try {
     const dsData = await getJson(`/api/datasets?q=${encodeURIComponent(q)}&page=1&page_size=10`);
     if (seq !== _searchSeq) return;

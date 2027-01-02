@@ -349,12 +349,22 @@ def check_tdr_profile(
     if port < 1 or port > net.n_ports:
         raise ValueError(f"port={port} out of range [1, {net.n_ports}]")
     if not net.is_finite or not net.is_freq_strictly_ascending or net.n_freqs < 8:
+        tdr_rc = (
+            "NON_FINITE_INPUT"
+            if not net.is_finite
+            else (
+                "NON_ASCENDING_FREQUENCIES"
+                if not net.is_freq_strictly_ascending
+                else "INSUFFICIENT_FREQ_POINTS"
+            )
+        )
         return CheckResult(
             rule_id="checks.tdr",
             category="forensics",
             tier=VerdictTier.CONDITIONAL_BOUND,
             status=CheckStatus.OUT_OF_SCOPE,
             message="Abstained: TDR requires >= 8 finite strictly ascending frequency points.",
+            details={"reason_code": tdr_rc},
         )
 
     z0_mat = net.z0_matrix()

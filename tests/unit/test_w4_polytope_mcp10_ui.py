@@ -35,7 +35,7 @@ def _make_2port_net(z0: float = 50.0, passive: bool = True) -> NetworkData:
 
 
 def test_w4_version_and_polytope_zero_false_positives() -> None:
-    assert __version__ == "1.9.1"
+    assert __version__ == "1.10.0"
 
     targets = {
         "targets": [
@@ -178,9 +178,9 @@ forensics: {check_causality: false}
     assert lm["feasible"] is True and lm["is_error"] is False
     assert lm["solutions"]
 
-    # Ensure @v1.9.1 PEP 508 syntax and zero bare PyPI reference
+    # Ensure @v1.10.0 PEP 508 syntax and zero bare PyPI reference
     src = (REPO_ROOT / "src/rfauto_contract/integrations/mcp_server.py").read_text(encoding="utf-8")
-    expected_ref = "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.9.1"
+    expected_ref = "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.10.0"
     assert expected_ref in src
     assert "@v0.7.0" not in src
 

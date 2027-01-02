@@ -18,14 +18,14 @@
   <img alt="RFAuto Ecosystem" src="https://img.shields.io/badge/RFAuto-S--Param%20Checker-059669?style=flat-square" />
   <img alt="100% Standalone" src="https://img.shields.io/badge/100%25-Standalone-059669?style=flat-square" />
   <img alt="Zero-Solver · Zero-LLM" src="https://img.shields.io/badge/Zero--Solver-Zero--LLM-475569?style=flat-square" />
-  <img alt="Status: Maintenance v1.9.1" src="https://img.shields.io/badge/Status-Maintenance%20(v1.9.1)-059669?style=flat-square" />
+  <img alt="Status: Maintenance v1.10.0" src="https://img.shields.io/badge/Status-Maintenance%20(v1.10.0)-059669?style=flat-square" />
 </p>
 
 <p align="center">
   <strong>Technical Guide:</strong> <a href="docs/TECHNICAL_OVERVIEW.md">Illustrated Technical Guide (EN)</a> · <a href="docs/TECHNICAL_OVERVIEW_zh.md">图文技术指南 (中文)</a> · <a href="AGENTS.md">AGENTS.md</a> · <a href="llms.txt">llms.txt</a>
 </p>
 
-> **Project Status — Bug-Fix Maintenance (`v1.9.1`):** Core checking features are finished and tested: **41/41** SymPy-and-code cross-checked physical bounds (`31 core_rf + 10 rf_system`; strict unknown-key rejection `ERROR/rc=3`), read-only `.sNp`/`.ts`/`.cti`/`.mdf` checks (Ruling 1: `FAIL/rc=1`, corrupt `rc=2`, auto-detected active amp `WARN/rc=0`), multi-port mixed-mode and NDF loop stability, phased-array `array-scan`, raw `.xnp`/Load-Pull `large-signal` checks, IEEE 370/TRL/12-term metrology, deep-notch `arbitration` telemetry (opt-in `--mag-floor-db`), explicit `band_hz` on all spec results, and pre-fab `cam-signoff` (incl. extra/duplicate pin LVS checks). No further major features are planned; future updates will cover bug fixes and file-format compatibility. Start with the [Technical Guide (EN)](docs/TECHNICAL_OVERVIEW.md) ([中文指南](docs/TECHNICAL_OVERVIEW_zh.md)), [FIDELITY.md](docs/FIDELITY.md), [MATHEMATICAL_SPEC.md](docs/MATHEMATICAL_SPEC.md), or [TUTORIAL.md](docs/TUTORIAL.md).
+> **Project Status — Bug-Fix Maintenance (`v1.10.0`):** Core checking features are finished and tested: **41/41** SymPy-and-code cross-checked physical bounds (`31 core_rf + 10 rf_system`; strict unknown-key rejection `ERROR/rc=3`), read-only `.sNp`/`.ts`/`.cti`/`.mdf` checks (Ruling 1: `FAIL/rc=1`, corrupt `rc=2`, auto-detected active amp `WARN/rc=0`), multi-port mixed-mode and NDF loop stability, phased-array `array-scan`, raw `.xnp`/Load-Pull `large-signal` checks, IEEE 370/TRL/12-term metrology, deep-notch `arbitration` telemetry (opt-in `--mag-floor-db`), explicit `band_hz` on all spec results, and pre-fab `cam-signoff` (incl. extra/duplicate pin LVS checks). No further major features are planned; future updates will cover bug fixes and file-format compatibility. Start with the [Technical Guide (EN)](docs/TECHNICAL_OVERVIEW.md) ([中文指南](docs/TECHNICAL_OVERVIEW_zh.md)), [FIDELITY.md](docs/FIDELITY.md), [MATHEMATICAL_SPEC.md](docs/MATHEMATICAL_SPEC.md), or [TUTORIAL.md](docs/TUTORIAL.md).
 
 ## What Is This in 30 Seconds?
 
@@ -81,7 +81,7 @@ Think of **`rfauto-contract`** as **an automated health checkup for RF/microwave
 
 ```bash
 # Option A: Install directly from a downloaded GitHub Release wheel (offline-ready)
-pip install rfauto_contract-1.9.1-py3-none-any.whl
+pip install rfauto_contract-1.10.0-py3-none-any.whl
 
 # Option B: Unzip a GitHub source archive (ZIP/tar.gz) and install
 pip install .   # or with MCP tools: pip install ".[mcp]"
@@ -92,55 +92,59 @@ cd rfauto-contract
 pip install -e ".[mcp]"   # or: pip install -e .  /  pip install -e ".[dev]"
 
 # Option D: Pinned install from a GitHub tag (handy for CI)
-pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.9.1"
+pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.10.0"
 ```
 
 When installed alongside `rfauto`, `rfauto-kb`, or `rfauto-helm`, zero cross-repo imports are needed — tools share standard `.rfpack.zip` and JSON files and register optional `entry_points`.
 
 ---
 
-## 60-Second Quickstart
+## 60-Second Quickstart (Wheel-Safe, Zero Clone Required)
 
-Requires Python 3.11+. No EM simulator, commercial license, or API key required. Works right out of a wheel install even without a local `datasets/` folder (the Web Workbench includes 3 built-in analytical demo networks).
+Requires Python 3.11+. No EM simulator, commercial license, or API key required. Every command below runs from **any empty directory** right after installing the `.whl` (3 real Touchstone presets are bundled inside the wheel).
+
+```bash
+# 1. List and inspect bundled offline demo presets (also works via: python -m rfauto_contract)
+rfauto-contract diagnose --list-presets
+rfauto-contract diagnose --preset bfu520 --origin vna_measurement --html rf_reports/bfu520_xray.html
+
+# 2. Launch the offline bilingual Web Workbench (dark & light themes)
+rfauto-contract web --host 127.0.0.1 --port 8765
+
+# 3. Run the built-in referee self-test (6 known pass/fail physics controls)
+rfauto-contract self-test
+
+# 4. Create a starter YAML contract, list all 41 rules / 29 metrics, & verify a local .sNp
+rfauto-contract init rf_reports/rf-contract.yaml
+rfauto-contract rules
+# Then check any local Touchstone file (or compare two exports):
+rfauto-contract diagnose path/to/your.s2p --origin auto --json
+rfauto-contract diff base.s2p cand.s2p --arbitrate --markdown
+```
+
+<details>
+<summary><b>With a full repo clone (<code>datasets/</code> &amp; <code>benchmarks/</code>)</b></summary>
 
 ```bash
 git clone https://github.com/geer1895/rfauto-contract.git
 cd rfauto-contract
 pip install -e .
 
-# 1. Instant health check on a real transistor measurement (.s2p with noise data)
-rfauto-contract diagnose datasets/real_world/BFU520_05V0_010mA_NF_SP.s2p \
-  --origin vna_measurement \
-  --html rf_reports/bfu520_xray.html
-
-# 2. Launch the offline bilingual Web Workbench (dark & light themes)
-rfauto-contract web --host 127.0.0.1 --port 8765
-
-# 3. Generate a starter YAML spec from an .s2p file and run it
 rfauto-contract inspect datasets/real_world/data_ring_slot.s2p --init -o rf_reports/ring_slot.yaml
 rfauto-contract check rf_reports/ring_slot.yaml --format cli,json,markdown --out-dir rf_reports/
-
-# 4. Pre-simulation physics check & list all 41 rules / 29 metrics
 rfauto-contract bounds benchmarks/suite_v1/L1_01_rc_matching.yaml
-rfauto-contract rules
-
-# 5. Compare two solver exports (separates port delay offset from real mismatch)
 rfauto-contract diff \
   datasets/physics_corpus/dual_solver_pairs/pair_01_port_delay_offset_primary.s2p \
   datasets/physics_corpus/dual_solver_pairs/pair_01_port_delay_offset_secondary.s2p \
   --markdown
-
-# 6. Run the built-in self-test (6 known pass/fail physics controls)
-rfauto-contract self-test
-# Inspect a neutral .rfpack.zip bundle (SHA-256 + embedded S-parameter checks)
 rfauto-contract rfpack-inspect bundle.rfpack.zip --json
-
-# 7. Phased-array scan blindness, NDF loop stability, large-signal & pre-fab checks
 rfauto-contract array-scan <array.sNp> --positions <pos.json> --theta-max-deg 60 --json
 rfauto-contract ndf-stability <ndf.json> --json
 rfauto-contract large-signal <data.xnp|.lp|.csv|.json> [--small-signal-s2p ref.s2p] [--rth R --tj-max T] --json
 rfauto-contract cam-signoff <cam_manifest.json> [--ipc356 test.d356] [--cad-snp cad.s2p --cam-snp cam.s2p] --json
 ```
+
+</details>
 
 > **Folder naming tip**: Reports and caches default to `rf_reports/` and `.rfauto_contract_cache/`. Avoid naming folders `contract/` so shell cleanups like `rm -rf contract` never wipe your reports.
 
@@ -188,14 +192,14 @@ Built in plain HTML/CSS/Canvas JS (zero external CDN calls, strict offline CSP h
 - **Drop-in `rfauto` plugin (zero coupling)**: automatically registers `rfauto.hooks`, `rfauto.exporters`, and `rfauto.candidate_gates` when co-installed, with zero `import rfauto` inside `src/rfauto_contract/`.
 
 <details>
-<summary><b>Expand technical details &amp; corpus summary (`v1.9.1`)</b></summary>
+<summary><b>Expand technical details &amp; corpus summary (`v1.10.0`)</b></summary>
 
 - **File loading**: pure-NumPy fast Touchstone 1.0/2.0 loader (`io/touchstone_fast.py`) plus unified `.cti` / `.mdf` / TS 2.1 dispatch (`io/touchstone.py`).
 - **Bounds & metrics**: 41 built-in rules (`31` core RF + `10` system; `6` reading `.sNp` + `35` analytical; strict unknown-key rejection `ERROR/rc=3`), 27 live trade-off curves, and 29 metrics (including wrap-free group delay and phase linearity). Explicit `band_hz` is emitted on every spec `CheckResult.details`.
 - **Checks & metrology**: Hamiltonian pencil inter-grid passivity, Pospieszalski/Bosma noise axioms, vectorized Triverio-FDR and truncation-safe Bode-Blaschke causality, de-delayed AAA undersampling, batched all-port TDR, read-only `filter-audit` (T-10 gated Cameron `N+2` with bounded deterministic TRF polish), `check --accuracy-cert` (`zero_trust_error_bars_v1`), standalone `cam-signoff --cam-equiv-json` (`lvs.expected_nets` lists all connected nets incl. `GND`), `fixture` (2P/4P `2x-thru`, `1x-reflect`, `4n`, `deembed`), `vna-12term`, and `trl-kit`.
 - **2,581-file Touchstone corpus** (`datasets/`): `241` real open-source files (`scikit-rf`, `kit370`, `SQualCheck`; BSD-3-Clause / MIT; all parsed with `0` causality false positives) + `2,340` deterministic synthetic controls (Apache-2.0). Full attribution in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
 - **Corner statistics**: PVT yield, exact one-sided 95% Clopper-Pearson lower bound (`LCB95`), and `Cpk`.
-- **Optional MCP Server**: `pip install -e ".[mcp]"` exposes 25 tools (24 read-only + 1 fixture-writing `rf_inject_fault`) and 2 catalog resources. Current suite: `668 passed, 0 failed, 0 skipped` (`ruff 0`, `mypy 0/118`, `self-test 6/6`).
+- **Optional MCP Server**: `pip install -e ".[mcp]"` exposes 25 tools (24 read-only + 1 fixture-writing `rf_inject_fault`) and 2 catalog resources. Current suite: `710 passed, 0 failed, 0 skipped` (`ruff 0`, `mypy 0/119`, `self-test 6/6`).
 
 </details>
 
@@ -218,7 +222,7 @@ Built in plain HTML/CSS/Canvas JS (zero external CDN calls, strict offline CSP h
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {1.9.1},
+  version = {1.10.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -228,4 +232,4 @@ Built in plain HTML/CSS/Canvas JS (zero external CDN calls, strict offline CSP h
 
 ## Release Notes
 
-Release Notes: `v1.9.1` updates input validation across all 4 analytical bounds packs (finite/positivity/non-bool guards returning `OUT_OF_SCOPE` cleanly without changing any of the 40 SymPy-verified formulas), refreshes the bilingual architecture SVGs and doc version pins to `v1.9.1`; optimizes external `entry_point` safety across all 4 plugin registries (class-shaped target instantiation, YAML alias-hijacking protection, rejection of mixed invalid or empty iterables, `builtin_shadowed` vs `duplicate_ignored` collision tracking, and idempotent discovery); and updates all 10 remaining CLI/MCP `json.dumps` calls to enforce `allow_nan=False` and rejects `bool` entries in `ndf-stability` complex arrays. Current version: `v1.9.1`.
+Release Notes: `v1.10.0` unifies CLI `diagnose` and MCP `rf_audit_sparam` Ruling 1 exit codes (`FAIL/rc=1` for passive excess, `rc=2` only for corrupt/integrity failures), adds `python -m rfauto_contract` plus wheel-safe `diagnose --preset` / `--list-presets`, fixes Rich table column truncation, completes Wave 9+A fail-closed error-bar certification (`D-01`), FSV `<4`-sample honesty (`D-02`), `diff` non-finite rejection (`D-03`), `noise_floor_db < 0` (`D-04`), `--origin auto` & batch `--origin-manifest`, `X-01/X-11/X-16/X-21`, and honest Web UI wheel copy. Current version: `v1.10.0`.

@@ -18,14 +18,14 @@
   <img alt="RFAuto Ecosystem" src="https://img.shields.io/badge/RFAuto-S--Param%20Checker-059669?style=flat-square" />
   <img alt="100% Standalone" src="https://img.shields.io/badge/100%25-Standalone-059669?style=flat-square" />
   <img alt="Zero-Solver · Zero-LLM" src="https://img.shields.io/badge/Zero--Solver-Zero--LLM-475569?style=flat-square" />
-  <img alt="状态: 维护版 v1.9.1" src="https://img.shields.io/badge/Status-Maintenance%20(v1.9.1)-059669?style=flat-square" />
+  <img alt="状态: 维护版 v1.10.0" src="https://img.shields.io/badge/Status-Maintenance%20(v1.10.0)-059669?style=flat-square" />
 </p>
 
 <p align="center">
   <strong>技术说明：</strong> <a href="docs/TECHNICAL_OVERVIEW_zh.md">图文技术指南（流程 · 截图 · 踩坑复盘）</a> · <a href="docs/TECHNICAL_OVERVIEW.md">Technical Guide (EN)</a> · <a href="AGENTS.md">AGENTS.md</a> · <a href="llms.txt">llms.txt</a>
 </p>
 
-> **项目状态 — Bug 修复维护版（`v1.9.1`）：** 核心检查功能已经开发完毕并通过验证，包括 **41 条**内置物理极限（`31 core_rf + 10 rf_system`，全部启用严格未知键拦截 `ERROR/rc=3`）、只读 `.sNp`/`.ts`/`.cti`/`.mdf` 体检（裁定 1：无源失败 `FAIL/rc=1`、数据损坏 `rc=2`、自动识别有源放大器 `WARN/rc=0`）、多端口混模与内部环路稳定性、相控阵扫描盲点、功放 X 参数/Load-Pull 大信号检查、IEEE 370/TRL/12 项误差分析、双求解器深陷波诊断（支持可选 `--mag-floor-db`）、全部 spec 结果显式 `band_hz`，以及投板前 Gerber / `IPC-D-356A` 网表核对（含多余引脚/多余网络/重复分配检查）。后续基本不再加新功能，只修 Bug 和兼容新仪器格式。可以先看 [中文图文技术指南](docs/TECHNICAL_OVERVIEW_zh.md)、[英文技术指南](docs/TECHNICAL_OVERVIEW.md)、[适用条件与盲区说明（FIDELITY.md）](docs/FIDELITY.md)、[数学规范](docs/MATHEMATICAL_SPEC.md) 或 [实战教程](docs/TUTORIAL_zh.md)。
+> **项目状态 — Bug 修复维护版（`v1.10.0`）：** 核心检查功能已经开发完毕并通过验证，包括 **41 条**内置物理极限（`31 core_rf + 10 rf_system`，全部启用严格未知键拦截 `ERROR/rc=3`）、只读 `.sNp`/`.ts`/`.cti`/`.mdf` 体检（裁定 1：无源失败 `FAIL/rc=1`、数据损坏 `rc=2`、自动识别有源放大器 `WARN/rc=0`）、多端口混模与内部环路稳定性、相控阵扫描盲点、功放 X 参数/Load-Pull 大信号检查、IEEE 370/TRL/12 项误差分析、双求解器深陷波诊断（支持可选 `--mag-floor-db`）、全部 spec 结果显式 `band_hz`，以及投板前 Gerber / `IPC-D-356A` 网表核对（含多余引脚/多余网络/重复分配检查）。后续基本不再加新功能，只修 Bug 和兼容新仪器格式。可以先看 [中文图文技术指南](docs/TECHNICAL_OVERVIEW_zh.md)、[英文技术指南](docs/TECHNICAL_OVERVIEW.md)、[适用条件与盲区说明（FIDELITY.md）](docs/FIDELITY.md)、[数学规范](docs/MATHEMATICAL_SPEC.md) 或 [实战教程](docs/TUTORIAL_zh.md)。
 
 ## 30 秒看懂：它是干什么的？
 
@@ -81,7 +81,7 @@
 
 ```bash
 # 方式 A：直接安装从 GitHub Release 下载的 wheel 包（离线开箱即用）
-pip install rfauto_contract-1.9.1-py3-none-any.whl
+pip install rfauto_contract-1.10.0-py3-none-any.whl
 
 # 方式 B：解压 GitHub 源码压缩包（ZIP/tar.gz）后直接安装
 pip install .   # 需要 MCP 工具可改用：pip install ".[mcp]"
@@ -92,55 +92,59 @@ cd rfauto-contract
 pip install -e ".[mcp]"   # 或：pip install -e .  /  pip install -e ".[dev]"
 
 # 方式 D：在 CI 或其他环境里直接按 Tag 安装固定版本
-pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.9.1"
+pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.10.0"
 ```
 
 与 `rfauto`、`rfauto-kb`、`rfauto-helm` 装在同一环境里时，无需任何硬性代码依赖，既能通过 `.rfpack.zip` 等标准文件互通，也会自动注册 `entry_points`。
 
 ---
 
-## 60 秒快速上手
+## 60 秒快速上手（纯 wheel 离线开箱即用，无需克隆仓库）
 
-需要 Python 3.11+。不用仿真器、不用许可证、也不用 API Key。哪怕只装了 `.whl` 包、当前目录里没有任何数据集，打开网页工作台也会自动载入 3 个内置演示网络给你试用。
+需要 Python 3.11+。不用仿真器、不用许可证、也不用 API Key。装好 `.whl` 后，在**任意空目录**都能直接跑通下面全部步骤（wheel 内已随包打包 3 份真实 Touchstone 演示样本）。
+
+```bash
+# 1. 查看并一键体检内置演示样本（也支持 python -m rfauto_contract）
+rfauto-contract diagnose --list-presets
+rfauto-contract diagnose --preset bfu520 --origin vna_measurement --html rf_reports/bfu520_xray.html
+
+# 2. 启动离线中英文网页工作台（深浅双主题可切换）
+rfauto-contract web --host 127.0.0.1 --port 8765
+
+# 3. 跑一遍工具自检（6 个已知合格/不合格的物理样例）
+rfauto-contract self-test
+
+# 4. 生成一份入门 YAML 契约、查看全部 41 条规则与 29 项指标，并检查本地文件
+rfauto-contract init rf_reports/rf-contract.yaml
+rfauto-contract rules
+# 检查任意本地 Touchstone 文件或对比两份导出：
+rfauto-contract diagnose path/to/your.s2p --origin auto --json
+rfauto-contract diff base.s2p cand.s2p --arbitrate --markdown
+```
+
+<details>
+<summary><b>克隆仓库后的扩展命令（含 <code>datasets/</code> 与 <code>benchmarks/</code>）</b></summary>
 
 ```bash
 git clone https://github.com/geer1895/rfauto-contract.git
 cd rfauto-contract
 pip install -e .
 
-# 1. 给真实晶体管实测文件（含噪声数据 .s2p）做秒级体检，导出离线 HTML 报告
-rfauto-contract diagnose datasets/real_world/BFU520_05V0_010mA_NF_SP.s2p \
-  --origin vna_measurement \
-  --html rf_reports/bfu520_xray.html
-
-# 2. 启动离线中英文网页工作台（深浅双主题可切换）
-rfauto-contract web --host 127.0.0.1 --port 8765
-
-# 3. 根据现有 .s2p 自动生成一份 YAML 指标模板并执行检查
 rfauto-contract inspect datasets/real_world/data_ring_slot.s2p --init -o rf_reports/ring_slot.yaml
 rfauto-contract check rf_reports/ring_slot.yaml --format cli,json,markdown --out-dir rf_reports/
-
-# 4. 仿真前算物理极限，顺便查看全部 41 条规则与 29 项指标
 rfauto-contract bounds benchmarks/suite_v1/L1_01_rc_matching.yaml
-rfauto-contract rules
-
-# 5. 对比两份 S 参数（自动把参考面延时和真分歧分开）
 rfauto-contract diff \
   datasets/physics_corpus/dual_solver_pairs/pair_01_port_delay_offset_primary.s2p \
   datasets/physics_corpus/dual_solver_pairs/pair_01_port_delay_offset_secondary.s2p \
   --markdown
-
-# 6. 跑一遍工具自检（6 个已知合格/不合格的物理样例）
-rfauto-contract self-test
-# 检查中性 .rfpack.zip 交换包（SHA-256 完整性与内置 S 参数体检）
 rfauto-contract rfpack-inspect bundle.rfpack.zip --json
-
-# 7. 相控阵盲点、内部环路稳定、大信号（.xnp/.lp/.csv）与投板前核对
 rfauto-contract array-scan <array.sNp> --positions <pos.json> --theta-max-deg 60 --json
 rfauto-contract ndf-stability <ndf.json> --json
 rfauto-contract large-signal <data.xnp|.lp|.csv|.json> [--small-signal-s2p ref.s2p] [--rth R --tj-max T] --json
 rfauto-contract cam-signoff <cam_manifest.json> [--ipc356 test.d356] [--cad-snp cad.s2p --cam-snp cam.s2p] --json
 ```
+
+</details>
 
 > **目录命名提醒**：输出报告和缓存默认放在 `rf_reports/` 与 `.rfauto_contract_cache/`。别起名叫 `contract/`，免得误触常见清理命令 `rm -rf contract`。
 
@@ -188,14 +192,14 @@ print(report.overall_status.value, report.exit_code)
 - **不强绑 `rfauto`**：装在一起就能自动挂载 `rfauto.hooks`、`rfauto.exporters` 和 `rfauto.candidate_gates`；源代码里没有任何 `import rfauto`。
 
 <details>
-<summary><b>展开查看详细规格与数据集说明（`v1.9.1`）</b></summary>
+<summary><b>展开查看详细规格与数据集说明（`v1.10.0`）</b></summary>
 
 - **文件读取**：纯 NumPy 快速 Touchstone 1.0/2.0 读取器（`io/touchstone_fast.py`）+ `.cti` / `.mdf` / TS 2.1 统一入口（`io/touchstone.py`）。
 - **规则与指标**：41 条内置物理极限（`31` 基础 + `10` 系统；`6` 条读 `.sNp` + `35` 条解析计算；`41/41` 严格未知键校验）、27 条实时权衡曲线与 29 项指标（含免解卷绕群时延和相位线性度）。全部 spec 结果 `details` 均显式输出 `band_hz`。
 - **分析与计量模块**：哈密顿矩阵网格间无源检查、Pospieszalski/Bosma 噪声公理、向量化 Triverio-FDR 与带截断保护的 Bode-Blaschke 因果分析、去时延 AAA 欠采样检查、批处理全端口 TDR、只读 `filter-audit`（Cameron `N+2` 严格受 RL/条件数/RMSE 门槛控制，含闭左半平面有界确定性 TRF 精修）、`check --accuracy-cert`（`zero_trust_error_bars_v1`）、可独立运行的 `cam-signoff --cam-equiv-json`（`lvs.expected_nets` 须列出含 `GND` 的全部连通网络）、`fixture`（2P/4P `2x-thru`、`1x-reflect`、`4n`、`deembed`）、`vna-12term` 与 `trl-kit`。
 - **2,581 份回归样本库**（`datasets/`）：`241` 份真实开源文件（来自 `scikit-rf`、`kit370`、`SQualCheck`，BSD-3-Clause / MIT，全部解析通过且 `0` 例因果假阳性）+ `2,340` 份确定性合成测试文件（Apache-2.0）。署名明细见 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)。
 - **良率统计**：支持多工艺角良率、单侧 95% Clopper-Pearson 置信下界（`LCB95`）与 `Cpk`。
-- **可选 MCP 服务**：源码安装 `pip install -e ".[mcp]"` 后提供 25 个工具（24 个只读 + 1 个写夹具工具 `rf_inject_fault`）与 2 个目录资源。当前测试基线：`668 passed, 0 failed, 0 skipped`（`ruff 0`、`mypy 0/118`、`self-test 6/6`）。
+- **可选 MCP 服务**：源码安装 `pip install -e ".[mcp]"` 后提供 25 个工具（24 个只读 + 1 个写夹具工具 `rf_inject_fault`）与 2 个目录资源。当前测试基线：`710 passed, 0 failed, 0 skipped`（`ruff 0`、`mypy 0/119`、`self-test 6/6`）。
 
 </details>
 
@@ -218,7 +222,7 @@ print(report.overall_status.value, report.exit_code)
   title   = {rfauto-contract: Standalone RF/Microwave Physical Contract Verifier and Theoretical Bounds Oracle},
   author  = {rfauto contributors},
   year    = {2026},
-  version = {1.9.1},
+  version = {1.10.0},
   url     = {https://github.com/geer1895/rfauto-contract},
   license = {Apache-2.0}
 }
@@ -228,4 +232,4 @@ print(report.overall_status.value, report.exit_code)
 
 ## 更新日志
 
-更新日志：本次更新了全部 4 个解析物理极限包的参数边界校验（统一拦截 `bool`、`NaN`/`Inf` 与非法负值并干净返回 `OUT_OF_SCOPE`，40 条 SymPy 解析公式保持 100% 不变）、同步更新了双语架构图并对齐文档版本引用（`v1.9.1`）；优化了 4 组 `entry_points` 注册表的外部插件安全机制（类形态目标实例化、YAML 别名防劫持、拒收非法/空返回值、区分 `builtin_shadowed` 与 `duplicate_ignored` 冲突并实现幂等发现）；以及对于其余 10 处 CLI/MCP `json.dumps`（补齐 `allow_nan=False`）与 `ndf-stability` 复数数组解析（拒绝布尔值）实现了更改。目前版本 v1.9.1
+更新日志：`v1.10.0` 统一了 CLI `diagnose` 与 MCP `rf_audit_sparam` 的裁定 1 退出码（无源失败 `FAIL/rc=1`、仅数据损坏/完整性违例返 `rc=2`），新增 `python -m rfauto_contract` 入口与纯 wheel 可用的 `diagnose --preset` / `--list-presets`，修复 Rich 终端表格 Message 列截断，并汇总 Wave 9+A 的零信任误差棒失败关闭守卫（`D-01`）、FSV 小样本诚实报告（`D-02`）、`diff` 非有限值 `rc=3`（`D-03`）、`noise_floor_db < 0`（`D-04`）、`--origin auto` / 批处理 `--origin-manifest`、`X-01/X-11/X-16/X-21` 与诚实网页文案。目前版本 `v1.10.0`。

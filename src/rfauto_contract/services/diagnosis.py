@@ -119,9 +119,10 @@ def diagnose_network(
         s21_mag = np.abs(net.s[:, 1, 0])
         s12_mag = np.abs(net.s[:, 0, 1])
         max_s21 = float(np.max(s21_mag))
+        max_s12 = float(np.max(s12_mag))
         max_asym = float(np.max(np.abs(s21_mag - s12_mag)))
-        has_unilateral_gain = max_s21 > 1.02 and max_asym > 0.15
-        has_strong_gain = float(r_pas.measured or 0.0) > 1.25
+        has_unilateral_gain = max(max_s21, max_s12) > 1.02 and max_asym > 0.15
+        has_strong_gain = float(r_pas.measured or 0.0) > 1.25 and max_asym > 0.15
         has_valid_noise_gain = (
             net.noise is not None and not net.noise.integrity_issues() and max_s21 > 1.02
         )
@@ -166,8 +167,8 @@ def diagnose_network(
                 ),
                 remediation_hint=(
                     "Confirm per-port complex Z0 values (from '! Port Impedance' or [Reference]) "
-                    "and explicitly renormalize to a common reference (e.g. 50 Ohm) before "
-                    "comparing across solvers or specs."
+                    "and re-run with '--z-ref 50' (or a common target Z0) before comparing across "
+                    "solvers or specs."
                 ),
                 details={
                     "is_renormalized": False,
@@ -460,6 +461,7 @@ def diagnose_network(
         contract_name=f"X-Ray: {label}",
         overall_status=overall,
         exit_code=exit_code,
+        has_hard_violation=corrupt_fail,
         forensics_clean=all(r.status != CheckStatus.FAIL for r in results),
         results=results,
         metadata=metadata,

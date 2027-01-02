@@ -1,6 +1,6 @@
 # `rfauto-contract` 技术说明：仿真前算物理极限，仿真后查 S 参数与加工文件
 
-**版本：** `1.9.1` · **协议：** Apache-2.0 · **运行环境：** Python 3.11+（依赖 `NumPy`、`SciPy`、`Pydantic v2`；可选 `FastMCP` 与 `SymPy`） · **English:** [TECHNICAL_OVERVIEW.md](TECHNICAL_OVERVIEW.md)
+**版本：** `1.10.0` · **协议：** Apache-2.0 · **运行环境：** Python 3.11+（依赖 `NumPy`、`SciPy`、`Pydantic v2`；可选 `FastMCP` 与 `SymPy`） · **English:** [TECHNICAL_OVERVIEW.md](TECHNICAL_OVERVIEW.md)
 
 ## 这个工具解决什么问题
 
@@ -19,7 +19,7 @@
     <img alt="rfauto-contract 总体结构图" src="../assets/contract-architecture-zh-light.svg" width="100%" />
   </picture>
 </p>
-<p align="center"><em>图 1. <code>rfauto-contract</code>（v1.9.1）的整体结构：前面是指标文件检查和物理极限计算，中间是快速读取与各项只读检查，最后输出明确的退出码、HTML 报告和可复查的数据包。</em></p>
+<p align="center"><em>图 1. <code>rfauto-contract</code>（v1.10.0）的整体结构：前面是指标文件检查和物理极限计算，中间是快速读取与各项只读检查，最后输出明确的退出码、HTML 报告和可复查的数据包。</em></p>
 
 ---
 
@@ -147,7 +147,7 @@ flowchart TD
 | 故障注入检出率（`inject-fault`） | **`9/9`** 全部抓出 | 包括躲在采样点中间的非无源尖峰和混模参考阻抗错配 |
 | 16 端口 `.s16p` 体检耗时 | **`0.0438 s`**（提速 **`8.19×`**） | 批量矩阵计算替代逐频点 Python 循环 |
 | 真实工程 `.s2p/.s4p` 卫生回归 | **`252/252`** 读取成功，`0` 告警 | 已清理上游库误导性的无源强制提示 |
-| 测试、类型与代码规范 | **`668 passed, 0 failed, 0 skipped`**、`mypy 0/118`、`ruff 0` | 含 `25` 个 MCP 工具（`24` 只读 + `rf_inject_fault`）和 `29` 项指标 |
+| 测试、类型与代码规范 | **`710 passed, 0 failed, 0 skipped`**、`mypy 0/119`、`ruff 0` | 含 `25` 个 MCP 工具（`24` 只读 + `rf_inject_fault`）和 `29` 项指标 |
 | 有源与无源区分 | 精确区分有源增益和未收敛无源网格 | 不会把算坏的 2 端口无源网格误说成放大器 |
 
 ---
@@ -175,6 +175,6 @@ flowchart TD
 
 ## 7. 当前状态与延伸阅读
 
-- **项目状态（`v1.9.1` 功能完备封板，维护模式）**：41 条物理极限（`31 core_rf + 10 rf_system`）与仿真后检查已覆盖日常无源、有源、相控阵、封装、大信号与投板前加工文件检查（含裁定 1 退出码、裁定 2 `41/41` 严格键校验、`arbitration` 深陷波诊断与可选 `--mag-floor-db`、全部 spec 结果显式 `band_hz`，以及 `cam-signoff` 多余/重复引脚检查）。后续不再加新功能，只修 Bug 和适配仪器导出文件格式差异。
+- **项目状态（`v1.10.0` 功能完备封板，维护模式）**：41 条物理极限（`31 core_rf + 10 rf_system`）与仿真后检查已覆盖日常无源、有源、相控阵、封装、大信号与投板前加工文件检查（含裁定 1 退出码、裁定 2 `41/41` 严格键校验、`arbitration` 深陷波诊断与可选 `--mag-floor-db`、全部 spec 结果显式 `band_hz`，以及 `cam-signoff` 多余/重复引脚检查）。后续不再加新功能，只修 Bug 和适配仪器导出文件格式差异。
 - **使用边界**：`si-pi` 里的 `COM/ERL` 是简化解析估算，不能替代完整的 IEEE 802.3 认证仿真；所有输入文件（`.sNp`、`.cti`、`.mdf`、`.xnp`、`.lp`、`.d356`、`.rfpack.zip`）永远不会被原地改动；运行时不调用任何大模型，也不反向 `import rfauto`。
 - **延伸阅读**：[`FIDELITY.md`](FIDELITY.md)（41 条规则的适用条件和盲区） · [`MATHEMATICAL_SPEC.md`](MATHEMATICAL_SPEC.md) · [`TUTORIAL_zh.md`](TUTORIAL_zh.md) · [`GITHUB_ACTION.md`](GITHUB_ACTION.md) · [`DOCS_SPEC.md`](DOCS_SPEC.md)。

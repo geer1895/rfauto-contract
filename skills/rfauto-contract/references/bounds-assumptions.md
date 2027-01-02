@@ -1,4 +1,4 @@
-# RF-Bounds Rules & Preconditions (`v1.9.1`, B1–B41)
+# RF-Bounds Rules & Preconditions (`v1.10.0`, B1–B41)
 
 All **41** built-in rules (`31 core_rf` + `10 rf_system`, with `27` live Pareto curves; strict `41/41` unknown-key rejection returning `ERROR/rc=3`) enforce **Assumptions-as-Code**: missing preconditions always return `OUT_OF_SCOPE` rather than guessing and causing a false positive.
 

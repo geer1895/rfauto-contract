@@ -623,6 +623,11 @@ def check_causality(
             tier=VerdictTier.CONDITIONAL_BOUND,
             status=CheckStatus.OUT_OF_SCOPE,
             message="Abstained: causality requires finite, strictly ascending frequencies.",
+            details={
+                "reason_code": (
+                    "NON_FINITE_INPUT" if not net.is_finite else "NON_ASCENDING_FREQUENCIES"
+                )
+            },
         )
 
     if net.n_freqs < 16:
@@ -635,6 +640,7 @@ def check_causality(
                 f"Abstained: only {net.n_freqs} frequency points (< 16) is insufficient "
                 "for Triverio FDR / causal rational confirmation."
             ),
+            details={"reason_code": "INSUFFICIENT_FREQ_POINTS"},
         )
 
     if vna_noise_floor is not None:

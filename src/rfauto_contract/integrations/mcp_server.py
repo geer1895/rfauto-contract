@@ -77,6 +77,7 @@ def rf_audit_sparam(
     passive: bool = True,
     reciprocal: bool = True,
     artifact_origin: str = "em_simulation",
+    origin: str | None = None,
     measured_mask: list[list[bool]] | None = None,
     z_ref_ohm: float | None = None,
     eps_eff: float | None = None,
@@ -86,6 +87,19 @@ def rf_audit_sparam(
 ) -> dict[str, Any]:
     """Audit a Touchstone (.sNp / .ts / .cti / .mdf) file with forensics, TDR & root causes."""
     import hashlib
+
+    raw_origin = artifact_origin
+    if origin is not None:
+        if artifact_origin != "em_simulation" and origin.strip() != artifact_origin.strip():
+            return {
+                "error": (
+                    f"Conflicting origin arguments: origin={origin!r} vs "
+                    f"artifact_origin={artifact_origin!r}."
+                ),
+                "exit_code": 3,
+                "is_error": True,
+            }
+        raw_origin = origin
 
     try:
         net = load_touchstone(touchstone_path)
@@ -113,15 +127,29 @@ def rf_audit_sparam(
                 "is_error": True,
             }
 
-    report = diagnose_network(
-        net,
-        origin=artifact_origin,
-        eps_eff=eps_eff,
-        include_stability=include_stability,
-        measured_mask=mask_arr,
-        differential_pairs=differential_pairs,
-        z_ref_ohm=z_ref_ohm,
-    )
+    origin_val = str(raw_origin).strip()
+    origin_inferred = False
+    origin_reason = ""
+    if origin_val == "auto":
+        from rfauto_contract.engine.batch import infer_origin_with_reason
+
+        eff_origin, origin_reason = infer_origin_with_reason(src_p)
+        origin_inferred = True
+    else:
+        eff_origin = origin_val
+
+    try:
+        report = diagnose_network(
+            net,
+            origin=eff_origin,
+            eps_eff=eps_eff,
+            include_stability=include_stability,
+            measured_mask=mask_arr,
+            differential_pairs=differential_pairs,
+            z_ref_ohm=z_ref_ohm,
+        )
+    except ValueError as exc:
+        return {"error": str(exc), "exit_code": 3, "is_error": True}
     filtered = [
         r
         for r in report.results
@@ -140,19 +168,38 @@ def rf_audit_sparam(
         for r in filtered
     )
     evidence_incomplete = bool(mask_ignored or partial_incomplete or core_forensics_oos)
-    hard_fail = any(
-        r.status == CheckStatus.FAIL and r.tier.value == "HARD_VIOLATION" for r in filtered
+    corrupt_fail = any(
+        r.status == CheckStatus.FAIL
+        and r.rule_id in ("checks.forensics.integrity", "checks.forensics.noise_integrity")
+        for r in filtered
     )
-    any_fail = any(r.status == CheckStatus.FAIL for r in filtered)
+    failed_rules = [r for r in filtered if r.status == CheckStatus.FAIL]
+    is_active = bool(report.metadata.get("detected_active", False))
+    active_expected_only = bool(
+        is_active
+        and failed_rules
+        and all(
+            r.rule_id
+            in (
+                "checks.forensics.passivity",
+                "checks.forensics.reciprocity",
+                "checks.forensics.intergrid_passivity",
+            )
+            for r in failed_rules
+        )
+    )
     any_warn = any(r.status == CheckStatus.WARN for r in filtered)
-    forensics_clean = not any_fail
+    forensics_clean = not failed_rules
     execution_success = not any(r.status == CheckStatus.ERROR for r in filtered)
-    if hard_fail:
+    if corrupt_fail:
         overall_status = CheckStatus.FAIL.value
         exit_code = 2
-    elif any_fail:
+    elif failed_rules and not active_expected_only:
         overall_status = CheckStatus.FAIL.value
         exit_code = 1
+    elif active_expected_only:
+        overall_status = CheckStatus.WARN.value
+        exit_code = 1 if (evidence_incomplete or strict) else 0
     elif evidence_incomplete:
         overall_status = CheckStatus.OUT_OF_SCOPE.value
         exit_code = 1
@@ -177,10 +224,10 @@ def rf_audit_sparam(
                 blocking_reasons.append(f"core_forensics_out_of_scope:{r.rule_id}")
     if not forensics_clean:
         blocking_reasons.append("forensics_not_clean")
-    if hard_fail:
+    if corrupt_fail:
         blocking_reasons.append("hard_violation")
     evidence_complete = bool(not evidence_incomplete)
-    physics_verified = bool(forensics_clean and not hard_fail and evidence_complete)
+    physics_verified = bool(forensics_clean and not corrupt_fail and evidence_complete)
     cred_states: dict[str, Any] = {
         "schema_version": "1.0",
         "execution_success": execution_success,
@@ -204,8 +251,9 @@ def rf_audit_sparam(
         "detected_active": bool(report.metadata.get("detected_active", False)),
         "active_summary": report.metadata.get("active_summary"),
         "z_ref_ohm": float(z_ref_ohm) if z_ref_ohm is not None else None,
-        "artifact_origin": artifact_origin,
+        "artifact_origin": eff_origin,
         "overall_status": overall_status,
+        "has_hard_violation": corrupt_fail,
         "forensics_clean": forensics_clean,
         "credibility_states": cred_states,
         "exit_code": exit_code,
@@ -213,6 +261,10 @@ def rf_audit_sparam(
         "root_causes": report.metadata.get("root_causes", []),
         "results": [r.model_dump(mode="json") for r in filtered],
     }
+    if origin_inferred:
+        out["origin"] = eff_origin
+        out["origin_inferred"] = True
+        out["origin_inference_reason"] = origin_reason
     if include_stability and "stability_analysis" in report.metadata:
         out["stability_analysis"] = report.metadata["stability_analysis"]
     return out
@@ -637,7 +689,7 @@ def rf_audit_fixture(
 
 
 def rf_resource_bounds_catalog() -> str:
-    """Return JSON catalog of all 40 RF-Bounds rules (30 core_rf + 10 rf_system) and presets."""
+    """Return JSON catalog of all 41 RF-Bounds rules (31 core_rf + 10 rf_system) and presets."""
     from rfauto_contract.bounds.catalog_meta import BOUNDS_AUDIT_BY_RULE_ID
 
     summary = RuleCatalogService().summary()
@@ -1168,7 +1220,7 @@ def _load_mcp_server_class() -> tuple[Any, bool]:
             "Optional MCP dependency is not installed. "
             'Install it with: pip install -e ".[mcp]" '
             "(or from GitHub Release / "
-            '"rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.9.1")'
+            '"rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.10.0")'
         ) from exc
 
     err_v2: ImportError | None = None

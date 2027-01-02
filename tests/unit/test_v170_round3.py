@@ -56,7 +56,7 @@ runner = CliRunner()
 
 
 def test_v170_spurious_upconvert_algebra_and_cli_flags() -> None:
-    assert __version__ == "1.9.1"
+    assert __version__ == "1.10.0"
     # f_RF = 0.4 GHz, f_IF = 2.4 GHz, high_side f_LO = 2.8 GHz
     # LO leakage (1*LO) must be 2.8 GHz (not 2.0 GHz); 2*LO - RF must be 5.2 GHz (not 4.4 GHz).
     res = evaluate_spurious_plan(

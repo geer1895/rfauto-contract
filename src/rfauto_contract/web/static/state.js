@@ -64,9 +64,9 @@ export const state = {
   catalog: null,
   showcase: [],
   activeDemoIdx: 0,
-  // Dataset Explorer (paginated multi-facet over 2,581+ files)
+  // Dataset Explorer (3 built-in demo presets; dynamically updated if local corpus mounted)
   datasetsPage: [],
-  dsTotalAvailable: 2581,
+  dsTotalAvailable: 3,
   dsMatched: 0,
   dsPage: 1,
   dsPageSize: 40,

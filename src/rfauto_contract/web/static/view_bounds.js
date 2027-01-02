@@ -1,4 +1,4 @@
-/* rfauto · Contract v1.9.1 — 41 RF-Bounds Studio, 27 Pareto Curves & Interactive Cascade Builder */
+/* rfauto · Contract v1.10.0 — 41 RF-Bounds Studio, 27 Pareto Curves & Interactive Cascade Builder */
 
 import { postJson } from "./api.js";
 import { renderCascadeWaterfallSvg } from "./bench_tools.js";

@@ -1,6 +1,6 @@
 # rfauto-contract
 
-> Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` / CITIfile `.cti` / MDIF `.mdf` / `.xnp` / Load-Pull forensic referee (Apache-2.0, 100% standalone, **feature-complete `v1.9.1` maintenance mode**, GitHub-only distribution — no PyPI).
+> Read-only, zero-solver, zero-LLM RF/microwave physical contract verifier and Touchstone `.sNp` / CITIfile `.cti` / MDIF `.mdf` / `.xnp` / Load-Pull forensic referee (Apache-2.0, 100% standalone, **feature-complete `v1.10.0` maintenance mode**, GitHub-only distribution — no PyPI).
 
 ## Agent Entry Points
 - [AGENTS.md](AGENTS.md): Task-to-command table, exit codes (`0/1/2/3`), minimal Python API, MCP server, and 9 non-negotiable rules.
@@ -16,7 +16,7 @@
 - [docs/GITHUB_ACTION.md](docs/GITHUB_ACTION.md): Root composite GitHub Action (`action.yml`) usage for CI gates (no PyPI).
 
 ## Key CLI Commands
-- `rfauto-contract diagnose <file> --origin vna_measurement --eps-eff 3.48 --stability [--z-ref 50] [--diff-pairs 1,2;3,4] --json`
+- `rfauto-contract diagnose [<file> | --preset bfu520] --origin vna_measurement|em_simulation|auto --eps-eff 3.48 --stability [--z-ref 50] [--diff-pairs 1,2;3,4] --json` (also `python -m rfauto_contract`; `--list-presets`)
 - `rfauto-contract inject-fault <in.sNp> --fault intergrid_non_passive --out rf_reports/fault.s2p --manifest rf_reports/manifest.json --json`
 - `rfauto-contract filter-audit <filter.s2p> --json` (read-only Cameron `N+2` with bounded deterministic TRF polish; strict `RL>=8 dB`, `RMSE<=0.05`)
 - `rfauto-contract vna-12term <error_terms.json> --json`
@@ -45,5 +45,5 @@
 - `rfauto-contract self-test`
 
 ## Installation (GitHub-Only, No PyPI)
-- Wheel/sdist: https://github.com/geer1895/rfauto-contract/releases/tag/v1.9.1
-- Source: `pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.9.1"`
+- Wheel/sdist: https://github.com/geer1895/rfauto-contract/releases/tag/v1.10.0
+- Source: `pip install "rfauto-contract[mcp] @ git+https://github.com/geer1895/rfauto-contract.git@v1.10.0"`

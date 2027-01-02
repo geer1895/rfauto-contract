@@ -1,4 +1,4 @@
-"""Domain taxonomy & verified presets for all 40 RF-Bounds (30 core_rf + 10 rf_system)."""
+"""Domain taxonomy & verified presets for all 41 RF-Bounds (31 core_rf + 10 rf_system)."""
 
 from __future__ import annotations
 
@@ -7,6 +7,26 @@ from typing import Any
 
 _BUNDLED_PRESETS_DIR = Path(__file__).resolve().parents[1] / "data" / "presets"
 _REAL_WORLD_DIR = Path(__file__).resolve().parents[3] / "datasets" / "real_world"
+
+DEMO_NETWORK_PRESETS: dict[str, str] = {
+    "bfu520": "BFU520_05V0_010mA_NF_SP.s2p",
+    "data_ro_1": "data_ro_1.s1p",
+    "data_delay_short": "data_delay_short.s1p",
+}
+
+
+def resolve_demo_preset(name: str) -> Path:
+    """Resolve a built-in offline demo Touchstone preset (wheel-safe and clone-safe)."""
+    key = name.strip().lower()
+    if key not in DEMO_NETWORK_PRESETS:
+        valid = ", ".join(sorted(DEMO_NETWORK_PRESETS))
+        raise ValueError(f"Unknown demo preset {name!r}; expected one of: {valid}.")
+    filename = DEMO_NETWORK_PRESETS[key]
+    for base in (_BUNDLED_PRESETS_DIR, _REAL_WORLD_DIR):
+        candidate = base / filename
+        if candidate.is_file():
+            return candidate.resolve()
+    raise FileNotFoundError(f"Bundled demo preset file {filename!r} not found.")
 
 
 def _preset_dataset_path(filename: str) -> str:

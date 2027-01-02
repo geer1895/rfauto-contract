@@ -903,7 +903,12 @@ def audit_filter_network(
                 f"HARD_VIOLATION: filter network violates passivity ({r_pas.message}); "
                 "refusing silent passivity enforcement."
             ),
-            remediation_hint=r_pas.remediation_hint,
+            remediation_hint=(
+                "Cameron N+2 extraction requires a strictly passive network (no silent passivity "
+                "enforcement). Check: (1) VNA SOLT/TRL calibration & cable drift (if measured) or "
+                "unified target impedance ('--z-ref 50'); (2) EM mesh Delta-S convergence, port "
+                "de-embedding planes, and radiation boundaries (if simulated)."
+            ),
             details={
                 "reason_code": "FILTER_NON_PASSIVE",
                 "passivity_status": r_pas.status.value,

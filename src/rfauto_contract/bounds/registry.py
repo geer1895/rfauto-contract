@@ -865,6 +865,43 @@ class BoundRegistry:
                     )
                 )
             else:
+                if res.status == CheckStatus.OUT_OF_SCOPE and not (res.details or {}).get(
+                    "reason_code"
+                ):
+                    msg_low = (res.message or "").lower()
+                    if any(
+                        tok in msg_low
+                        for tok in (
+                            "sparam",
+                            "load_sparam",
+                            "not found",
+                            "does not exist",
+                            "artifact",
+                        )
+                    ):
+                        inferred_rc = "MISSING_SPARAM_ARTIFACT"
+                    elif any(
+                        tok in msg_low
+                        for tok in (
+                            "must be finite",
+                            "must be >",
+                            "must be <",
+                            "invalid",
+                            "non-finite",
+                            "out of range",
+                        )
+                    ):
+                        inferred_rc = "INVALID_DOMAIN_INPUT"
+                    elif any(
+                        tok in msg_low
+                        for tok in ("low resonator q", "exceeds", "narrowband", "scope")
+                    ):
+                        inferred_rc = "OUT_OF_MODEL_SCOPE"
+                    else:
+                        inferred_rc = "MISSING_PRECONDITIONS"
+                    res = res.model_copy(
+                        update={"details": {**(res.details or {}), "reason_code": inferred_rc}}
+                    )
                 results.append(res)
 
         # Auto-run Gold-1 passive power-conservation pre-flight when spec.specs has rules

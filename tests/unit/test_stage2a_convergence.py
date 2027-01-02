@@ -24,7 +24,7 @@ _SRC_ROOT = REPO_ROOT / "src" / "rfauto_contract"
 
 
 def test_stage2a_40_bounds_sympy_audit_and_invariants() -> None:
-    assert __version__ == "1.9.1"
+    assert __version__ == "1.10.0"
     cat = RuleCatalogService().summary()
     assert cat["bounds_count"] == 41
     assert cat["core_rf_count"] == 31
@@ -179,6 +179,7 @@ def test_stage2a_zero_dead_modules() -> None:
     # Entry points declared in pyproject.toml
     entry_mods = {
         "rfauto_contract",
+        "rfauto_contract.__main__",
         "rfauto_contract.integrations.cli",
         "rfauto_contract.integrations.pytest_plugin",
         "rfauto_contract.integrations.rfauto_plugin",

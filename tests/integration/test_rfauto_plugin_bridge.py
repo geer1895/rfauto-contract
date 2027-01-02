@@ -249,7 +249,7 @@ def test_touchstone_exported_path_key_and_json_friendly_fields(tmp_path: Path) -
     assert exported["ok"] is False
     assert exported["passed"] is False
     assert exported["forensics_clean"] is False
-    assert exported["verdict"] == exported["overall_status"] == CheckStatus.WARN.value
+    assert exported["verdict"] == exported["overall_status"] == CheckStatus.FAIL.value
     by_id = {r["rule_id"]: r for r in exported["report"]["results"]}
     assert by_id["checks.forensics.passivity"]["status"] == CheckStatus.FAIL.value
     assert "worst_spec_margin" in exported

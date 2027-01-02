@@ -112,17 +112,60 @@ def summarize_root_causes(report: ContractReport) -> list[dict[str, Any]]:
     r_cau = by_id.get("checks.causality")
     r_tdr = by_id.get("checks.tdr")
     if r_cau is not None and r_cau.status == CheckStatus.OUT_OF_SCOPE:
-        causes.append(
-            {
-                "code": "BANDWIDTH_TOO_NARROW_CAUSALITY",
-                "severity": "info",
-                "summary": "Bandwidth too narrow for conclusive FDR causality check.",
-                "evidence": r_cau.message,
-                "next_actions": [
-                    "Extend sweep closer to DC and/or higher f_max for rigorous causality signoff."
-                ],
-            }
-        )
+        cau_rc = str((r_cau.details or {}).get("reason_code") or "")
+        if cau_rc == "INSUFFICIENT_FREQ_POINTS":
+            causes.append(
+                {
+                    "code": "INSUFFICIENT_FREQ_POINTS",
+                    "severity": "info",
+                    "summary": "Insufficient frequency samples (< 16) for causality check.",
+                    "evidence": r_cau.message,
+                    "next_actions": [
+                        "Export at least 16 strictly ascending frequency points for FDR causality."
+                    ],
+                }
+            )
+        elif cau_rc in ("NON_FINITE_INPUT", "NON_ASCENDING_FREQUENCIES"):
+            causes.append(
+                {
+                    "code": cau_rc,
+                    "severity": "info",
+                    "summary": (
+                        "Causality check abstained due to invalid frequency/S-parameter grid."
+                    ),
+                    "evidence": r_cau.message,
+                    "next_actions": [
+                        "Provide finite S-parameters on strictly ascending unique frequencies."
+                    ],
+                }
+            )
+        elif cau_rc == "BAND_TRUNCATED_RESPONSE":
+            causes.append(
+                {
+                    "code": "BAND_TRUNCATED_RESPONSE",
+                    "severity": "info",
+                    "summary": (
+                        "Band-truncated response prevented conclusive phase causality check."
+                    ),
+                    "evidence": r_cau.message,
+                    "next_actions": [
+                        "Extend sweep bandwidth past stopband skirts for conclusive causality."
+                    ],
+                }
+            )
+        else:
+            causes.append(
+                {
+                    "code": "BANDWIDTH_TOO_NARROW_CAUSALITY",
+                    "severity": "info",
+                    "summary": "Bandwidth too narrow for conclusive FDR causality check.",
+                    "evidence": r_cau.message,
+                    "next_actions": [
+                        "Extend sweep closer to DC and/or higher f_max for rigorous causality "
+                        "signoff."
+                    ],
+                }
+            )
     elif r_cau is not None and r_cau.status in (CheckStatus.FAIL, CheckStatus.WARN):
         tdr_note = ""
         if r_tdr is not None and r_tdr.status in (CheckStatus.FAIL, CheckStatus.WARN):

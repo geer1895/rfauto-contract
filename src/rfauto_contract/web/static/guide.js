@@ -33,10 +33,10 @@ const GUIDE_FALLBACK = {
     zh: "左侧检索全部 41 条规则，右侧动态绘制 Pareto 曲线与级联链路瀑布图。",
     en: "Browse all 41 rules with live Pareto curves and cascade waterfall plots.",
   },
-  guide_s6_t: { zh: "6. 2,581 样本库、YAML 契约与裁判自检", en: "6. 2,581 Corpus, YAML & Self-Test" },
+  guide_s6_t: { zh: "6. 演示/本地样本库、YAML 契约与裁判自检", en: "6. Specimens, YAML & Self-Test" },
   guide_s6_d: {
-    zh: "一键运行 6 项正反物理对照自检，分页筛选分层样本与 20 工艺角良率。",
-    en: "Run 6-control referee self-test, browse 2,581+ files, and check PVT yield.",
+    zh: "一键运行 6 项正反物理对照自检，浏览内置 3 个演示或本地样本库与 20 工艺角良率。",
+    en: "Run 6-control referee self-test, browse 3 demo presets or local files, and check PVT yield.",
   },
 };
 

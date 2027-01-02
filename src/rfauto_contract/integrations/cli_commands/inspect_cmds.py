@@ -496,7 +496,23 @@ def inspect(
 
 
 def diagnose(
-    sparam: Annotated[Path, typer.Argument(help="Touchstone (.sNp / .ts) file to X-ray.")],
+    sparam: Annotated[
+        Path | None, typer.Argument(help="Touchstone (.sNp / .ts) file to X-ray.")
+    ] = None,
+    preset: Annotated[
+        str | None,
+        typer.Option(
+            "--preset",
+            help="Built-in offline demo preset: bfu520, data_ro_1, or data_delay_short.",
+        ),
+    ] = None,
+    list_presets: Annotated[
+        bool,
+        typer.Option(
+            "--list-presets",
+            help="List built-in offline demo Touchstone presets and exit.",
+        ),
+    ] = False,
     origin: Annotated[
         str,
         typer.Option("--origin", help="Data origin: em_simulation, vna_measurement, or auto."),
@@ -550,6 +566,47 @@ def diagnose(
 ) -> None:
     """Zero-YAML instant RF X-Ray triage for any Touchstone (.sNp / .ts) file."""
     from rfauto_contract.core.renorm import renormalize_network
+    from rfauto_contract.services.presets import DEMO_NETWORK_PRESETS, resolve_demo_preset
+
+    if list_presets:
+        items = [
+            {"name": k, "filename": v}
+            for k, v in sorted(DEMO_NETWORK_PRESETS.items())
+        ]
+        if as_json:
+            typer.echo(json.dumps({"presets": items, "exit_code": 0}, indent=2, allow_nan=False))
+        else:
+            typer.echo("Built-in offline demo presets:")
+            for it in items:
+                typer.echo(f"  - {it['name']} ({it['filename']})")
+        return
+
+    if sparam is not None and preset is not None:
+        _fail_cli(
+            "Pass either a Touchstone file path or --preset, not both.",
+            code=3,
+            error_code="INVALID_INPUT",
+            as_json=as_json,
+        )
+    if sparam is None:
+        if preset is None:
+            _fail_cli(
+                "Provide a Touchstone file path or --preset <name> "
+                "(try --list-presets).",
+                code=3,
+                error_code="MISSING_INPUT",
+                as_json=as_json,
+            )
+        try:
+            sparam = resolve_demo_preset(preset)
+        except (ValueError, FileNotFoundError) as exc:
+            _fail_cli(
+                f"Preset error: {exc}",
+                code=3,
+                error_code="PRESET_NOT_FOUND",
+                as_json=as_json,
+                exc=exc,
+            )
 
     parsed_pairs: list[tuple[int, int]] | None = None
     if diff_pairs is not None:
